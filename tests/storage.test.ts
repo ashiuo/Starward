@@ -20,6 +20,7 @@ import {
 
 interface MockStoreOptions {
   failOpen?: Error | null;
+  throwSyncOpen?: Error | null;
   blockOpen?: boolean;
   failReadKeys?: Map<string, 'req-error' | 'tx-abort' | 'post-success-abort'>;
   readDelayBySlot?: Map<string, number>;
@@ -63,6 +64,9 @@ class FakeIndexedDbEnvironment {
     return {
       open(_name: string, _version?: number): IDBOpenDBRequest {
         env.openCount++;
+        if (env.opts.throwSyncOpen) {
+          throw env.opts.throwSyncOpen;
+        }
         const req = {
           result: undefined as unknown as IDBDatabase,
           error: null as DOMException | null,
@@ -691,5 +695,33 @@ test('getStorageStatus distinguishes unsupported IndexedDB, open failure, and ac
   assert.equal(readyStatus.available, true);
   assert.equal(readyStatus.availability, 'persistent');
   assert.equal(readyStatus.lastError, null);
+});
+
+test('openDatabase clears dbPromise when factory.open() throws synchronously and recovers on retry', async () => {
+  const env = new FakeIndexedDbEnvironment();
+  installFakeIdb(env);
+
+  const syncErr = new Error('Simulated synchronous SecurityError');
+  syncErr.name = 'SecurityError';
+  env.opts.throwSyncOpen = syncErr;
+
+  await assert.rejects(
+    () => openDatabase(),
+    (err: unknown) => err instanceof StorageError && err.code === 'OPEN_FAILED' && err.cause === syncErr,
+  );
+  assert.equal(env.openCount, 1);
+
+  const failedStatus = getStorageStatus();
+  assert.equal(failedStatus.persistent, false);
+  assert.equal(failedStatus.availability, 'open-failed');
+
+  // Next call must invoke factory.open() again rather than returning a cached rejected promise
+  env.opts.throwSyncOpen = null;
+  const db = await openDatabase();
+  assert.ok(db);
+  assert.equal(env.openCount, 2);
+  const readyStatus = getStorageStatus();
+  assert.equal(readyStatus.persistent, true);
+  assert.equal(readyStatus.availability, 'persistent');
 });
 

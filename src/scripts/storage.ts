@@ -223,7 +223,8 @@ export function openDatabase(): Promise<IDBDatabase | null> {
   }
   if (dbPromise) return dbPromise;
 
-  dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+  let shouldCache = true;
+  const pending = new Promise<IDBDatabase>((resolve, reject) => {
     try {
       const req = factory.open(DB_NAME, DB_VERSION);
 
@@ -237,6 +238,7 @@ export function openDatabase(): Promise<IDBDatabase | null> {
         }
         if (req.transaction) {
           req.transaction.onabort = () => {
+            shouldCache = false;
             invalidateDbConnection(undefined, 'failed');
             const err = new StorageError('TRANSACTION_ABORTED', 'IndexedDB schema upgrade transaction aborted.', {
               cause: req.transaction?.error ?? req.error,
@@ -248,6 +250,7 @@ export function openDatabase(): Promise<IDBDatabase | null> {
       };
 
       req.onblocked = () => {
+        shouldCache = false;
         invalidateDbConnection(undefined, 'failed');
         const err = new StorageError(
           'OPEN_BLOCKED',
@@ -258,6 +261,7 @@ export function openDatabase(): Promise<IDBDatabase | null> {
       };
 
       req.onerror = () => {
+        shouldCache = false;
         invalidateDbConnection(undefined, 'failed');
         const cause = req.error;
         const err = new StorageError(
@@ -274,9 +278,11 @@ export function openDatabase(): Promise<IDBDatabase | null> {
         activeDb = db;
         dbOpenState = 'open';
         db.onclose = () => {
+          shouldCache = false;
           invalidateDbConnection(db, 'unopened');
         };
         db.onversionchange = () => {
+          shouldCache = false;
           try {
             db.close();
           } catch {
@@ -288,6 +294,7 @@ export function openDatabase(): Promise<IDBDatabase | null> {
         resolve(db);
       };
     } catch (cause) {
+      shouldCache = false;
       invalidateDbConnection(undefined, 'failed');
       const err = new StorageError(
         'OPEN_FAILED',
@@ -299,7 +306,8 @@ export function openDatabase(): Promise<IDBDatabase | null> {
     }
   });
 
-  return dbPromise;
+  dbPromise = shouldCache ? pending : null;
+  return pending;
 }
 
 export function idbGet<T>(db: IDBDatabase, store: string, key: string): Promise<T | undefined> {
