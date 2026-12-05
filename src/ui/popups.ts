@@ -38,7 +38,7 @@ import {
   voidPerkCost,
 } from '../scripts/state';
 import { getStorageStatus } from '../scripts/storage';
-import { aggregateCrewTraitEffects, crewMemberWage, getTraitDef } from '../scripts/traits';
+import { aggregateShipTraitEffects, crewMemberWage, getTraitDef } from '../scripts/traits';
 import type {
   CrewMember,
   FactionId,
@@ -828,7 +828,7 @@ function renderCardsPopup(state: GameState): { html: string; hasDrawer: boolean 
   }
 
   const skills = getShipSkillPools(state);
-  const traits = aggregateCrewTraitEffects(state.crew);
+  const traits = aggregateShipTraitEffects(state.crew);
   const captain = state.crew.find((c) => c.rank === 'Captain' && c.assignment.kind === 'ship' && c.hp > 10);
   const captainCanAct = Boolean(captain && !run.captainUsed && run.phase === 'rigging');
 
@@ -986,7 +986,7 @@ function renderCrewPopup(state: GameState, detailId?: string): { html: string; h
   const crewCount = countEnlistedCrew(state);
   const crewCap = maxCrewSlots(state);
   const wageDue = totalPayrollCost(state);
-  const traitsAgg = aggregateCrewTraitEffects(state.crew);
+  const traitsAgg = aggregateShipTraitEffects(state.crew);
 
   const facilities: Array<{ kind: 'station' | 'outpost'; nodeId: number; poiId: string; label: string }> = [];
   for (const node of state.sector.nodes) {

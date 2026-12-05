@@ -1,6 +1,6 @@
 import { getGoodDef, GOODS_LIST, type GoodId } from './goods';
 import { INITIAL_PRICES } from './initialPrices';
-import { aggregateCrewTraitEffects } from './traits';
+import { aggregateShipTraitEffects } from './traits';
 import type {
   FactionId,
   GameState,
@@ -209,7 +209,7 @@ export function getDynamicMarketPrice(
   const stock = Math.floor(market.stock[goodId] ?? 5);
   const isProd = market.produces.includes(goodId);
   const isCons = market.consumes.includes(goodId);
-  const traits = aggregateCrewTraitEffects(state.crew);
+  const traits = aggregateShipTraitEffects(state.crew);
 
   const depthScale =
     def.category === 'mineral' ? 1 + (state.sector.depth - 1) * 0.14 : 1 + (state.sector.depth - 1) * 0.08;

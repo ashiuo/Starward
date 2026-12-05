@@ -41,7 +41,7 @@ import {
   usedCargoWeight,
   voidPerkCost,
 } from './state';
-import { aggregateCrewTraitEffects } from './traits';
+import { aggregateCrewTraitEffects, aggregateShipTraitEffects } from './traits';
 import type {
   ActiveMission,
   CrewAssignment,
@@ -165,7 +165,7 @@ function completeSectorMission(state: GameState, mission: ActiveMission, now: nu
   const ips = passiveCreditsPerSec(state);
   const crew = mission.crewId ? state.crew.find((c) => c.id === mission.crewId) : undefined;
   const skills = getShipSkillPools(state);
-  const traits = aggregateCrewTraitEffects(state.crew);
+  const traits = aggregateShipTraitEffects(state.crew);
   const isFirstChart = !node.charted;
 
   let roleYieldMult = 1 + skills.trade * 0.02;
@@ -257,7 +257,7 @@ function completeSystemMission(state: GameState, mission: ActiveMission, now: nu
   const crew = mission.crewId ? state.crew.find((c) => c.id === mission.crewId) : undefined;
   const stationMult = getSystemStationBonus(node);
   const skills = getShipSkillPools(state);
-  const traits = aggregateCrewTraitEffects(state.crew);
+  const traits = aggregateShipTraitEffects(state.crew);
 
   let roleYieldMult = (1 + (poi.kind === 'asteroids' ? skills.mining * 0.04 : 0)) * (poi.kind === 'asteroids' ? traits.miningMult : 1);
   let roleDataMult = (1 + skills.medical * 0.03) * traits.dataMult;
@@ -327,7 +327,7 @@ function resolveFleetCycle(state: GameState, vessel: FleetVessel, now: number): 
   const rng = mulberry32(hashSeed(`fleet-${vessel.id}-${vessel.toNodeId}-${now}`));
   const cmd = vessel.commanderId ? state.crew.find((c) => c.id === vessel.commanderId) : undefined;
   const cmdBonus = cmd ? 1 + cmd.level * 0.14 + (cmd.rank === 'Officer' ? 0.2 : 0.1) : 1;
-  const traits = aggregateCrewTraitEffects(state.crew);
+  const traits = aggregateCrewTraitEffects(cmd ? [cmd] : []);
   const depthScale = 1 + (state.sector.depth - 1) * 0.28;
 
   const revealedNodes = state.sector.nodes.filter((n) => n.revealed);
@@ -527,7 +527,7 @@ export function runRadarScan(
   }
 
   state.lastScanTime = now;
-  const traits = aggregateCrewTraitEffects(state.crew);
+  const traits = aggregateShipTraitEffects(state.crew);
   const ips = passiveCreditsPerSec(state);
   const bonusData = Math.round((INITIAL_PRICES.radarScanBonusDataBase + state.ship.scannerLevel * 2 + state.sector.depth) * traits.dataMult);
   const bonusCr = Math.round(ips * (INITIAL_PRICES.radarScanBonusCreditSecMult + state.ship.scannerLevel * 2));
@@ -712,7 +712,7 @@ export function resolveCardTactic(
   if (!card) return {};
 
   const skills = getShipSkillPools(state);
-  const traits = aggregateCrewTraitEffects(state.crew);
+  const traits = aggregateShipTraitEffects(state.crew);
 
   const rawMitigation =
     (state.ship.hardpointLevel - 1) * 0.12 +
@@ -1291,6 +1291,24 @@ export function setFleetOrder(
   return { toast: `${vessel.name} assigned to ${labels[order]}.`, sound: 'click' };
 }
 
+function detachCrewFromActivePosts(state: GameState, crewId: string): void {
+  for (const node of state.sector.nodes) {
+    for (const poi of node.system?.pois || []) {
+      if (poi.station && poi.station.assignedCrewId === crewId) {
+        poi.station.assignedCrewId = null;
+      }
+      if (poi.hub && poi.hub.outpostCrewId === crewId) {
+        poi.hub.outpostCrewId = null;
+      }
+    }
+  }
+  for (const ship of state.fleet) {
+    if (ship.commanderId === crewId) {
+      ship.commanderId = null;
+    }
+  }
+}
+
 export function assignFleetCommander(
   state: GameState,
   fleetId: string,
@@ -1300,38 +1318,33 @@ export function assignFleetCommander(
   const vessel = state.fleet.find((f) => f.id === fleetId);
   if (!vessel) return {};
 
-  // Unassign previous commander
-  if (vessel.commanderId) {
+  let crew: CrewMember | undefined;
+  if (crewId !== null) {
+    crew = state.crew.find((c) => c.id === crewId);
+    if (!crew || crew.rank === 'Captain') {
+      return { toast: 'Assign an Officer or Specialist Crew (Captain commands the flagship).', sound: 'warn' };
+    }
+    if (isCrewBusy(state, crew.id)) {
+      return { toast: `${crew.name} is busy on a mission.`, sound: 'warn' };
+    }
+  }
+
+  // Detach previous commander only after incoming assignment has been validated
+  if (vessel.commanderId && vessel.commanderId !== crewId) {
     const oldCmd = state.crew.find((c) => c.id === vessel.commanderId);
-    if (oldCmd && oldCmd.assignment.kind === 'fleet') oldCmd.assignment = { kind: 'ship' };
+    if (oldCmd && oldCmd.assignment.kind === 'fleet' && oldCmd.assignment.fleetId === vessel.id) {
+      oldCmd.assignment = { kind: 'ship' };
+    }
     vessel.commanderId = null;
   }
 
-  if (!crewId) {
+  if (!crew) {
     addFeed(state, `${vessel.name} switched to Autonomous AI autopilot.`, now);
     return { toast: `${vessel.name} running on autopilot.`, sound: 'click' };
   }
 
-  const crew = state.crew.find((c) => c.id === crewId);
-  if (!crew || crew.rank === 'Captain') {
-    return { toast: 'Assign an Officer or Specialist Crew (Captain commands the flagship).', sound: 'warn' };
-  }
-  if (isCrewBusy(state, crew.id)) {
-    return { toast: `${crew.name} is busy on a mission.`, sound: 'warn' };
-  }
-
-  // Detach from any previous station/outpost/fleet
-  const prevAssign = crew.assignment;
-  if (prevAssign.kind === 'station') {
-    const prev = state.sector.nodes.find((n) => n.id === prevAssign.nodeId)?.system.pois.find((p) => p.id === prevAssign.poiId);
-    if (prev?.station && prev.station.assignedCrewId === crew.id) prev.station.assignedCrewId = null;
-  } else if (prevAssign.kind === 'outpost') {
-    const prev = state.sector.nodes.find((n) => n.id === prevAssign.nodeId)?.system.pois.find((p) => p.id === prevAssign.poiId);
-    if (prev?.hub && prev.hub.outpostCrewId === crew.id) prev.hub.outpostCrewId = null;
-  } else if (prevAssign.kind === 'fleet') {
-    const oldShip = state.fleet.find((f) => f.id === prevAssign.fleetId);
-    if (oldShip) oldShip.commanderId = null;
-  }
+  // Clear any active-sector station/outpost or other fleet references to this crew member
+  detachCrewFromActivePosts(state, crew.id);
 
   crew.assignment = { kind: 'fleet', fleetId: vessel.id, label: vessel.name };
   vessel.commanderId = crew.id;
@@ -1409,40 +1422,64 @@ export function assignCrewToFacility(
   if (isCrewBusy(state, crewId)) {
     return { toast: `${crew.name} is currently flying an expedition.`, sound: 'warn' };
   }
-
-  const prevAssign = crew.assignment;
-  if (prevAssign.kind === 'station') {
-    const prev = state.sector.nodes.find((n) => n.id === prevAssign.nodeId)?.system.pois.find((p) => p.id === prevAssign.poiId);
-    if (prev?.station && prev.station.assignedCrewId === crew.id) prev.station.assignedCrewId = null;
-  } else if (prevAssign.kind === 'outpost') {
-    const prev = state.sector.nodes.find((n) => n.id === prevAssign.nodeId)?.system.pois.find((p) => p.id === prevAssign.poiId);
-    if (prev?.hub && prev.hub.outpostCrewId === crew.id) prev.hub.outpostCrewId = null;
-  } else if (prevAssign.kind === 'fleet') {
-    const oldShip = state.fleet.find((f) => f.id === prevAssign.fleetId);
-    if (oldShip) oldShip.commanderId = null;
-  }
+  if (assignment.kind === 'fleet') return {};
 
   if (assignment.kind === 'ship') {
+    detachCrewFromActivePosts(state, crew.id);
     crew.assignment = { kind: 'ship' };
     addFeed(state, `${crew.name} returned to Flagship Bridge duty.`, now);
     return { toast: `${crew.name} assigned aboard Flagship.`, sound: 'click' };
   }
-  if (assignment.kind === 'fleet') return {};
 
+  if (assignment.depth !== state.sector.depth) return {};
   const node = state.sector.nodes.find((n) => n.id === assignment.nodeId);
-  const poi = node?.system.pois.find((p) => p.id === assignment.poiId);
-  if (!poi) return {};
+  const poi = node?.system?.pois.find((p) => p.id === assignment.poiId);
+  if (!node || !poi) return {};
 
-  if (assignment.kind === 'station' && poi.station?.claimed) {
+  if (assignment.kind === 'station') {
+    if (!poi.station?.claimed) return {};
+    const prevOccupantId = poi.station.assignedCrewId;
+    if (prevOccupantId && prevOccupantId !== crew.id) {
+      const prevOccupant = state.crew.find((c) => c.id === prevOccupantId);
+      if (
+        prevOccupant &&
+        prevOccupant.id === prevOccupantId &&
+        prevOccupant.assignment.kind === 'station' &&
+        prevOccupant.assignment.depth === state.sector.depth &&
+        prevOccupant.assignment.nodeId === node.id &&
+        prevOccupant.assignment.poiId === poi.id
+      ) {
+        prevOccupant.assignment = { kind: 'ship' };
+      }
+    }
+    detachCrewFromActivePosts(state, crew.id);
     poi.station.assignedCrewId = crew.id;
-    crew.assignment = assignment;
+    crew.assignment = { ...assignment };
     return { toast: `${crew.name} now oversees ${poi.name} (+55% yield)!`, sound: 'success' };
   }
-  if (assignment.kind === 'outpost' && poi.hub?.outpostSettled) {
+
+  if (assignment.kind === 'outpost') {
+    if (!poi.hub?.outpostSettled) return {};
+    const prevOccupantId = poi.hub.outpostCrewId;
+    if (prevOccupantId && prevOccupantId !== crew.id) {
+      const prevOccupant = state.crew.find((c) => c.id === prevOccupantId);
+      if (
+        prevOccupant &&
+        prevOccupant.id === prevOccupantId &&
+        prevOccupant.assignment.kind === 'outpost' &&
+        prevOccupant.assignment.depth === state.sector.depth &&
+        prevOccupant.assignment.nodeId === node.id &&
+        prevOccupant.assignment.poiId === poi.id
+      ) {
+        prevOccupant.assignment = { kind: 'ship' };
+      }
+    }
+    detachCrewFromActivePosts(state, crew.id);
     poi.hub.outpostCrewId = crew.id;
-    crew.assignment = assignment;
+    crew.assignment = { ...assignment };
     return { toast: `${crew.name} now manages ${poi.name} Outpost (+55% yield)!`, sound: 'success' };
   }
+
   return {};
 }
 
@@ -1586,7 +1623,10 @@ export function launchProbeMission(state: GameState, nodeId: number, now = Date.
     return { toast: 'All Recon Probes are deployed. Upgrade Sensor Array or wait for return.', sound: 'warn' };
   }
 
-  const probeSpeed = 1 + (state.ship.scannerLevel - 1) * 0.16 + (state.crew.some((c) => c.role === 'Engineer') ? 0.15 : 0);
+  const probeSpeed =
+    1 +
+    (state.ship.scannerLevel - 1) * 0.16 +
+    (state.crew.some((c) => c.role === 'Engineer' && c.assignment.kind === 'ship') ? 0.15 : 0);
   const baseSec = 10 + node.riskTier * 5 + state.sector.depth * 1.5;
   const durationSec = Math.max(5, Math.round(baseSec / probeSpeed));
 
@@ -1686,7 +1726,7 @@ export function quickCollectSmallPoi(
 
   const ips = passiveCreditsPerSec(state);
   const stationMult = getSystemStationBonus(node);
-  const traits = aggregateCrewTraitEffects(state.crew);
+  const traits = aggregateShipTraitEffects(state.crew);
   const crGain = Math.max(14, Math.round(ips * INITIAL_PRICES.systemPoi.depositCrSecMult * poi.yieldMult * stationMult * 0.65));
   const dataGain = Math.max(2, Math.round(poi.dataBonus * stationMult * traits.dataMult));
   const dmGain = poi.dmBonus || 0;
@@ -1720,7 +1760,7 @@ export function resolveAnomalyChoice(
   const choice = node.anomaly.choices.find((c) => c.id === choiceId);
   if (!choice) return { toast: 'Invalid anomaly choice.', sound: 'warn' };
 
-  const traits = aggregateCrewTraitEffects(state.crew);
+  const traits = aggregateShipTraitEffects(state.crew);
   const medBonus = state.crew.filter((c) => c.role === 'Medic' && c.assignment.kind === 'ship').reduce((a, c) => a + 5 + c.level * 2, 0);
   const effectiveRisk = Math.max(INITIAL_PRICES.minFloorRiskPct, choice.riskPct - medBonus - (state.ship.scannerLevel - 1) * 3 - Math.round(traits.hazardReducePct * 0.25));
   const roll = hashSeed(`${node.id}-${choiceId}-${now % 100000}`) % 100;
@@ -1867,18 +1907,8 @@ export function dismissCrewMember(state: GameState, crewId: string, now = Date.n
     return { toast: 'Wait until this explorer returns from mission before dismissing.', sound: 'warn' };
   }
 
-  // Detach from any fleet/station/outpost
-  const prevAssign = target.assignment;
-  if (prevAssign.kind === 'station') {
-    const prev = state.sector.nodes.find((n) => n.id === prevAssign.nodeId)?.system.pois.find((p) => p.id === prevAssign.poiId);
-    if (prev?.station) prev.station.assignedCrewId = null;
-  } else if (prevAssign.kind === 'outpost') {
-    const prev = state.sector.nodes.find((n) => n.id === prevAssign.nodeId)?.system.pois.find((p) => p.id === prevAssign.poiId);
-    if (prev?.hub) prev.hub.outpostCrewId = null;
-  } else if (prevAssign.kind === 'fleet') {
-    const ship = state.fleet.find((f) => f.id === prevAssign.fleetId);
-    if (ship) ship.commanderId = null;
-  }
+  // Detach strictly matching references across active sector and fleet
+  detachCrewFromActivePosts(state, target.id);
 
   const idx = state.crew.findIndex((c) => c.id === crewId);
   const [removed] = state.crew.splice(idx, 1);

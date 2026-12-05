@@ -1,7 +1,7 @@
 import { getGoodDef, type GoodId } from './goods';
 import { INITIAL_PRICES } from './initialPrices';
 import { hashSeed, mulberry32, pick } from './rng';
-import { aggregateCrewTraitEffects } from './traits';
+import { aggregateShipTraitEffects } from './traits';
 import type { ActiveCardSession, CardFamily, EncounterCard, GameState } from './types';
 
 function pickMineralForTier(rng: () => number, depth: number, miningLevel: number, miningPool: number): GoodId {
@@ -206,7 +206,7 @@ export function createCardSession(
   now = Date.now(),
 ): ActiveCardSession {
   const skills = getShipSkillPools(state);
-  const traits = aggregateCrewTraitEffects(state.crew);
+  const traits = aggregateShipTraitEffects(state.crew);
   const rng = mulberry32(hashSeed(`cards-${mode}-${nodeId}-${poiId || ''}-${now}`));
   const cards: EncounterCard[] = [];
   for (let i = 0; i < 5; i++) {

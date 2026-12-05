@@ -143,3 +143,11 @@ export function aggregateCrewTraitEffects(crew: CrewMember[]): AggregatedTraitEf
     extraCardControls: extraControls,
   };
 }
+
+export function getShipAssignedCrew(crew: CrewMember[]): CrewMember[] {
+  return crew.filter((c) => c.assignment.kind === 'ship');
+}
+
+export function aggregateShipTraitEffects(crew: CrewMember[]): AggregatedTraitEffects {
+  return aggregateCrewTraitEffects(getShipAssignedCrew(crew));
+}
