@@ -49,9 +49,14 @@ export interface SaveWriteResult {
   savedAt: number;
 }
 
+export type StorageAvailability = 'persistent' | 'volatile-memory' | 'uninitialized' | 'open-failed';
+
 export interface StorageStatus {
   backend: StorageBackend;
   persistent: boolean;
+  supported: boolean;
+  available: boolean;
+  availability: StorageAvailability;
   lastError: string | null;
 }
 
@@ -73,6 +78,7 @@ const memorySaves = new Map<SaveSlotId, CompactSavePayload>();
 let memoryActiveSlot: SaveSlotId = 'slot-1';
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 let activeDb: IDBDatabase | null = null;
+let dbOpenState: 'unopened' | 'open' | 'failed' = 'unopened';
 let lastStorageError: string | null = null;
 const slotQueues = new Map<SaveSlotId, SlotQueue>();
 
@@ -92,9 +98,45 @@ export function isIndexedDbSupported(): boolean {
 
 export function getStorageStatus(): StorageStatus {
   const supported = isIndexedDbSupported();
+  if (!supported) {
+    return {
+      backend: 'memory',
+      persistent: false,
+      supported: false,
+      available: true,
+      availability: 'volatile-memory',
+      lastError: lastStorageError,
+    };
+  }
+
+  if (dbOpenState === 'failed') {
+    return {
+      backend: 'indexeddb',
+      persistent: false,
+      supported: true,
+      available: false,
+      availability: 'open-failed',
+      lastError: lastStorageError,
+    };
+  }
+
+  if (dbOpenState === 'open' && activeDb !== null) {
+    return {
+      backend: 'indexeddb',
+      persistent: true,
+      supported: true,
+      available: true,
+      availability: 'persistent',
+      lastError: lastStorageError,
+    };
+  }
+
   return {
-    backend: supported ? 'indexeddb' : 'memory',
-    persistent: supported,
+    backend: 'indexeddb',
+    persistent: false,
+    supported: true,
+    available: false,
+    availability: 'uninitialized',
     lastError: lastStorageError,
   };
 }
@@ -107,10 +149,15 @@ function formatErrDetail(err: unknown): string {
   return String(err ?? 'Unknown storage error');
 }
 
-function invalidateDbConnection(targetDb?: IDBDatabase | null): void {
+function invalidateDbConnection(targetDb?: IDBDatabase | null, nextOpenState?: 'unopened' | 'failed'): void {
   if (!targetDb || activeDb === targetDb) {
     activeDb = null;
     dbPromise = null;
+    if (nextOpenState) {
+      dbOpenState = nextOpenState;
+    } else if (dbOpenState === 'open') {
+      dbOpenState = 'unopened';
+    }
   }
 }
 
@@ -130,6 +177,19 @@ function getSlotQueue(slotId: SaveSlotId): SlotQueue {
     slotQueues.set(slotId, q);
   }
   return q;
+}
+
+function enqueueSlotOperation<T>(slotId: SaveSlotId, op: () => Promise<T>): Promise<T> {
+  const queue = getSlotQueue(slotId);
+  // Seal any pending coalesced save ahead of this operation so subsequent saves do not reorder before it.
+  queue.pendingSave = null;
+  const run = queue.tail.then(op);
+  // Keep queue.tail resolved even on failure so subsequent slot operations are never blocked.
+  queue.tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
 }
 
 function isValidSlotId(val: unknown): val is SaveSlotId {
@@ -177,7 +237,7 @@ export function openDatabase(): Promise<IDBDatabase | null> {
         }
         if (req.transaction) {
           req.transaction.onabort = () => {
-            invalidateDbConnection();
+            invalidateDbConnection(undefined, 'failed');
             const err = new StorageError('TRANSACTION_ABORTED', 'IndexedDB schema upgrade transaction aborted.', {
               cause: req.transaction?.error ?? req.error,
             });
@@ -188,7 +248,7 @@ export function openDatabase(): Promise<IDBDatabase | null> {
       };
 
       req.onblocked = () => {
-        invalidateDbConnection();
+        invalidateDbConnection(undefined, 'failed');
         const err = new StorageError(
           'OPEN_BLOCKED',
           'IndexedDB upgrade is blocked by another open tab or connection.',
@@ -198,7 +258,7 @@ export function openDatabase(): Promise<IDBDatabase | null> {
       };
 
       req.onerror = () => {
-        invalidateDbConnection();
+        invalidateDbConnection(undefined, 'failed');
         const cause = req.error;
         const err = new StorageError(
           'OPEN_FAILED',
@@ -212,8 +272,9 @@ export function openDatabase(): Promise<IDBDatabase | null> {
       req.onsuccess = () => {
         const db = req.result;
         activeDb = db;
+        dbOpenState = 'open';
         db.onclose = () => {
-          invalidateDbConnection(db);
+          invalidateDbConnection(db, 'unopened');
         };
         db.onversionchange = () => {
           try {
@@ -221,13 +282,13 @@ export function openDatabase(): Promise<IDBDatabase | null> {
           } catch {
             // Ignore close errors during versionchange
           }
-          invalidateDbConnection(db);
+          invalidateDbConnection(db, 'unopened');
         };
         lastStorageError = null;
         resolve(db);
       };
     } catch (cause) {
-      invalidateDbConnection();
+      invalidateDbConnection(undefined, 'failed');
       const err = new StorageError(
         'OPEN_FAILED',
         `Failed to initialize IndexedDB (${formatErrDetail(cause)}).`,
@@ -244,6 +305,9 @@ export function openDatabase(): Promise<IDBDatabase | null> {
 export function idbGet<T>(db: IDBDatabase, store: string, key: string): Promise<T | undefined> {
   return new Promise((resolve, reject) => {
     let settled = false;
+    let hasResult = false;
+    let capturedResult: T | undefined;
+
     const finishResolve = (val: T | undefined) => {
       if (settled) return;
       settled = true;
@@ -278,11 +342,23 @@ export function idbGet<T>(db: IDBDatabase, store: string, key: string): Promise<
         );
       };
       req.onsuccess = () => {
-        finishResolve(req.result as T | undefined);
+        capturedResult = req.result as T | undefined;
+        hasResult = true;
+      };
+      tx.oncomplete = () => {
+        if (hasResult) {
+          finishResolve(capturedResult);
+        } else {
+          finishReject(
+            'READ_FAILED',
+            `IndexedDB read transaction completed without request result for "${key}".`,
+            tx.error,
+          );
+        }
       };
     } catch (cause) {
       if (isInvalidStateError(cause)) {
-        invalidateDbConnection(db);
+        invalidateDbConnection(db, 'unopened');
       }
       finishReject('READ_FAILED', `IndexedDB read threw for "${key}" (${formatErrDetail(cause)}).`, cause);
     }
@@ -490,57 +566,56 @@ export async function initAndLoadActiveState(now = Date.now()): Promise<GameStat
   return loadSlot(activeSlot, now);
 }
 
-export async function loadSlot(slotId: SaveSlotId, now = Date.now()): Promise<GameState> {
-  // Wait for any already-queued serialized writes/deletes on this slot before reading.
-  const queue = getSlotQueue(slotId);
-  await queue.tail;
+export function loadSlot(slotId: SaveSlotId, now = Date.now()): Promise<GameState> {
+  return enqueueSlotOperation(slotId, async () => {
+    const db = await openDatabase();
+    const rawPayload = db ? await idbGet<unknown>(db, STORE_SAVES, slotId) : memorySaves.get(slotId);
 
-  const db = await openDatabase();
-  const rawPayload = db ? await idbGet<unknown>(db, STORE_SAVES, slotId) : memorySaves.get(slotId);
+    // Only create a fresh game when the slot is genuinely empty (`undefined`).
+    // Write directly via performSaveWrite inside the same queued critical section to prevent deadlocking queue.tail.
+    if (rawPayload === undefined) {
+      const fresh = createFreshState(slotId, now);
+      await performSaveWrite(dehydrateState(fresh, now));
+      return fresh;
+    }
 
-  // Only create a fresh game when the slot is genuinely empty (`undefined`).
-  if (rawPayload === undefined) {
-    const fresh = createFreshState(slotId, now);
-    await saveSlot(fresh, now);
-    return fresh;
-  }
+    if (!isValidPayloadShape(rawPayload)) {
+      const err = new StorageError(
+        'CORRUPT_SAVE',
+        `Save slot ${slotId} contains unreadable or malformed data. Existing data has been preserved.`,
+        { slotId },
+      );
+      lastStorageError = err.message;
+      throw err;
+    }
 
-  if (!isValidPayloadShape(rawPayload)) {
-    const err = new StorageError(
-      'CORRUPT_SAVE',
-      `Save slot ${slotId} contains unreadable or malformed data. Existing data has been preserved.`,
-      { slotId },
-    );
-    lastStorageError = err.message;
-    throw err;
-  }
+    if (rawPayload.schemaVersion !== SCHEMA_VERSION) {
+      const err = new StorageError(
+        'INCOMPATIBLE_SCHEMA',
+        `Save slot ${slotId} uses schema v${rawPayload.schemaVersion}, expected v${SCHEMA_VERSION}. Existing save has been preserved.`,
+        { slotId, schemaVersion: rawPayload.schemaVersion },
+      );
+      lastStorageError = err.message;
+      throw err;
+    }
 
-  if (rawPayload.schemaVersion !== SCHEMA_VERSION) {
-    const err = new StorageError(
-      'INCOMPATIBLE_SCHEMA',
-      `Save slot ${slotId} uses schema v${rawPayload.schemaVersion}, expected v${SCHEMA_VERSION}. Existing save has been preserved.`,
-      { slotId, schemaVersion: rawPayload.schemaVersion },
-    );
-    lastStorageError = err.message;
-    throw err;
-  }
+    let hydrated: GameState;
+    try {
+      hydrated = hydrateState(rawPayload, slotId, now);
+    } catch (cause) {
+      const err = new StorageError(
+        'CORRUPT_SAVE',
+        `Failed to hydrate save slot ${slotId} (${formatErrDetail(cause)}). Existing data has been preserved.`,
+        { slotId, cause },
+      );
+      lastStorageError = err.message;
+      throw err;
+    }
 
-  let hydrated: GameState;
-  try {
-    hydrated = hydrateState(rawPayload, slotId, now);
-  } catch (cause) {
-    const err = new StorageError(
-      'CORRUPT_SAVE',
-      `Failed to hydrate save slot ${slotId} (${formatErrDetail(cause)}). Existing data has been preserved.`,
-      { slotId, cause },
-    );
-    lastStorageError = err.message;
-    throw err;
-  }
-
-  lastStorageError = null;
-  memorySaves.set(slotId, rawPayload);
-  return hydrated;
+    lastStorageError = null;
+    memorySaves.set(slotId, rawPayload);
+    return hydrated;
+  });
 }
 
 export function saveSlot(state: GameState, now = Date.now()): Promise<SaveWriteResult> {
@@ -555,15 +630,16 @@ export function saveSlot(state: GameState, now = Date.now()): Promise<SaveWriteR
       return;
     }
 
-    queue.pendingSave = {
+    const batch: PendingSaveBatch = {
       payload,
       waiters: [{ resolve, reject }],
     };
+    queue.pendingSave = batch;
 
     queue.tail = queue.tail.then(async () => {
-      const batch = queue.pendingSave;
-      if (!batch) return;
-      queue.pendingSave = null;
+      if (queue.pendingSave === batch) {
+        queue.pendingSave = null;
+      }
       try {
         const result = await performSaveWrite(batch.payload);
         for (const w of batch.waiters) w.resolve(result);
@@ -575,108 +651,93 @@ export function saveSlot(state: GameState, now = Date.now()): Promise<SaveWriteR
 }
 
 export function deleteSlot(slotId: SaveSlotId): Promise<void> {
-  const queue = getSlotQueue(slotId);
-  return new Promise<void>((resolve, reject) => {
-    queue.tail = queue.tail.then(async () => {
-      try {
-        await performSlotDelete(slotId);
-        resolve();
-      } catch (err) {
-        reject(err);
-      }
-    });
-  });
+  return enqueueSlotOperation(slotId, () => performSlotDelete(slotId));
 }
 
 export async function listSaveSlots(): Promise<SaveSlotSummary[]> {
-  const db = await openDatabase();
-  const backend: StorageBackend = db ? 'indexeddb' : 'memory';
-  const out: SaveSlotSummary[] = [];
+  return Promise.all(
+    SAVE_SLOTS.map((slotId) =>
+      enqueueSlotOperation(slotId, async (): Promise<SaveSlotSummary> => {
+        const db = await openDatabase();
+        const backend: StorageBackend = db ? 'indexeddb' : 'memory';
+        const rawPayload = db ? await idbGet<unknown>(db, STORE_SAVES, slotId) : memorySaves.get(slotId);
 
-  for (const slotId of SAVE_SLOTS) {
-    const queue = getSlotQueue(slotId);
-    await queue.tail;
+        if (rawPayload === undefined) {
+          return {
+            slotId,
+            exists: false,
+            savedAt: 0,
+            sectorDepth: 0,
+            sectorName: 'Empty Slot',
+            darkMatter: 0,
+            crewCount: 0,
+            status: 'empty',
+            storageBackend: backend,
+          };
+        }
 
-    const rawPayload = db ? await idbGet<unknown>(db, STORE_SAVES, slotId) : memorySaves.get(slotId);
-    if (rawPayload === undefined) {
-      out.push({
-        slotId,
-        exists: false,
-        savedAt: 0,
-        sectorDepth: 0,
-        sectorName: 'Empty Slot',
-        darkMatter: 0,
-        crewCount: 0,
-        status: 'empty',
-        storageBackend: backend,
-      });
-      continue;
-    }
+        if (!isValidPayloadShape(rawPayload)) {
+          return {
+            slotId,
+            exists: true,
+            savedAt: 0,
+            sectorDepth: 0,
+            sectorName: 'Corrupted Save Data',
+            darkMatter: 0,
+            crewCount: 0,
+            status: 'corrupt',
+            errorMessage: 'Unreadable save payload.',
+            storageBackend: backend,
+          };
+        }
 
-    if (!isValidPayloadShape(rawPayload)) {
-      out.push({
-        slotId,
-        exists: true,
-        savedAt: 0,
-        sectorDepth: 0,
-        sectorName: 'Corrupted Save Data',
-        darkMatter: 0,
-        crewCount: 0,
-        status: 'corrupt',
-        errorMessage: 'Unreadable save payload.',
-        storageBackend: backend,
-      });
-      continue;
-    }
+        if (rawPayload.schemaVersion !== SCHEMA_VERSION) {
+          return {
+            slotId,
+            exists: true,
+            savedAt: rawPayload.savedAt || 0,
+            sectorDepth: rawPayload.currentSector.depth,
+            sectorName: `Incompatible Schema (v${rawPayload.schemaVersion})`,
+            darkMatter: rawPayload.darkMatter || 0,
+            crewCount: Array.isArray(rawPayload.crew) ? rawPayload.crew.length : 0,
+            status: 'incompatible',
+            schemaVersion: rawPayload.schemaVersion,
+            errorMessage: `Requires schema v${SCHEMA_VERSION} (found v${rawPayload.schemaVersion}).`,
+            storageBackend: backend,
+          };
+        }
 
-    if (rawPayload.schemaVersion !== SCHEMA_VERSION) {
-      out.push({
-        slotId,
-        exists: true,
-        savedAt: rawPayload.savedAt || 0,
-        sectorDepth: rawPayload.currentSector.depth,
-        sectorName: `Incompatible Schema (v${rawPayload.schemaVersion})`,
-        darkMatter: rawPayload.darkMatter || 0,
-        crewCount: Array.isArray(rawPayload.crew) ? rawPayload.crew.length : 0,
-        status: 'incompatible',
-        schemaVersion: rawPayload.schemaVersion,
-        errorMessage: `Requires schema v${SCHEMA_VERSION} (found v${rawPayload.schemaVersion}).`,
-        storageBackend: backend,
-      });
-      continue;
-    }
-
-    try {
-      const sec = generateSector(rawPayload.currentSector.depth, rawPayload.currentSector.seed);
-      out.push({
-        slotId,
-        exists: true,
-        savedAt: rawPayload.savedAt || 0,
-        sectorDepth: rawPayload.currentSector.depth,
-        sectorName: sec.name,
-        darkMatter: rawPayload.darkMatter || 0,
-        crewCount: Array.isArray(rawPayload.crew) ? rawPayload.crew.length : 0,
-        status: 'valid',
-        schemaVersion: rawPayload.schemaVersion,
-        storageBackend: backend,
-      });
-    } catch (cause) {
-      out.push({
-        slotId,
-        exists: true,
-        savedAt: rawPayload.savedAt || 0,
-        sectorDepth: rawPayload.currentSector.depth || 0,
-        sectorName: 'Corrupted Save Data',
-        darkMatter: rawPayload.darkMatter || 0,
-        crewCount: Array.isArray(rawPayload.crew) ? rawPayload.crew.length : 0,
-        status: 'corrupt',
-        errorMessage: formatErrDetail(cause),
-        storageBackend: backend,
-      });
-    }
-  }
-
-  return out;
+        try {
+          const sec = generateSector(rawPayload.currentSector.depth, rawPayload.currentSector.seed);
+          return {
+            slotId,
+            exists: true,
+            savedAt: rawPayload.savedAt || 0,
+            sectorDepth: rawPayload.currentSector.depth,
+            sectorName: sec.name,
+            darkMatter: rawPayload.darkMatter || 0,
+            crewCount: Array.isArray(rawPayload.crew) ? rawPayload.crew.length : 0,
+            status: 'valid',
+            schemaVersion: rawPayload.schemaVersion,
+            storageBackend: backend,
+          };
+        } catch (cause) {
+          return {
+            slotId,
+            exists: true,
+            savedAt: rawPayload.savedAt || 0,
+            sectorDepth: rawPayload.currentSector.depth || 0,
+            sectorName: 'Corrupted Save Data',
+            darkMatter: rawPayload.darkMatter || 0,
+            crewCount: Array.isArray(rawPayload.crew) ? rawPayload.crew.length : 0,
+            status: 'corrupt',
+            errorMessage: formatErrDetail(cause),
+            storageBackend: backend,
+          };
+        }
+      }),
+    ),
+  );
 }
 
 export function __resetStorageForTests(): void {
@@ -689,6 +750,7 @@ export function __resetStorageForTests(): void {
   }
   activeDb = null;
   dbPromise = null;
+  dbOpenState = 'unopened';
   memorySaves.clear();
   memoryActiveSlot = 'slot-1';
   lastStorageError = null;

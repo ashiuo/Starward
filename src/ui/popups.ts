@@ -1595,9 +1595,16 @@ function renderCodexPopup(
       })
       .join('');
 
-    const backendBanner = storageStatus.persistent
-      ? 'IndexedDB Save Slots (Schema v3 · Persistent)'
-      : 'Session Memory Save Slots (Volatile — IndexedDB unavailable)';
+    let backendBanner = 'Session Memory Save Slots (Volatile — IndexedDB unsupported)';
+    if (storageStatus.backend === 'indexeddb') {
+      if (storageStatus.persistent) {
+        backendBanner = 'IndexedDB Save Slots (Schema v3 · Persistent)';
+      } else if (storageStatus.availability === 'open-failed') {
+        backendBanner = 'IndexedDB Save Slots (Unavailable — Database failed to open)';
+      } else {
+        backendBanner = 'IndexedDB Save Slots (Connecting)';
+      }
+    }
     const errorNotice = storageStatus.lastError
       ? `<div class="dim" style="color:var(--danger,#ff7a7a);margin:6px 0">${escapeHtml(storageStatus.lastError)}</div>`
       : '';

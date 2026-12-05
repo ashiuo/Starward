@@ -21,7 +21,8 @@ import {
 interface MockStoreOptions {
   failOpen?: Error | null;
   blockOpen?: boolean;
-  failReadKeys?: Map<string, 'req-error' | 'tx-abort'>;
+  failReadKeys?: Map<string, 'req-error' | 'tx-abort' | 'post-success-abort'>;
+  readDelayBySlot?: Map<string, number>;
   failWriteOnCompleteAbort?: boolean;
   failWriteRequest?: boolean;
   failDeleteAbort?: boolean;
@@ -41,8 +42,21 @@ class FakeIndexedDbEnvironment {
   maxConcurrentWrites = 0;
   readonly activeWritesBySlot = new Map<string, number>();
   readonly maxConcurrentWritesBySlot = new Map<string, number>();
+  readonly activeTxBySlot = new Map<string, number>();
+  readonly maxConcurrentTxBySlot = new Map<string, number>();
   writeLog: Array<{ slotId: string; credits: number }> = [];
+  opLog: string[] = [];
   opts: MockStoreOptions = {};
+
+  beginSlotTx(slotKey: string): void {
+    const cur = (this.activeTxBySlot.get(slotKey) ?? 0) + 1;
+    this.activeTxBySlot.set(slotKey, cur);
+    this.maxConcurrentTxBySlot.set(slotKey, Math.max(this.maxConcurrentTxBySlot.get(slotKey) ?? 0, cur));
+  }
+
+  endSlotTx(slotKey: string): void {
+    this.activeTxBySlot.set(slotKey, Math.max(0, (this.activeTxBySlot.get(slotKey) ?? 1) - 1));
+  }
 
   createFactory(): IDBFactory {
     const env = this;
@@ -121,26 +135,50 @@ class FakeIDBDatabase {
             onsuccess: null as ((ev: Event) => void) | null,
             onerror: null as ((ev: Event) => void) | null,
           };
-          queueMicrotask(() => {
-            const failMode = this.env.opts.failReadKeys?.get(key);
-            if (failMode === 'req-error') {
-              const e = new Error('Simulated read request error');
-              req.error = e as unknown as DOMException;
-              tx.error = e as unknown as DOMException;
-              req.onerror?.(new Event('error'));
-              return;
+          if (storeName === 'saves') {
+            this.env.beginSlotTx(key);
+            this.env.opLog.push(`read-start:${key}`);
+          }
+          const delay = storeName === 'saves' ? (this.env.opts.readDelayBySlot?.get(key) ?? 0) : 0;
+          const finishGet = () => {
+            try {
+              const failMode = this.env.opts.failReadKeys?.get(key);
+              if (failMode === 'req-error') {
+                const e = new Error('Simulated read request error');
+                req.error = e as unknown as DOMException;
+                tx.error = e as unknown as DOMException;
+                req.onerror?.(new Event('error'));
+                return;
+              }
+              if (failMode === 'tx-abort') {
+                const e = new Error('Simulated read abort');
+                tx.error = e as unknown as DOMException;
+                tx.onabort?.(new Event('abort'));
+                return;
+              }
+              const val = storeMap.get(key);
+              req.result = val === undefined ? undefined : structuredClone(val);
+              req.onsuccess?.(new Event('success'));
+              if (failMode === 'post-success-abort') {
+                const e = new Error('Read transaction aborted after request success');
+                e.name = 'AbortError';
+                tx.error = e as unknown as DOMException;
+                tx.onabort?.(new Event('abort'));
+                return;
+              }
+              if (storeName === 'saves') {
+                this.env.opLog.push(`read-end:${key}`);
+              }
+              tx.oncomplete?.(new Event('complete'));
+            } finally {
+              if (storeName === 'saves') {
+                this.env.endSlotTx(key);
+              }
             }
-            if (failMode === 'tx-abort') {
-              const e = new Error('Simulated read abort');
-              tx.error = e as unknown as DOMException;
-              tx.onabort?.(new Event('abort'));
-              return;
-            }
-            const val = storeMap.get(key);
-            req.result = val === undefined ? undefined : structuredClone(val);
-            req.onsuccess?.(new Event('success'));
-            tx.oncomplete?.(new Event('complete'));
-          });
+          };
+
+          if (delay > 0) setTimeout(finishGet, delay);
+          else queueMicrotask(finishGet);
           return req as unknown as IDBRequest;
         },
         put: (value: unknown, explicitKey?: string) => {
@@ -160,6 +198,10 @@ class FakeIDBDatabase {
             recordKey,
             Math.max(this.env.maxConcurrentWritesBySlot.get(recordKey) ?? 0, slotActive),
           );
+          if (storeName === 'saves') {
+            this.env.beginSlotTx(recordKey);
+            this.env.opLog.push(`write-start:${recordKey}`);
+          }
 
           const delay = this.env.opts.writeDelayBySlot?.get(recordKey) ?? this.env.opts.writeDelayMs ?? 0;
           setTimeout(() => {
@@ -190,11 +232,15 @@ class FakeIDBDatabase {
                   slotId: recordKey,
                   credits: Number((snapshot as { credits?: number }).credits ?? 0),
                 });
+                this.env.opLog.push(`write-end:${recordKey}`);
               }
               tx.oncomplete?.(new Event('complete'));
             } finally {
               this.env.activeWrites--;
               this.env.activeWritesBySlot.set(recordKey, (this.env.activeWritesBySlot.get(recordKey) ?? 1) - 1);
+              if (storeName === 'saves') {
+                this.env.endSlotTx(recordKey);
+              }
             }
           }, delay);
 
@@ -207,17 +253,30 @@ class FakeIDBDatabase {
             onsuccess: null as ((ev: Event) => void) | null,
             onerror: null as ((ev: Event) => void) | null,
           };
+          if (storeName === 'saves') {
+            this.env.beginSlotTx(key);
+            this.env.opLog.push(`delete-start:${key}`);
+          }
           queueMicrotask(() => {
-            if (this.env.opts.failDeleteAbort) {
-              const e = new Error('Delete transaction aborted');
-              e.name = 'AbortError';
-              tx.error = e as unknown as DOMException;
-              tx.onabort?.(new Event('abort'));
-              return;
+            try {
+              if (this.env.opts.failDeleteAbort) {
+                const e = new Error('Delete transaction aborted');
+                e.name = 'AbortError';
+                tx.error = e as unknown as DOMException;
+                tx.onabort?.(new Event('abort'));
+                return;
+              }
+              storeMap.delete(key);
+              if (storeName === 'saves') {
+                this.env.opLog.push(`delete-end:${key}`);
+              }
+              req.onsuccess?.(new Event('success'));
+              tx.oncomplete?.(new Event('complete'));
+            } finally {
+              if (storeName === 'saves') {
+                this.env.endSlotTx(key);
+              }
             }
-            storeMap.delete(key);
-            req.onsuccess?.(new Event('success'));
-            tx.oncomplete?.(new Event('complete'));
           });
           return req as unknown as IDBRequest;
         },
@@ -492,3 +551,145 @@ test('incompatible save versions and corrupt records are preserved and never cla
   assert.equal(summaries[2].exists, true);
   assert.equal(summaries[2].status, 'corrupt');
 });
+
+test('idbGet rejects with StorageError if transaction aborts after request succeeds', async () => {
+  const env = new FakeIndexedDbEnvironment();
+  installFakeIdb(env);
+
+  const seed = createFreshState('slot-1', 80_000);
+  seed.credits = 2468;
+  await saveSlot(seed, 80_000);
+
+  const db = await openDatabase();
+  assert.ok(db);
+
+  env.opts.failReadKeys = new Map([['slot-1', 'post-success-abort']]);
+  await assert.rejects(
+    () => idbGet(db, 'saves', 'slot-1'),
+    (err: unknown) => err instanceof StorageError && err.code === 'TRANSACTION_ABORTED',
+  );
+  await assert.rejects(
+    () => loadSlot('slot-1', 81_000),
+    (err: unknown) => err instanceof StorageError && err.code === 'TRANSACTION_ABORTED',
+  );
+  assert.equal((env.stores.saves.get('slot-1') as { credits: number }).credits, 2468);
+});
+
+test('slot reads, writes, and deletes serialize per slot, stay independent across slots, and empty-slot init does not deadlock', async () => {
+  const env = new FakeIndexedDbEnvironment();
+  installFakeIdb(env);
+
+  // 1. Read requested while a save is pending -> read must wait and observe the saved credits
+  const base = createFreshState('slot-1', 90_000);
+  base.credits = 100;
+  await saveSlot(base, 90_000);
+
+  env.opts.writeDelayBySlot = new Map([['slot-1', 40]]);
+  const updated = createFreshState('slot-1', 90_100);
+  updated.credits = 450;
+
+  const pSaveThenRead = saveSlot(updated, 90_100);
+  const pQueuedRead = loadSlot('slot-1', 90_200);
+  const [, readAfterSave] = await Promise.all([pSaveThenRead, pQueuedRead]);
+  assert.equal(readAfterSave.credits, 450);
+  assert.equal(env.maxConcurrentTxBySlot.get('slot-1'), 1);
+
+  // 2. Save requested while a read is pending + independent slot-2 save during slow slot-1 read
+  env.opLog.length = 0;
+  env.maxConcurrentTxBySlot.clear();
+  env.opts.readDelayBySlot = new Map([['slot-1', 45]]);
+  env.opts.writeDelayBySlot = new Map([['slot-2', 5]]);
+
+  const pSlowRead = loadSlot('slot-1', 91_000);
+  await new Promise((r) => setTimeout(r, 8)); // Let read enter IDB transaction
+  const s1AfterRead = createFreshState('slot-1', 91_050);
+  s1AfterRead.credits = 777;
+  const s2Fast = createFreshState('slot-2', 91_060);
+  s2Fast.credits = 888;
+
+  const completion: string[] = [];
+  const pSaveAfterRead = saveSlot(s1AfterRead, 91_050).then(() => completion.push('save-slot-1'));
+  const pFastSlot2 = saveSlot(s2Fast, 91_060).then(() => completion.push('save-slot-2'));
+  const pSlowReadMarked = pSlowRead.then((st) => {
+    completion.push('read-slot-1');
+    return st;
+  });
+
+  const [loadedBeforeSave] = await Promise.all([pSlowReadMarked, pSaveAfterRead, pFastSlot2]);
+  assert.equal(loadedBeforeSave.credits, 450, 'read-in-flight should see value prior to queued save');
+  assert.equal((env.stores.saves.get('slot-1') as { credits: number }).credits, 777);
+  assert.equal(env.maxConcurrentTxBySlot.get('slot-1'), 1, 'slot-1 read and write must never overlap');
+  assert.equal(completion[0], 'save-slot-2', 'slot-2 must remain independent of slow slot-1 read');
+
+  // 3. Delete requested while a read is pending -> read completes before delete removes it
+  env.maxConcurrentTxBySlot.clear();
+  const pReadBeforeDelete = loadSlot('slot-1', 92_000);
+  await new Promise((r) => setTimeout(r, 8));
+  const pQueuedDelete = deleteSlot('slot-1');
+
+  const [readResult] = await Promise.all([pReadBeforeDelete, pQueuedDelete]);
+  assert.equal(readResult.credits, 777);
+  assert.equal(env.stores.saves.has('slot-1'), false);
+  assert.equal(env.maxConcurrentTxBySlot.get('slot-1'), 1, 'slot-1 read and delete must never overlap');
+
+  // 4. Empty-slot initialization completes without deadlock and keeps subsequent queued saves ordered
+  env.opts.readDelayBySlot = new Map([['slot-3', 30]]);
+  env.opts.writeDelayBySlot = new Map([['slot-3', 10]]);
+  const pInitEmpty = loadSlot('slot-3', 93_000);
+  const s3Queued = createFreshState('slot-3', 93_050);
+  s3Queued.credits = 1234;
+  const pSaveAfterInit = saveSlot(s3Queued, 93_050);
+  const [initializedEmpty] = await Promise.all([pInitEmpty, pSaveAfterInit]);
+  assert.equal(initializedEmpty.slotId, 'slot-3');
+  assert.equal((env.stores.saves.get('slot-3') as { credits: number }).credits, 1234);
+
+  // 5. Queue failures do not permanently block subsequent operations on the same slot
+  env.opts.readDelayBySlot = undefined;
+  env.opts.writeDelayBySlot = undefined;
+  env.opts.failReadKeys = new Map([['slot-3', 'tx-abort']]);
+  await assert.rejects(() => loadSlot('slot-3', 94_000), (err: unknown) => err instanceof StorageError);
+  env.opts.failReadKeys.clear();
+  const recovered = await loadSlot('slot-3', 94_100);
+  assert.equal(recovered.credits, 1234);
+});
+
+test('getStorageStatus distinguishes unsupported IndexedDB, open failure, and active persistence without silently switching to memory', async () => {
+  // 1. Unsupported environment
+  installFakeIdb(null);
+  const unsupported = getStorageStatus();
+  assert.equal(unsupported.backend, 'memory');
+  assert.equal(unsupported.persistent, false);
+  assert.equal(unsupported.supported, false);
+  assert.equal(unsupported.availability, 'volatile-memory');
+
+  // 2. Supported environment before opening
+  const env = new FakeIndexedDbEnvironment();
+  installFakeIdb(env);
+  const beforeOpen = getStorageStatus();
+  assert.equal(beforeOpen.backend, 'indexeddb');
+  assert.equal(beforeOpen.persistent, false);
+  assert.equal(beforeOpen.supported, true);
+  assert.equal(beforeOpen.availability, 'uninitialized');
+
+  // 3. IndexedDB open failure -> stays 'indexeddb', reports persistent=false and availability='open-failed'
+  env.opts.failOpen = new Error('Storage disabled by policy');
+  await assert.rejects(() => openDatabase(), (err: unknown) => err instanceof StorageError && err.code === 'OPEN_FAILED');
+  const failedStatus = getStorageStatus();
+  assert.equal(failedStatus.backend, 'indexeddb');
+  assert.equal(failedStatus.persistent, false);
+  assert.equal(failedStatus.supported, true);
+  assert.equal(failedStatus.available, false);
+  assert.equal(failedStatus.availability, 'open-failed');
+  assert.ok(failedStatus.lastError && failedStatus.lastError.includes('Storage disabled by policy'));
+
+  // 4. Subsequent successful open -> transitions to persistent=true
+  env.opts.failOpen = null;
+  await openDatabase();
+  const readyStatus = getStorageStatus();
+  assert.equal(readyStatus.backend, 'indexeddb');
+  assert.equal(readyStatus.persistent, true);
+  assert.equal(readyStatus.available, true);
+  assert.equal(readyStatus.availability, 'persistent');
+  assert.equal(readyStatus.lastError, null);
+});
+
