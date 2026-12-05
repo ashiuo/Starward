@@ -52,7 +52,7 @@ import {
   radarCooldownSec,
   usedCargoWeight,
 } from '../scripts/state';
-import { deleteSlot, listSaveSlots, loadSlot, saveSlot, setActiveSlotId } from '../scripts/storage';
+import { deleteSlot, listSaveSlots, loadSlot, SAVE_SLOTS, saveSlot, setActiveSlotId } from '../scripts/storage';
 import type {
   FleetOrderKind,
   GameState,
@@ -77,6 +77,7 @@ export class StarwardShell {
   private saveSlots: SaveSlotSummary[] = [];
   private radarAnimAt = 0;
   private toastTimer = 0;
+  private lastStorageErrorToastAt = 0;
   private lastClick = { x: 0, y: 0 };
   private viewport = new MapViewportController();
 
@@ -145,9 +146,54 @@ export class StarwardShell {
   }
 
   async refreshSlotSummaries(): Promise<void> {
-    this.saveSlots = await listSaveSlots();
+    try {
+      this.saveSlots = await listSaveSlots();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err ?? 'Unknown storage error');
+      this.saveSlots = SAVE_SLOTS.map((slotId) => ({
+        slotId,
+        exists: true,
+        savedAt: 0,
+        sectorDepth: 0,
+        sectorName: 'Storage Read Error',
+        darkMatter: 0,
+        crewCount: 0,
+        status: 'error',
+        errorMessage: msg,
+      }));
+      this.reportStorageError('Unable to list save slots', err, false);
+    }
     if (this.activePopup?.type === 'codex' && this.codexTab === 'settings') {
       this.renderPopup();
+    }
+  }
+
+  reportStorageError(context: string, err: unknown, forceToast = true): void {
+    const detail = err instanceof Error ? err.message : String(err ?? 'Unknown storage failure');
+    const now = Date.now();
+    if (forceToast || now - this.lastStorageErrorToastAt >= 12000) {
+      this.lastStorageErrorToastAt = now;
+      this.showToast(`${context}: ${detail}`);
+    }
+    if (this.activePopup?.type === 'codex' && this.codexTab === 'settings') {
+      this.renderPopup(now);
+    }
+  }
+
+  async persistState(now = Date.now(), notifySuccess = false): Promise<void> {
+    try {
+      const res = await saveSlot(this.state, now);
+      if (notifySuccess) {
+        await this.refreshSlotSummaries();
+        const label = res.slotId.replace('slot-', 'Slot ');
+        this.showToast(
+          res.persistent
+            ? `Saved ${label} to IndexedDB.`
+            : `Saved ${label} in volatile session memory (IndexedDB unavailable).`,
+        );
+      }
+    } catch (err) {
+      this.reportStorageError('Save failed', err, notifySuccess);
     }
   }
 
@@ -170,7 +216,7 @@ export class StarwardShell {
         this.activeSystemNodeId = null;
         this.viewport.reset();
       }
-      void saveSlot(this.state);
+      void this.persistState();
       this.renderAll();
     }
   }
@@ -292,7 +338,7 @@ export class StarwardShell {
       const vol = Math.max(0, Math.min(1, Number(target.value) / 100));
       this.state.musicVolume = vol;
       musicSynth.configure(this.state.musicEnabled, this.state.musicTrack, this.state.musicVolume);
-      void saveSlot(this.state);
+      void this.persistState();
       const label = target.nextElementSibling;
       if (label) label.textContent = `${Math.round(vol * 100)}%`;
       return;
@@ -305,34 +351,46 @@ export class StarwardShell {
   }
 
   private async switchSaveSlot(slotId: SaveSlotId): Promise<void> {
-    await saveSlot(this.state);
-    await setActiveSlotId(slotId);
-    this.state = await loadSlot(slotId, Date.now());
-    this.activeSystemNodeId = null;
-    this.viewport.reset();
-    this.activePopup = null;
-    fx.setVfxEnabled(this.state.vfxEnabled);
-    musicSynth.configure(this.state.musicEnabled, this.state.musicTrack, this.state.musicVolume);
-    await this.refreshSlotSummaries();
-    this.renderAll();
-    this.showToast(`Loaded ${slotId.replace('slot-', 'Slot ')} (${this.state.sector.name}).`);
+    try {
+      await saveSlot(this.state);
+      const nextState = await loadSlot(slotId, Date.now());
+      await setActiveSlotId(slotId);
+      this.state = nextState;
+      this.activeSystemNodeId = null;
+      this.viewport.reset();
+      this.activePopup = null;
+      fx.setVfxEnabled(this.state.vfxEnabled);
+      musicSynth.configure(this.state.musicEnabled, this.state.musicTrack, this.state.musicVolume);
+      await this.refreshSlotSummaries();
+      this.renderAll();
+      this.showToast(`Loaded ${slotId.replace('slot-', 'Slot ')} (${this.state.sector.name}).`);
+    } catch (err) {
+      await this.refreshSlotSummaries();
+      this.reportStorageError(`Could not switch to ${slotId.replace('slot-', 'Slot ')}`, err, true);
+    }
   }
 
   private async wipeSaveSlot(slotId: SaveSlotId): Promise<void> {
     const now = Date.now();
-    await deleteSlot(slotId);
-    if (slotId === this.state.slotId) {
-      this.state = createFreshState(slotId, now);
-      await saveSlot(this.state, now);
-      this.activeSystemNodeId = null;
-      this.viewport.reset();
-      musicSynth.configure(this.state.musicEnabled, this.state.musicTrack, this.state.musicVolume);
-      fx.triggerWarpStreak();
+    try {
+      await deleteSlot(slotId);
+      if (slotId === this.state.slotId) {
+        const fresh = createFreshState(slotId, now);
+        await saveSlot(fresh, now);
+        this.state = fresh;
+        this.activeSystemNodeId = null;
+        this.viewport.reset();
+        musicSynth.configure(this.state.musicEnabled, this.state.musicTrack, this.state.musicVolume);
+        fx.triggerWarpStreak();
+      }
+      this.activePopup = null;
+      await this.refreshSlotSummaries();
+      this.renderAll(now);
+      this.showToast(`Wiped ${slotId.replace('slot-', 'Slot ')} — Captain & fresh frontier commissioned.`);
+    } catch (err) {
+      await this.refreshSlotSummaries();
+      this.reportStorageError(`Could not wipe ${slotId.replace('slot-', 'Slot ')}`, err, true);
     }
-    this.activePopup = null;
-    await this.refreshSlotSummaries();
-    this.renderAll(now);
-    this.showToast(`Wiped ${slotId.replace('slot-', 'Slot ')} — Captain & fresh frontier commissioned.`);
   }
 
   private handleClick(ev: MouseEvent): void {
@@ -783,7 +841,7 @@ export class StarwardShell {
         this.state.musicEnabled = !this.state.musicEnabled;
         musicSynth.unlockAndStart();
         musicSynth.configure(this.state.musicEnabled, this.state.musicTrack, this.state.musicVolume);
-        void saveSlot(this.state, now);
+        void this.persistState(now);
         this.renderAll(now);
         this.showToast(this.state.musicEnabled ? 'Space music playing.' : 'Space music muted.');
         return;
@@ -796,7 +854,7 @@ export class StarwardShell {
           this.state.musicEnabled = true;
           musicSynth.unlockAndStart();
           musicSynth.configure(true, track, this.state.musicVolume);
-          void saveSlot(this.state, now);
+          void this.persistState(now);
           const meta = MUSIC_TRACKS.find((t) => t.id === track);
           this.renderAll(now);
           if (meta) this.showToast(`Now playing: ${meta.title} (${meta.mood})`);
@@ -807,20 +865,19 @@ export class StarwardShell {
       case 'toggle-sfx':
         this.state.sfxEnabled = !this.state.sfxEnabled;
         fx.playTone('click', this.state.sfxEnabled);
-        void saveSlot(this.state, now);
+        void this.persistState(now);
         this.renderPopup(now);
         return;
 
       case 'toggle-vfx':
         this.state.vfxEnabled = !this.state.vfxEnabled;
         fx.setVfxEnabled(this.state.vfxEnabled);
-        void saveSlot(this.state, now);
+        void this.persistState(now);
         this.renderPopup(now);
         return;
 
       case 'save-now':
-        void saveSlot(this.state, now).then(() => this.refreshSlotSummaries());
-        this.showToast(`Saved ${this.state.slotId.replace('slot-', 'Slot ')} to IndexedDB.`);
+        void this.persistState(now, true);
         return;
 
       case 'switch-slot': {

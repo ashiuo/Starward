@@ -37,6 +37,7 @@ import {
   usedCargoWeight,
   voidPerkCost,
 } from '../scripts/state';
+import { getStorageStatus } from '../scripts/storage';
 import { aggregateCrewTraitEffects, crewMemberWage, getTraitDef } from '../scripts/traits';
 import type {
   CrewMember,
@@ -1560,13 +1561,21 @@ function renderCodexPopup(
     `,
     ).join('');
 
+    const storageStatus = getStorageStatus();
     const slotRows = saveSlots
       .map((slot) => {
         const isCurrent = slot.slotId === state.slotId;
         const label = slot.slotId.replace('slot-', 'Slot ');
-        const metaText = slot.exists
-          ? `Sector ${slot.sectorDepth} (${escapeHtml(slot.sectorName)}) · ${slot.darkMatter} DM · ${slot.crewCount} Crew`
-          : 'Empty Frontier Slot';
+        const status = slot.status ?? (slot.exists ? 'valid' : 'empty');
+        let metaText = 'Empty Frontier Slot';
+        if (status === 'valid') {
+          metaText = `Sector ${slot.sectorDepth} (${escapeHtml(slot.sectorName)}) · ${slot.darkMatter} DM · ${slot.crewCount} Crew`;
+        } else if (status === 'incompatible') {
+          metaText = `Incompatible Schema (v${slot.schemaVersion ?? '?'}) — Protected`;
+        } else if (status === 'corrupt' || status === 'error') {
+          metaText = `Unreadable (${escapeHtml(slot.errorMessage || 'Storage error')}) — Preserved`;
+        }
+        const canLoad = status === 'valid' || status === 'empty';
         return `
           <div class="row-item">
             <div>
@@ -1577,7 +1586,7 @@ function renderCodexPopup(
               ${
                 isCurrent
                   ? `<button type="button" data-action="save-now">Save</button>`
-                  : `<button type="button" class="primary" data-action="switch-slot" data-slot="${slot.slotId}">${slot.exists ? 'Load' : 'Start Here'}</button>`
+                  : `<button type="button" class="primary" data-action="switch-slot" data-slot="${slot.slotId}" ${canLoad ? '' : 'disabled'}>${status === 'valid' ? 'Load' : status === 'empty' ? 'Start Here' : 'Locked'}</button>`
               }
               <button type="button" class="danger" data-action="ask-reset-slot" data-slot="${slot.slotId}" ${!slot.exists && !isCurrent ? 'disabled' : ''}>Wipe</button>
             </div>
@@ -1585,6 +1594,13 @@ function renderCodexPopup(
         `;
       })
       .join('');
+
+    const backendBanner = storageStatus.persistent
+      ? 'IndexedDB Save Slots (Schema v3 · Persistent)'
+      : 'Session Memory Save Slots (Volatile — IndexedDB unavailable)';
+    const errorNotice = storageStatus.lastError
+      ? `<div class="dim" style="color:var(--danger,#ff7a7a);margin:6px 0">${escapeHtml(storageStatus.lastError)}</div>`
+      : '';
 
     inner = `
       <div style="margin-bottom:14px">
@@ -1615,7 +1631,8 @@ function renderCodexPopup(
       </div>
 
       <div style="margin-top:14px">
-        <div class="popup-kicker">IndexedDB Save Slots (Schema v3)</div>
+        <div class="popup-kicker">${backendBanner}</div>
+        ${errorNotice}
         ${slotRows}
       </div>
     `;

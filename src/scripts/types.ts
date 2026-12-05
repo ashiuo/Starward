@@ -384,6 +384,8 @@ export interface CompactSavePayload {
   lastTick: number;
 }
 
+export type SaveSlotStatus = 'empty' | 'valid' | 'incompatible' | 'corrupt' | 'error';
+
 export interface SaveSlotSummary {
   slotId: SaveSlotId;
   exists: boolean;
@@ -392,6 +394,10 @@ export interface SaveSlotSummary {
   sectorName: string;
   darkMatter: number;
   crewCount: number;
+  status?: SaveSlotStatus;
+  schemaVersion?: number;
+  errorMessage?: string;
+  storageBackend?: 'indexeddb' | 'memory';
 }
 
 export interface GameState {

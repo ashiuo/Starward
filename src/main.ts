@@ -1,8 +1,54 @@
 import './ui/styles.css';
 import { advanceSimulation } from './scripts/engine';
 import { fx } from './scripts/fx';
-import { initAndLoadActiveState, saveSlot } from './scripts/storage';
+import { initAndLoadActiveState } from './scripts/storage';
 import { StarwardShell } from './ui/shell';
+
+function renderBootStorageError(root: HTMLElement, err: unknown, onRetry: () => void): void {
+  const message = err instanceof Error ? err.message : String(err ?? 'Unknown storage failure');
+  root.innerHTML = '';
+
+  const wrap = document.createElement('div');
+  wrap.className = 'popup-backdrop';
+
+  const panel = document.createElement('section');
+  panel.className = 'popup-panel narrow';
+
+  const head = document.createElement('div');
+  head.className = 'popup-head';
+  const titleWrap = document.createElement('div');
+  const kicker = document.createElement('div');
+  kicker.className = 'popup-kicker';
+  kicker.textContent = 'Save Protection';
+  const heading = document.createElement('h2');
+  heading.textContent = 'Unable to Load Save Data';
+  titleWrap.append(kicker, heading);
+  head.append(titleWrap);
+
+  const msg = document.createElement('p');
+  msg.textContent = message;
+
+  const note = document.createElement('p');
+  note.className = 'dim';
+  note.textContent =
+    'Your existing browser save has been preserved and was not overwritten with a new game. Check browser storage permissions or retry loading.';
+
+  const actions = document.createElement('div');
+  actions.style.display = 'flex';
+  actions.style.gap = '8px';
+  actions.style.marginTop = '12px';
+
+  const retryBtn = document.createElement('button');
+  retryBtn.type = 'button';
+  retryBtn.className = 'primary';
+  retryBtn.textContent = 'Retry Load';
+  retryBtn.addEventListener('click', onRetry);
+
+  actions.append(retryBtn);
+  panel.append(head, msg, note, actions);
+  wrap.append(panel);
+  root.append(wrap);
+}
 
 async function bootstrap(): Promise<void> {
   const root = document.getElementById('app');
@@ -11,15 +57,23 @@ async function bootstrap(): Promise<void> {
   fx.init();
 
   const now = Date.now();
-  const state = await initAndLoadActiveState(now);
-  const startupOutcomes = advanceSimulation(state, now);
-  await saveSlot(state, now);
+  let state;
+  try {
+    state = await initAndLoadActiveState(now);
+  } catch (err) {
+    renderBootStorageError(root, err, () => {
+      void bootstrap();
+    });
+    return;
+  }
 
+  const startupOutcomes = advanceSimulation(state, now);
   const shell = new StarwardShell(state);
   shell.mount(root);
   if (startupOutcomes.length > 0) {
     shell.applyOutcomes(startupOutcomes);
   }
+  await shell.persistState(now);
 
   // Simulation tick (1s): passive Stardust, Warp Charge, and mission completions
   window.setInterval(() => {
@@ -39,11 +93,11 @@ async function bootstrap(): Promise<void> {
 
   // Async background IndexedDB autosave every 5s
   window.setInterval(() => {
-    void saveSlot(shell.getState());
+    void shell.persistState();
   }, 5000);
 
   window.addEventListener('pagehide', () => {
-    void saveSlot(shell.getState());
+    void shell.persistState();
   });
 }
 
