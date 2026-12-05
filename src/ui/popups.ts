@@ -1,0 +1,1725 @@
+import { getShipSkillPools } from '../scripts/cards';
+import {
+  FACTIONS_CATALOG,
+  getDynamicMarketPrice,
+  getPoiFaction,
+  getTotalHoardedQty,
+  isMarketCornered,
+} from '../scripts/economy';
+import { activeProbeCount, isCrewBusy, isNodeBusy, isPoiBusy } from '../scripts/engine';
+import { COLONY_GOODS, getGoodDef, GOODS_LIST, MINERALS_LIST, type GoodId } from '../scripts/goods';
+import { INITIAL_PRICES } from '../scripts/initialPrices';
+import { MUSIC_TRACKS } from '../scripts/music';
+import { ROLE_META } from '../scripts/procedural';
+import { hashSeed, mulberry32 } from '../scripts/rng';
+import {
+  countEnlistedCrew,
+  countOfficers,
+  crewHireCost,
+  fleetDeployCost,
+  formatDuration,
+  formatNum,
+  getSystemStationBonus,
+  hullTierUpgradeCost,
+  maxActiveProbes,
+  maxCargoCapacity,
+  maxCrewSlots,
+  maxFleetSlots,
+  maxOfficerSlots,
+  passiveCreditsPerSec,
+  passiveDataPerMin,
+  radarCooldownSec,
+  sectorJumpDarkMatterPreview,
+  shipBayCost,
+  shipCruiseSpeedMult,
+  stationUpgradeCost,
+  totalPayrollCost,
+  usedCargoWeight,
+  voidPerkCost,
+} from '../scripts/state';
+import { aggregateCrewTraitEffects, crewMemberWage, getTraitDef } from '../scripts/traits';
+import type {
+  CrewMember,
+  FactionId,
+  FleetVessel,
+  GameState,
+  PopupKind,
+  SaveSlotSummary,
+  SectorNode,
+  ShipBayKey,
+  SystemPoi,
+} from '../scripts/types';
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] || ch));
+}
+
+function arrowBtn(detailKey: string, currentDetail?: string): string {
+  const open = currentDetail === detailKey;
+  return `<button type="button" class="arrow-expand-btn ${open ? 'active' : ''}" data-action="toggle-detail" data-detail="${escapeHtml(detailKey)}" title="Expand telemetry detail to the right">${open ? '▼' : '▶'}</button>`;
+}
+
+function wrapWithDrawer(mainHtml: string, drawerHtml: string | null): { html: string; hasDrawer: boolean } {
+  if (!drawerHtml) return { html: mainHtml, hasDrawer: false };
+  return {
+    hasDrawer: true,
+    html: `
+      <div class="popup-split">
+        <div class="popup-main">${mainHtml}</div>
+        <aside class="detail-drawer" aria-label="Expanded Detail Panel">${drawerHtml}</aside>
+      </div>
+    `,
+  };
+}
+
+function renderTradeSlider(qty: number, label = 'Trade Qty'): string {
+  return `
+    <div class="slider-row">
+      <span class="dim" style="font-size:0.8rem">${label}</span>
+      <button type="button" class="slider-arrow-btn" data-action="step-slider" data-delta="-1">◀</button>
+      <input type="range" min="1" max="15" value="${qty}" data-action="trade-slider"/>
+      <button type="button" class="slider-arrow-btn" data-action="step-slider" data-delta="1">▶</button>
+      <b class="num" style="min-width:26px;text-align:right" data-bind="slider-qty">${qty}×</b>
+    </div>
+  `;
+}
+
+function planetEmblemSvg(node: SectorNode): string {
+  const ring = node.hasRings
+    ? `<ellipse cx="54" cy="54" rx="44" ry="14" fill="none" stroke="${node.color}" stroke-width="2.6" stroke-opacity="0.7" transform="rotate(-22 54 54)"/>`
+    : '';
+  return `
+    <svg viewBox="0 0 108 108" width="108" height="108" aria-hidden="true">
+      <defs>
+        <radialGradient id="pl-${node.id}" cx="35%" cy="32%" r="68%">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.9"/>
+          <stop offset="35%" stop-color="${node.color}"/>
+          <stop offset="100%" stop-color="#081326"/>
+        </radialGradient>
+      </defs>
+      <circle cx="54" cy="54" r="46" fill="${node.color}" fill-opacity="0.1"/>
+      <circle cx="54" cy="54" r="28" fill="url(#pl-${node.id})" stroke="${node.color}" stroke-opacity="0.7" stroke-width="1.5"/>
+      ${ring}
+    </svg>
+  `;
+}
+
+function poiEmblemSvg(poi: SystemPoi): string {
+  if (poi.kind === 'base' && poi.station) {
+    const lv = poi.station.level;
+    return `
+      <svg viewBox="0 0 108 108" width="108" height="108" aria-hidden="true">
+        <circle cx="54" cy="54" r="42" fill="none" stroke="#64f4df" stroke-opacity="${lv >= 3 || poi.station.claimed ? 0.58 : 0.22}" stroke-width="1.6" stroke-dasharray="4 4"/>
+        ${lv >= 2 ? '<rect x="14" y="47" width="18" height="14" rx="3" fill="#2c5f9e" stroke="#8de4ff"/><rect x="76" y="47" width="18" height="14" rx="3" fill="#2c5f9e" stroke="#8de4ff"/>' : ''}
+        <polygon points="54,24 78,39 78,69 54,84 30,69 30,39" fill="#173866" stroke="#9ec5ff" stroke-width="2.4"/>
+        <circle cx="54" cy="54" r="10" fill="#64f4df"/>
+        ${lv >= 4 ? '<circle cx="54" cy="20" r="4" fill="#b78cff"/><circle cx="54" cy="88" r="4" fill="#b78cff"/>' : ''}
+      </svg>
+    `;
+  }
+  return `
+    <svg viewBox="0 0 108 108" width="108" height="108" aria-hidden="true">
+      <circle cx="54" cy="54" r="44" fill="${poi.color}" fill-opacity="0.12" stroke="${poi.color}" stroke-opacity="0.3" stroke-dasharray="4 4"/>
+      <circle cx="54" cy="54" r="26" fill="${poi.color}" fill-opacity="0.88" stroke="#ffffff" stroke-width="1.4"/>
+      ${poi.hasRings ? `<ellipse cx="54" cy="54" rx="42" ry="13" fill="none" stroke="${poi.color}" stroke-width="2.2" transform="rotate(-18 54 54)"/>` : ''}
+    </svg>
+  `;
+}
+
+function flagshipSchematicSvg(state: GameState, selectedBay: ShipBayKey): string {
+  const { ship } = state;
+  const thrusterGlow = Math.min(1, 0.45 + (ship.driveLevel - 1) * 0.14);
+  const scannerRings = Math.min(3, ship.scannerLevel);
+  const hullSpan = ship.hullTier >= 3 ? 88 : ship.hullTier >= 2 ? 78 : 66;
+  const bayStroke = (k: ShipBayKey, base: string) => (selectedBay === k ? '#ffffff' : base);
+  const bayWidth = (k: ShipBayKey) => (selectedBay === k ? '2.4' : '1.3');
+
+  return `
+    <svg class="ship-schematic-svg" viewBox="0 0 240 132" aria-label="Interactive Ship Schematic">
+      <defs>
+        <linearGradient id="hull-grad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#36669c"/>
+          <stop offset="55%" stop-color="#1d3c6a"/>
+          <stop offset="100%" stop-color="#0e203e"/>
+        </linearGradient>
+      </defs>
+
+      <polygon points="44,${66 - hullSpan * 0.56} 142,44 142,88 44,${66 + hullSpan * 0.56} 64,66" fill="#132a4f" stroke="#5cb8ff" stroke-width="1.4"/>
+      ${ship.hullTier >= 2 ? '<polygon points="78,24 134,42 118,48 64,34" fill="#1f4276" stroke="#64f4df" stroke-width="1"/><polygon points="78,108 134,90 118,84 64,98" fill="#1f4276" stroke="#64f4df" stroke-width="1"/>' : ''}
+      ${ship.hullTier >= 3 ? '<polygon points="136,46 196,66 136,86 156,66" fill="#264f8a" stroke="#b78cff" stroke-width="1.2"/>' : ''}
+
+      <polygon points="48,42 176,53 206,66 176,79 48,90 36,66" fill="url(#hull-grad)" stroke="#64f4df" stroke-width="1.6"/>
+
+      <g class="bay-hotspot" data-action="select-bay" data-bay="drive">
+        <ellipse cx="26" cy="49" rx="${13 + ship.driveLevel * 2.5}" ry="5" fill="#64f4df" opacity="${thrusterGlow.toFixed(2)}" stroke="${bayStroke('drive', '#64f4df')}" stroke-width="${bayWidth('drive')}"/>
+        <ellipse cx="26" cy="83" rx="${13 + ship.driveLevel * 2.5}" ry="5" fill="#64f4df" opacity="${thrusterGlow.toFixed(2)}" stroke="${bayStroke('drive', '#64f4df')}" stroke-width="${bayWidth('drive')}"/>
+      </g>
+
+      <g class="bay-hotspot" data-action="select-bay" data-bay="cargo">
+        <rect x="64" y="54" width="28" height="24" rx="4" fill="#1b3a63" stroke="${bayStroke('cargo', '#ffd166')}" stroke-width="${bayWidth('cargo')}"/>
+      </g>
+
+      <g class="bay-hotspot" data-action="select-bay" data-bay="quarters">
+        <rect x="96" y="47" width="18" height="14" rx="3" fill="#1d445d" stroke="${bayStroke('quarters', '#5eead4')}" stroke-width="${bayWidth('quarters')}"/>
+      </g>
+
+      <g class="bay-hotspot" data-action="select-bay" data-bay="officers">
+        <rect x="96" y="71" width="18" height="14" rx="3" fill="#2f2159" stroke="${bayStroke('officers', '#b78cff')}" stroke-width="${bayWidth('officers')}"/>
+      </g>
+
+      <g class="bay-hotspot" data-action="select-bay" data-bay="capacitor">
+        <circle cx="126" cy="66" r="${9 + Math.min(4, ship.capacitorLevel)}" fill="#1b1442" stroke="${bayStroke('capacitor', '#b78cff')}" stroke-width="${bayWidth('capacitor')}"/>
+        <circle cx="126" cy="66" r="4" fill="#b78cff"/>
+      </g>
+
+      <g class="bay-hotspot" data-action="select-bay" data-bay="mining">
+        <rect x="64" y="29" width="24" height="9" rx="2" fill="#52351a" stroke="${bayStroke('mining', '#ffb469')}" stroke-width="${bayWidth('mining')}"/>
+        <rect x="64" y="94" width="24" height="9" rx="2" fill="#52351a" stroke="${bayStroke('mining', '#ffb469')}" stroke-width="${bayWidth('mining')}"/>
+      </g>
+
+      <g class="bay-hotspot" data-action="select-bay" data-bay="hardpoint">
+        <polygon points="140,48 160,55 140,59" fill="#4b1e2e" stroke="${bayStroke('hardpoint', '#ff7a7a')}" stroke-width="${bayWidth('hardpoint')}"/>
+        <polygon points="140,84 160,77 140,73" fill="#4b1e2e" stroke="${bayStroke('hardpoint', '#ff7a7a')}" stroke-width="${bayWidth('hardpoint')}"/>
+      </g>
+
+      <g class="bay-hotspot" data-action="select-bay" data-bay="scanner">
+        <polygon points="160,59 188,66 160,73" fill="#64f4df" fill-opacity="0.86" stroke="${bayStroke('scanner', '#ffffff')}" stroke-width="${bayWidth('scanner')}"/>
+        ${Array.from({ length: scannerRings }, (_, i) => `<path d="M${198 + i * 7} ${56 - i * 4} Q${206 + i * 8} 66 ${198 + i * 7} ${76 + i * 4}" fill="none" stroke="#64f4df" stroke-width="1.3" opacity="${0.85 - i * 0.2}"/>`).join('')}
+      </g>
+    </svg>
+  `;
+}
+
+function crewPortraitSvg(crew: CrewMember): string {
+  const rng = mulberry32(hashSeed(crew.portraitSeed));
+  const skinTones = ['#f3c6a5', '#d99e7a', '#8e5d45', '#b9d8f2', '#c8b8ef'];
+  const skin = skinTones[Math.floor(rng() * skinTones.length)];
+  const visorGlow = crew.color;
+  return `
+    <svg viewBox="0 0 74 86" width="74" height="86" aria-hidden="true">
+      <path d="M12 86 C14 62, 60 62, 62 86 Z" fill="#182a4c" stroke="${visorGlow}" stroke-width="1.5"/>
+      <circle cx="37" cy="36" r="19" fill="#0d1b36" stroke="${visorGlow}" stroke-width="1.8"/>
+      <circle cx="37" cy="36" r="13.5" fill="${skin}"/>
+      <rect x="26" y="30" width="22" height="7.5" rx="3.5" fill="#09152b" stroke="${visorGlow}" stroke-width="1.2"/>
+      <circle cx="32.5" cy="33.8" r="1.6" fill="${visorGlow}"/>
+      <circle cx="41.5" cy="33.8" r="1.6" fill="${visorGlow}"/>
+    </svg>
+  `;
+}
+
+function renderCrewDispatchList(state: GameState, targetAction: string, nodeId: number, poiId?: string): string {
+  const shipCrew = state.crew.filter((c) => c.assignment.kind === 'ship');
+  return `
+    <div class="dispatch-grid">
+      ${shipCrew
+        .map((c) => {
+          const busy = isCrewBusy(state, c.id);
+          return `
+            <div class="entity-card">
+              <div class="crew-card-row">
+                <div class="portrait-box">${crewPortraitSvg(c)}</div>
+                <div>
+                  <span class="rank-tag ${c.rank.toLowerCase()}">${c.rank}</span> <b>${escapeHtml(c.name)}</b>
+                  <div style="color:${c.color};font-size:0.8rem;font-weight:600">${c.role} · Lv.${c.level}</div>
+                  <div class="trait-line">${c.traits.map((t) => escapeHtml(getTraitDef(t).name)).join(' · ')}</div>
+                </div>
+              </div>
+              <button type="button" class="${busy ? '' : 'primary'}" data-action="${targetAction}" data-node="${nodeId}" ${poiId ? `data-poi="${escapeHtml(poiId)}"` : ''} data-crew="${escapeHtml(c.id)}" ${busy ? 'disabled' : ''}>
+                ${busy ? `Busy (${escapeHtml(busy.label)})` : `Dispatch ${escapeHtml(c.name)}`}
+              </button>
+            </div>
+          `;
+        })
+        .join('')}
+    </div>
+  `;
+}
+
+function renderGoodDetailDrawer(state: GameState, goodId: GoodId): string {
+  const def = getGoodDef(goodId);
+  const held = state.cargo[goodId] || 0;
+  const hoarded = getTotalHoardedQty(state, goodId);
+  const cornered = isMarketCornered(state, goodId);
+  return `
+    <div class="popup-kicker">Codex &amp; Monopoly Intel</div>
+    <h3><span class="good-dot" style="background:${def.color}"></span>${escapeHtml(def.name)}</h3>
+    <div class="dim" style="margin:6px 0">${escapeHtml(def.description)}</div>
+    <div class="stat-grid" style="grid-template-columns:1fr 1fr">
+      <div class="stat-tile"><span>Base Value</span><b>${def.baseCredits} CR</b></div>
+      <div class="stat-tile"><span>Hold / Hoard</span><b>${held} / ${hoarded}</b></div>
+    </div>
+    <div class="dim" style="font-size:0.82rem;margin-bottom:8px"><b>Utility:</b> ${escapeHtml(def.usage)}</div>
+    <div class="dim" style="font-size:0.82rem;margin-bottom:8px">
+      <b>Refine:</b> ${def.category === 'mineral' ? `+${def.refineData} Data${def.refineDm > 0 ? `, +${def.refineDm} DM` : ''}` : 'Consumed by Crew / Hubs'}
+    </div>
+    <div class="stat-tile">
+      <span>Cornering Status</span>
+      <b style="color:${cornered ? '#ffb469' : '#9ec5ff'}">${cornered ? 'MONOPOLY SURGE ACTIVE' : `Need ${INITIAL_PRICES.economy.monopolyStockThreshold}+ Hoarded`}</b>
+    </div>
+  `;
+}
+
+function renderNodePopup(state: GameState, nodeId: number, now: number): { html: string; hasDrawer: boolean } {
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  if (!node) return { html: '', hasDrawer: false };
+
+  if (!node.revealed) {
+    return {
+      hasDrawer: false,
+      html: `
+        <div class="popup-head">
+          <div>
+            <div class="popup-kicker">Shrouded Signal</div>
+            <h2>Uncharted Coordinates</h2>
+          </div>
+          <button type="button" class="popup-close" data-action="close-popup">Close</button>
+        </div>
+        <p class="dim">This star system lies behind sensor fog. Run a <b>Radar Scan</b> or deploy a Recon Fleet to reveal it.</p>
+        <div style="display:flex;justify-content:flex-end;margin-top:14px">
+          <button type="button" class="primary" data-action="radar-scan">Run Radar Scan</button>
+        </div>
+      `,
+    };
+  }
+
+  const activeMission = isNodeBusy(state, node.id);
+  const freeProbes = Math.max(0, maxActiveProbes(state) - activeProbeCount(state));
+  const riskLabel = ['Safe', 'Low', 'Moderate', 'High'][node.riskTier] ?? 'High';
+  const sys = node.system;
+  const activePois = sys?.pois.filter((p) => !p.consumed).length ?? 0;
+
+  let body = '';
+  if (node.id === 0) {
+    body = `
+      <p class="dim">Home system inside <b>${escapeHtml(state.sector.name)}</b>. Enter to mine the Asteroid Belt, trade supply chains, or warehouse hoardings at the Station.</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">
+        <button type="button" class="primary" data-action="enter-system" data-node="${node.id}">Enter ${escapeHtml(node.name)} System</button>
+        <button type="button" data-action="open-popup" data-popup="ship">Ship Hangar</button>
+        <button type="button" data-action="open-popup" data-popup="fleet">Fleet Command</button>
+      </div>
+    `;
+  } else if (activeMission) {
+    const rem = Math.max(0, (activeMission.endTime - now) / 1000);
+    const pct = Math.max(4, Math.min(100, ((now - activeMission.startTime) / Math.max(1000, activeMission.endTime - activeMission.startTime)) * 100));
+    body = `
+      <div style="margin-bottom:12px">
+        <button type="button" class="primary" style="width:100%" data-action="enter-system" data-node="${node.id}">
+          Enter ${escapeHtml(node.name)} System Map (${sys.isBinary ? 'Binary Star' : 'Single Star'} · ${activePois} Targets)
+        </button>
+      </div>
+      <div class="stat-tile">
+        <span>Active Sector Expedition</span>
+        <b>${escapeHtml(activeMission.label)} · ${formatDuration(rem)} remaining</b>
+        <div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div>
+      </div>
+    `;
+  } else {
+    const anomalySection =
+      node.charted && node.anomaly && !node.anomaly.resolved
+        ? `
+          <div style="margin:14px 0;padding:14px;border-radius:14px;border:1px solid rgba(100,244,223,0.48);background:rgba(12,32,58,0.68)">
+            <div class="popup-kicker">Sector Anomaly Detected</div>
+            <h3>${escapeHtml(node.anomaly.title)}</h3>
+            <p class="dim" style="margin:6px 0 8px">${escapeHtml(node.anomaly.description)}</p>
+            ${node.anomaly.choices
+              .map(
+                (c) => `
+              <button type="button" class="choice-card" data-action="resolve-anomaly" data-node="${node.id}" data-choice="${escapeHtml(c.id)}">
+                <b>${escapeHtml(c.label)}</b>
+                <span class="dim">${escapeHtml(c.detail)} · Min Floor Hazard ${Math.max(INITIAL_PRICES.minFloorRiskPct, c.riskPct)}%</span>
+              </button>
+            `,
+              )
+              .join('')}
+          </div>
+        `
+        : '';
+
+    body = `
+      <div style="margin-bottom:14px">
+        <button type="button" class="primary" style="width:100%" data-action="enter-system" data-node="${node.id}">
+          Enter ${escapeHtml(node.name)} System Map (${sys.classification} · ${activePois} Targets)
+        </button>
+      </div>
+      ${anomalySection}
+      <div class="row-item">
+        <div>
+          <b>Sector Recon Probe</b>
+          <div class="dim">Charts this system &amp; reveals hyper-lanes · ${freeProbes}/${maxActiveProbes(state)} probes ready</div>
+        </div>
+        <button type="button" class="${freeProbes > 0 ? 'primary' : ''}" data-action="launch-probe" data-node="${node.id}" ${freeProbes > 0 ? '' : 'disabled'}>
+          Launch Probe
+        </button>
+      </div>
+      <div style="margin-top:10px">
+        <div class="popup-kicker">Or Dispatch Bridge Personnel</div>
+        ${renderCrewDispatchList(state, 'dispatch-crew', node.id)}
+      </div>
+    `;
+  }
+
+  return {
+    hasDrawer: false,
+    html: `
+      <div class="popup-head">
+        <div>
+          <div class="popup-kicker">${escapeHtml(node.biome)} · ${escapeHtml(sys.classification)}</div>
+          <h2>${escapeHtml(node.name)}</h2>
+        </div>
+        <button type="button" class="popup-close" data-action="close-popup">Close</button>
+      </div>
+      <div class="node-hero">
+        <div class="node-emblem">${planetEmblemSvg(node)}</div>
+        <div class="stat-grid" style="margin:0">
+          <div class="stat-tile"><span>Yield Multiplier</span><b>x${node.rewardMult}</b></div>
+          <div class="stat-tile"><span>Hazard Tier</span><b>${riskLabel}</b></div>
+          <div class="stat-tile"><span>Sector Status</span><b>${node.charted ? 'Charted' : 'Uncharted'}</b></div>
+          <div class="stat-tile"><span>Dark Matter Vein</span><b>${node.dmDeposit > 0 ? `${node.dmDeposit} DM` : 'None'}</b></div>
+        </div>
+      </div>
+      ${body}
+    `,
+  };
+}
+
+function renderSystemPoiPopup(
+  state: GameState,
+  nodeId: number,
+  poiId: string,
+  tradeTab: 'overview' | 'trade' | 'contracts',
+  detailId: string | undefined,
+  tradeSliderQty: number,
+  now: number,
+): { html: string; hasDrawer: boolean } {
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  const poi = node?.system?.pois.find((p) => p.id === poiId);
+  if (!node || !poi) return { html: '', hasDrawer: false };
+
+  const busy = isPoiBusy(state, nodeId, poiId);
+  const freeProbes = Math.max(0, maxActiveProbes(state) - activeProbeCount(state));
+  const cdMs = INITIAL_PRICES.systemPoi.persistentCooldownSec * 1000;
+  const onCooldown = poi.persistent && poi.lastHarvestedAt > 0 && now < poi.lastHarvestedAt + cdMs;
+  const cdSec = onCooldown ? Math.ceil((poi.lastHarvestedAt + cdMs - now) / 1000) : 0;
+  const skills = getShipSkillPools(state);
+
+  let drawerHtml: string | null = null;
+  if (detailId?.startsWith('good:')) {
+    const gid = detailId.slice(5) as GoodId;
+    if (getGoodDef(gid)) {
+      const mkt = poi.hub?.market || poi.station?.market;
+      const faction = getPoiFaction(poi);
+      let extra = '';
+      if (mkt) {
+        const b = getDynamicMarketPrice(gid, mkt, faction, 'buy', state, skills.trade);
+        const s = getDynamicMarketPrice(gid, mkt, faction, 'sell', state, skills.trade);
+        const chainRole = mkt.produces.includes(gid) ? 'Local Producer (Surplus)' : mkt.consumes.includes(gid) ? 'Industrial Consumer (High Demand)' : 'Transit Commodity';
+        extra = `
+          <div class="stat-tile" style="margin-top:8px">
+            <span>Local Supply Chain</span>
+            <b style="font-size:0.86rem">${chainRole}</b>
+            <div class="dim">Stock: ${b.stock} · Scarcity x${s.scarcityMult.toFixed(2)}</div>
+          </div>
+        `;
+      }
+      drawerHtml = renderGoodDetailDrawer(state, gid) + extra;
+    }
+  }
+
+  // HABITABLE PLANET HUB TABS
+  if (poi.kind === 'planet' && poi.hub) {
+    const hub = poi.hub;
+    const factionMeta = FACTIONS_CATALOG[hub.faction];
+    const activeTab = tradeTab === 'trade' ? 'trade' : 'overview';
+    const tabBar = `
+      <div class="tab-strip">
+        <button type="button" class="${activeTab === 'overview' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="overview">Planet &amp; Outpost</button>
+        <button type="button" class="${activeTab === 'trade' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="trade">Dynamic Market</button>
+      </div>
+    `;
+
+    let inner = '';
+    if (activeTab === 'trade') {
+      const cargoLeft = maxCargoCapacity(state) - usedCargoWeight(state);
+      inner = `
+        ${renderTradeSlider(tradeSliderQty, 'Batch Size')}
+        <div class="dim" style="margin-bottom:8px">
+          Cargo: <b class="num">${usedCargoWeight(state)}/${maxCargoCapacity(state)}t</b> (${cargoLeft}t free) · Tap <b>▶</b> for scarcity &amp; hoard intel
+        </div>
+        ${GOODS_LIST.map((g) => {
+          const buyQ = getDynamicMarketPrice(g.id, hub.market, hub.faction, 'buy', state, skills.trade);
+          const sellQ = getDynamicMarketPrice(g.id, hub.market, hub.faction, 'sell', state, skills.trade);
+          const have = state.cargo[g.id] || 0;
+          const reqInputsStarved = hub.market.consumes.filter((req) => (hub.market.stock[req] ?? 0) < 1).length;
+          const chainBadge = hub.market.produces.includes(g.id)
+            ? `Produces${reqInputsStarved > 0 ? ' (Slowed)' : ''}`
+            : hub.market.consumes.includes(g.id)
+              ? 'High Demand'
+              : 'Market';
+          return `
+            <div class="row-item">
+              <div style="min-width:0">
+                <b><span class="good-dot" style="background:${g.color}"></span>${escapeHtml(g.name)}</b>
+                <span class="dim num"> · Stock ${buyQ.stock} · Hold ${have}</span>
+                <div class="dim" style="font-size:0.78rem">
+                  ${chainBadge}${sellQ.monopolyCornered ? ' · <b style="color:var(--warn)">MONOPOLY</b>' : ''} · Buy ${buyQ.price} CR · Sell ${sellQ.price} CR
+                </div>
+              </div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;justify-content:flex-end">
+                <button type="button" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="buy-good" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="${tradeSliderQty}" ${buyQ.stock > 0 && state.credits >= buyQ.price && cargoLeft >= g.weight ? '' : 'disabled'}>Buy ${tradeSliderQty}</button>
+                <button type="button" class="${have > 0 && (hub.demand.includes(g.id) || sellQ.monopolyCornered) ? 'primary' : ''}" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="sell-good" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="${tradeSliderQty}" ${have > 0 ? '' : 'disabled'}>Sell ${tradeSliderQty}</button>
+                <button type="button" style="min-height:32px;padding:3px 8px;font-size:0.78rem" data-action="sell-good" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="999" ${have > 0 ? '' : 'disabled'}>All</button>
+                ${arrowBtn(`good:${g.id}`, detailId)}
+              </div>
+            </div>
+          `;
+        }).join('')}
+      `;
+    } else {
+      const canSettle =
+        !hub.outpostSettled &&
+        state.credits >= INITIAL_PRICES.outpost.settleCredits &&
+        (state.cargo.rations || 0) >= INITIAL_PRICES.outpost.settleRations &&
+        (state.cargo.water || 0) >= INITIAL_PRICES.outpost.settleWater;
+
+      const outpostCard = hub.outpostSettled
+        ? `<div class="stat-tile" style="margin:10px 0">
+             <span>Frontier Outpost Active</span>
+             <b>+${(INITIAL_PRICES.outpost.passiveCreditsPerSec * (1 + state.sector.depth * 0.2) * (hub.outpostCrewId ? 1.55 : 1)).toFixed(1)} CR/s · +${(INITIAL_PRICES.outpost.passiveDataPerMin * (hub.outpostCrewId ? 1.4 : 1)).toFixed(1)} Data/min</b>
+             <div class="dim" style="margin-top:4px">${hub.outpostCrewId ? 'Governor stationed (+55% yield)' : 'Unassigned — assign Crew in Crew Roster for +55% output'}</div>
+           </div>`
+        : `<div class="row-item">
+             <div>
+               <b>Settle Permanent Outpost</b>
+               <div class="dim">Passive Credits &amp; Data · ${INITIAL_PRICES.outpost.settleCredits} CR, ${INITIAL_PRICES.outpost.settleRations} Rations, ${INITIAL_PRICES.outpost.settleWater} Water</div>
+             </div>
+             <button type="button" class="${canSettle ? 'primary' : ''}" data-action="settle-outpost" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${canSettle ? '' : 'disabled'}>Settle Outpost</button>
+           </div>`;
+
+      const surveyRow = busy
+        ? `<div class="stat-tile"><span>Survey Active</span><b>${escapeHtml(busy.label)} · ${formatDuration(Math.max(0, (busy.endTime - now) / 1000))}</b></div>`
+        : onCooldown
+          ? `<div class="stat-tile"><span>Orbit Survey Cooling</span><b>Ready in ${formatDuration(cdSec)}</b></div>`
+          : `<div class="row-item">
+               <div><b>Send Orbital Survey Probe</b><div class="dim">${freeProbes}/${maxActiveProbes(state)} probes ready</div></div>
+               <button type="button" class="${freeProbes > 0 ? 'primary' : ''}" data-action="launch-sys-probe" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${freeProbes > 0 ? '' : 'disabled'}>Launch Probe</button>
+             </div>`;
+
+      inner = `${outpostCard}${surveyRow}`;
+    }
+
+    const mainHtml = `
+      <div class="popup-head">
+        <div>
+          <div class="popup-kicker" style="color:${factionMeta.color}">${escapeHtml(node.name)} · ${escapeHtml(factionMeta.shortName)} ${escapeHtml(hub.archetype)} Hub</div>
+          <h2>${escapeHtml(poi.name)}</h2>
+        </div>
+        <button type="button" class="popup-close" data-action="close-popup">Close</button>
+      </div>
+      <div class="node-hero">
+        <div class="node-emblem">${poiEmblemSvg(poi)}</div>
+        <div>
+          <p class="dim" style="margin:0 0 8px">${escapeHtml(poi.description)}</p>
+          <div class="dim" style="font-size:0.8rem">
+            <b>Produces:</b> ${hub.market.produces.map((id) => getGoodDef(id).name).join(', ')}<br/>
+            <b>Consumes:</b> ${hub.market.consumes.map((id) => getGoodDef(id).name).join(', ')}
+          </div>
+        </div>
+      </div>
+      ${tabBar}
+      ${inner}
+    `;
+    return wrapWithDrawer(mainHtml, drawerHtml);
+  }
+
+  // SPACE STATION POPUP (Ops | Refinery & Hoard Vault | Faction Contracts)
+  if (poi.kind === 'base' && poi.station) {
+    const st = poi.station;
+    const factionMeta = FACTIONS_CATALOG[st.faction];
+    const dockCdSec = Math.max(8, INITIAL_PRICES.station.dockCooldownSec - (st.level - 1) * 2);
+    const dockRem = st.lastDockAt > 0 ? Math.max(0, Math.ceil((st.lastDockAt + dockCdSec * 1000 - now) / 1000)) : 0;
+    const upCost = stationUpgradeCost(st.level);
+    const haveFer = state.cargo.ferronium || 0;
+    const canClaim =
+      !st.claimed &&
+      state.credits >= INITIAL_PRICES.station.claimCredits &&
+      state.data >= INITIAL_PRICES.station.claimData &&
+      haveFer >= INITIAL_PRICES.station.claimFerronium;
+    const canUp =
+      st.level < INITIAL_PRICES.station.maxLevel &&
+      state.credits >= upCost.credits &&
+      state.data >= upCost.data &&
+      haveFer >= upCost.ferronium;
+
+    const tabBar = `
+      <div class="tab-strip">
+        <button type="button" class="${tradeTab === 'overview' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="overview">Station Ops</button>
+        <button type="button" class="${tradeTab === 'trade' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="trade">Refinery &amp; Vault</button>
+        <button type="button" class="${tradeTab === 'contracts' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="contracts">Contracts</button>
+      </div>
+    `;
+
+    let inner = '';
+    if (tradeTab === 'trade') {
+      const refBoost = st.specialty === 'Refinery' ? 1.35 : 1.1;
+      const rankBoost = 1 + (st.level - 1) * 0.14;
+      const vaultHtml = st.claimed
+        ? `
+          <div style="margin-top:14px">
+            <div class="popup-kicker" style="color:var(--warn)">Hoarding Warehouse (${tradeSliderQty}x Batch)</div>
+            ${renderTradeSlider(tradeSliderQty, 'Vault Qty')}
+            ${GOODS_LIST.map((g) => {
+              const held = state.cargo[g.id] || 0;
+              const vaulted = st.warehouse?.[g.id] || 0;
+              const cornered = isMarketCornered(state, g.id);
+              return `
+                <div class="row-item">
+                  <div>
+                    <b><span class="good-dot" style="background:${g.color}"></span>${escapeHtml(g.name)}</b>
+                    ${cornered ? '<span class="badge-count" style="color:var(--warn)">MONOPOLY</span>' : ''}
+                    <div class="dim num" style="font-size:0.78rem">Ship Hold: ${held} · Station Vault: ${vaulted}</div>
+                  </div>
+                  <div style="display:flex;gap:5px;align-items:center">
+                    <button type="button" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="deposit-warehouse" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="${tradeSliderQty}" ${held > 0 ? '' : 'disabled'}>Store ${tradeSliderQty}</button>
+                    <button type="button" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="withdraw-warehouse" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="${tradeSliderQty}" ${vaulted > 0 ? '' : 'disabled'}>Load ${tradeSliderQty}</button>
+                    ${arrowBtn(`good:${g.id}`, detailId)}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `
+        : `<p class="dim">Claim Station Ownership on the <b>Station Ops</b> tab to unlock the Hoarding Warehouse Vault.</p>`;
+
+      inner = `
+        <div class="popup-kicker">Ore Refinery</div>
+        ${MINERALS_LIST.map((m) => {
+          const have = state.cargo[m.id] || 0;
+          const crYield = Math.round(m.baseCredits * 1.28 * refBoost * rankBoost);
+          const dataYield = Math.max(1, Math.round(m.refineData * rankBoost));
+          return `
+            <div class="row-item">
+              <div>
+                <b><span class="good-dot" style="background:${m.color}"></span>${escapeHtml(m.name)}</b> <span class="dim num">(${have} in Hold)</span>
+                <div class="dim" style="font-size:0.78rem">Refines to: +${formatNum(crYield)} CR, +${dataYield} Data${m.refineDm > 0 ? `, +${m.refineDm} DM` : ''}</div>
+              </div>
+              <div style="display:flex;gap:6px;align-items:center">
+                <button type="button" class="${have > 0 ? 'primary' : ''}" data-action="refine-mineral" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${m.id}" ${have > 0 ? '' : 'disabled'}>Refine 1</button>
+                ${arrowBtn(`good:${m.id}`, detailId)}
+              </div>
+            </div>
+          `;
+        }).join('')}
+        ${vaultHtml}
+      `;
+    } else if (tradeTab === 'contracts') {
+      const activeList = state.contracts.filter((c) => c.status === 'active');
+      const availList = state.contracts.filter((c) => c.status === 'available');
+      inner = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <span class="dim">Earn Credits, Data, Dark Matter &amp; Faction Rep</span>
+          <button type="button" style="min-height:34px;padding:4px 10px;font-size:0.82rem" data-action="refresh-contracts" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}">Refresh Board</button>
+        </div>
+        ${activeList
+          .map((c) => {
+            const rem = Math.max(0, ((c.endTime || now) - now) / 1000);
+            const pct = Math.max(4, Math.min(100, ((now - (c.startTime || now)) / Math.max(1000, c.durationSec * 1000)) * 100));
+            return `
+              <div class="stat-tile" style="margin-bottom:8px">
+                <span>Active · ${escapeHtml(c.faction)}</span>
+                <b>${escapeHtml(c.title)} · ${formatDuration(rem)}</b>
+                <div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div>
+              </div>
+            `;
+          })
+          .join('')}
+        ${availList
+          .map((c) => {
+            const costText = [
+              c.creditCost > 0 ? `${formatNum(c.creditCost)} CR` : '',
+              c.goodId && c.goodQty ? `${c.goodQty}x ${getGoodDef(c.goodId).name}` : '',
+            ]
+              .filter(Boolean)
+              .join(' + ');
+            const rewardText = [
+              c.creditReward > 0 ? `+${formatNum(c.creditReward)} CR` : '',
+              c.dataReward > 0 ? `+${c.dataReward} Data` : '',
+              c.dmReward > 0 ? `+${c.dmReward} DM` : '',
+              c.repReward ? `+${c.repReward} Rep` : '',
+            ]
+              .filter(Boolean)
+              .join(' · ');
+            const canAccept =
+              state.credits >= c.creditCost && (!c.goodId || (state.cargo[c.goodId] || 0) >= (c.goodQty || 1));
+            return `
+              <div class="row-item">
+                <div>
+                  <b>${escapeHtml(c.title)}</b> <span class="dim">(${escapeHtml(c.faction)} · ${c.durationSec}s)</span>
+                  <div class="dim">${escapeHtml(c.description)}</div>
+                  <div class="dim num" style="color:var(--accent);font-size:0.78rem">Cost: ${costText || 'Free'} → Reward: ${rewardText}</div>
+                </div>
+                <button type="button" class="${canAccept ? 'primary' : ''}" data-action="accept-contract" data-contract="${escapeHtml(c.id)}" ${canAccept ? '' : 'disabled'}>Sign</button>
+              </div>
+            `;
+          })
+          .join('')}
+      `;
+    } else {
+      inner = `
+        <div class="row-item" style="border-top:0;padding-top:4px">
+          <div>
+            <b>Dock, Repair Hull &amp; Recharge</b>
+            <div class="dim">Restores Hull HP, +Warp Charge &amp; collects ${st.specialty} dividends</div>
+          </div>
+          <button type="button" class="${dockRem <= 0 ? 'primary' : ''}" data-action="dock-station" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${dockRem > 0 ? 'disabled' : ''}>
+            ${dockRem > 0 ? `Recharge (${dockRem}s)` : 'Dock Now'}
+          </button>
+        </div>
+        ${
+          st.claimed
+            ? `<div class="stat-tile" style="margin:8px 0">
+                 <span>Station Owned (${st.specialty}) · Warehouse Ready</span>
+                 <b>+${(INITIAL_PRICES.station.passiveCreditsPerSecPerRank * st.level * (st.assignedCrewId ? 1.55 : 1)).toFixed(1)} CR/s${st.specialty === 'Research' ? ` · +${4 * st.level} Data/min` : ''}</b>
+                 <div class="dim">${st.assignedCrewId ? 'Commander stationed (+55% yield)' : 'Unassigned — assign Crew in Crew Roster for +55% output'}</div>
+               </div>`
+            : `<div class="row-item">
+                 <div>
+                   <b>Claim Station Ownership</b>
+                   <div class="dim">Passive Credits + Warehouse Vault · ${INITIAL_PRICES.station.claimCredits} CR + ${INITIAL_PRICES.station.claimData} Data + ${INITIAL_PRICES.station.claimFerronium}x Ferronium</div>
+                 </div>
+                 <button type="button" class="${canClaim ? 'primary' : ''}" data-action="claim-station" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${canClaim ? '' : 'disabled'}>Claim</button>
+               </div>`
+        }
+        <div class="row-item">
+          <div>
+            <b>Expand Station Modules (Mk.${st.level}/${INITIAL_PRICES.station.maxLevel})</b>
+            <div class="dim">+20% ${escapeHtml(node.name)} system yields &amp; stronger refining</div>
+          </div>
+          ${
+            st.level >= INITIAL_PRICES.station.maxLevel
+              ? '<span class="badge-count">MAX Mk.4</span>'
+              : `<button type="button" class="${canUp ? 'primary' : ''}" data-action="upgrade-station" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${canUp ? '' : 'disabled'}>
+                   ${formatNum(upCost.credits)} CR + ${upCost.data} Data${upCost.ferronium > 0 ? ` + ${upCost.ferronium} Fer` : ''}
+                 </button>`
+          }
+        </div>
+      `;
+    }
+
+    const mainHtml = `
+      <div class="popup-head">
+        <div>
+          <div class="popup-kicker" style="color:${factionMeta.color}">${escapeHtml(node.name)} · ${escapeHtml(factionMeta.shortName)} · ${st.claimed ? 'Owned' : 'Neutral'} ${st.specialty} Mk.${st.level}</div>
+          <h2>${escapeHtml(poi.name)}</h2>
+        </div>
+        <button type="button" class="popup-close" data-action="close-popup">Close</button>
+      </div>
+      <div class="node-hero">
+        <div class="node-emblem">${poiEmblemSvg(poi)}</div>
+        <div>
+          <p class="dim" style="margin:0 0 8px">${escapeHtml(poi.description)}</p>
+          <div class="stat-grid" style="margin:0">
+            <div class="stat-tile"><span>System Bonus</span><b>x${getSystemStationBonus(node).toFixed(2)}</b></div>
+            <div class="stat-tile"><span>Hull Status</span><b>${Math.round(state.ship.hullHp)}/${state.ship.hullMax}</b></div>
+          </div>
+        </div>
+      </div>
+      ${tabBar}
+      ${inner}
+    `;
+    return wrapWithDrawer(mainHtml, drawerHtml);
+  }
+
+  // ASTEROID BELTS, UNINHABITED PLANETS, DEPOSITS & ENCOUNTERS
+  let body = '';
+  if (poi.kind === 'asteroids') {
+    body = `
+      <div style="margin:10px 0 12px">
+        <button type="button" class="primary" style="width:100%" data-action="start-mining-cards" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}">
+          Launch Rolling Mining Run (5-Card Belt Draw)
+        </button>
+      </div>
+      ${
+        busy
+          ? `<div class="stat-tile"><span>Active Belt Probe/Crew</span><b>${escapeHtml(busy.label)} · ${formatDuration(Math.max(0, (busy.endTime - now) / 1000))}</b></div>`
+          : `<div class="row-item">
+               <div><b>Send Automated Mining Probe</b><div class="dim">Passive mineral haul · ${freeProbes}/${maxActiveProbes(state)} probes ready</div></div>
+               <button type="button" data-action="launch-sys-probe" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${freeProbes > 0 ? '' : 'disabled'}>Launch Probe</button>
+             </div>`
+      }
+    `;
+  } else if (poi.kind === 'encounter') {
+    body = `
+      <div style="margin:10px 0 12px">
+        <button type="button" class="primary" style="width:100%" data-action="start-encounter-cards" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}">
+          Open Rolling Encounter Deck
+        </button>
+      </div>
+      <div class="row-item">
+        <div><b>Send Recon Probe First</b><div class="dim">${freeProbes}/${maxActiveProbes(state)} probes ready</div></div>
+        <button type="button" data-action="launch-sys-probe" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${freeProbes > 0 ? '' : 'disabled'}>Launch Probe</button>
+      </div>
+    `;
+  } else if (busy) {
+    const rem = Math.max(0, (busy.endTime - now) / 1000);
+    body = `<div class="stat-tile"><span>Survey Active</span><b>${escapeHtml(busy.label)} · ${formatDuration(rem)} remaining</b></div>`;
+  } else if (onCooldown) {
+    body = `<div class="stat-tile"><span>Orbit Survey Cooling</span><b>Ready in ${formatDuration(cdSec)}</b></div>`;
+  } else {
+    body = `
+      ${
+        poi.kind === 'deposit'
+          ? `<div class="row-item">
+               <div><b>Tractor-Beam Harvest</b><div class="dim">Instant Credits, Research Data &amp; Ore</div></div>
+               <button type="button" class="primary" data-action="quick-collect-poi" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}">Collect Now</button>
+             </div>`
+          : ''
+      }
+      <div class="row-item">
+        <div><b>Send Recon Probe</b><div class="dim">${freeProbes}/${maxActiveProbes(state)} probes ready</div></div>
+        <button type="button" class="${freeProbes > 0 ? 'primary' : ''}" data-action="launch-sys-probe" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${freeProbes > 0 ? '' : 'disabled'}>Launch Probe</button>
+      </div>
+      <div style="margin-top:10px">
+        <div class="popup-kicker">Or Dispatch Personnel</div>
+        ${renderCrewDispatchList(state, 'launch-sys-crew', nodeId, poiId)}
+      </div>
+    `;
+  }
+
+  return {
+    hasDrawer: false,
+    html: `
+      <div class="popup-head">
+        <div>
+          <div class="popup-kicker">${escapeHtml(node.name)} System · ${escapeHtml(poi.subtitle)}</div>
+          <h2>${escapeHtml(poi.name)}</h2>
+        </div>
+        <button type="button" class="popup-close" data-action="close-popup">Close</button>
+      </div>
+      <div class="node-hero">
+        <div class="node-emblem">${poiEmblemSvg(poi)}</div>
+        <div>
+          <p class="dim" style="margin:0 0 10px">${escapeHtml(poi.description)}</p>
+          <div class="stat-grid" style="margin:0">
+            <div class="stat-tile"><span>System Bonus</span><b>x${getSystemStationBonus(node).toFixed(2)}</b></div>
+            <div class="stat-tile"><span>Yield Mult</span><b>x${poi.yieldMult}</b></div>
+            <div class="stat-tile"><span>Data Bonus</span><b>+${poi.dataBonus}</b></div>
+          </div>
+        </div>
+      </div>
+      ${body}
+    `,
+  };
+}
+
+function renderCardsPopup(state: GameState): { html: string; hasDrawer: boolean } {
+  const run = state.activeCardRun;
+  if (!run) {
+    return {
+      hasDrawer: false,
+      html: `
+        <div class="popup-head">
+          <div><div class="popup-kicker">Exploration Deck</div><h2>No Active Card Draw</h2></div>
+          <button type="button" class="popup-close" data-action="close-popup">Close</button>
+        </div>
+        <p class="dim">Enter a Star System and click <b>Patrol Cards</b>, an <b>Asteroid Belt</b>, or a <b>Rolling Encounter</b> to draw from the deck.</p>
+      `,
+    };
+  }
+
+  const skills = getShipSkillPools(state);
+  const traits = aggregateCrewTraitEffects(state.crew);
+  const captain = state.crew.find((c) => c.rank === 'Captain' && c.assignment.kind === 'ship' && c.hp > 10);
+  const captainCanAct = Boolean(captain && !run.captainUsed && run.phase === 'rigging');
+
+  const cardsHtml = run.cards
+    .map((c, idx) => {
+      const isDrawn = run.drawnIndex === idx;
+      const dimmed = run.phase !== 'rigging' && !isDrawn ? 'opacity:0.42;' : '';
+      const isRisky = c.family === 'hazard' || c.family === 'hostile';
+      return `
+        <div class="enc-card ${c.family} ${isDrawn ? 'drawn-focus' : ''}" style="${dimmed}">
+          <div>
+            <div class="dim" style="font-size:0.74rem;letter-spacing:0.06em;text-transform:uppercase">${escapeHtml(c.subtitle)}</div>
+            <b style="display:block;margin:2px 0 4px">${escapeHtml(c.title)}</b>
+            <div class="dim" style="font-size:0.8rem">${escapeHtml(c.detail)}</div>
+          </div>
+          ${
+            run.phase === 'rigging'
+              ? `<div style="display:flex;gap:6px;flex-wrap:wrap">
+                   <button type="button" style="flex:1;min-height:32px;padding:4px 8px;font-size:0.76rem" data-action="reroll-card" data-index="${idx}" ${run.controlsLeft > 0 ? '' : 'disabled'}>Replace</button>
+                   ${
+                     isRisky && captainCanAct
+                       ? `<button type="button" class="void-btn" style="min-height:32px;padding:4px 8px;font-size:0.74rem" data-action="captain-override" data-index="${idx}" title="Captain Command Override (Once per draw)">Capt Override</button>`
+                       : ''
+                   }
+                 </div>`
+              : ''
+          }
+        </div>
+      `;
+    })
+    .join('');
+
+  let footer = '';
+  if (run.phase === 'rigging') {
+    footer = `
+      <div class="row-item" style="margin-top:8px">
+        <div class="dim">
+          Controls Left: <b class="num" style="color:var(--accent)">${run.controlsLeft}</b> ·
+          Captain Override: <b style="color:${captainCanAct ? 'var(--accent)' : 'var(--dim)'}">${captainCanAct ? 'Ready' : 'Used'}</b> ·
+          Min Floor Risk: <b class="num" style="color:var(--warn)">${INITIAL_PRICES.minFloorRiskPct}%+</b>
+        </div>
+        <button type="button" class="primary" data-action="draw-card">Draw Card Outcome</button>
+      </div>
+    `;
+  } else if (run.phase === 'drawn' && run.drawnIndex !== null) {
+    const drawn = run.cards[run.drawnIndex];
+    footer = `
+      <div style="margin-top:10px;padding:12px;border-radius:14px;border:1px solid rgba(255,180,105,0.48);background:rgba(44,22,22,0.45)">
+        <div class="popup-kicker" style="color:var(--warn)">Card Pulled: ${escapeHtml(drawn.title)}</div>
+        <div class="dim" style="margin-bottom:8px">
+          Traits Active · Hazard Reduction -${traits.hazardReducePct}% · Floor Risk ≥ ${Math.max(INITIAL_PRICES.minFloorRiskPct, drawn.floorRiskPct)}% (Never 0%)
+        </div>
+        <button type="button" class="choice-card" data-action="resolve-card-tactic" data-tactic="safe">
+          <b>${escapeHtml(drawn.tacticSafeLabel || 'Safe Evasion')}</b>
+          <span class="dim">Mitigated Hull risk (min ${Math.max(INITIAL_PRICES.minFloorRiskPct, drawn.floorRiskPct)}% floor) · Partial Credit/Data salvage</span>
+        </button>
+        <button type="button" class="choice-card" data-action="resolve-card-tactic" data-tactic="bold">
+          <b>${escapeHtml(drawn.tacticBoldLabel || 'Bold Push')}</b>
+          <span class="dim">145% Credits &amp; full Mineral haul · High chance of Hull &amp; Crew stress</span>
+        </button>
+      </div>
+    `;
+  } else if (run.phase === 'resolved') {
+    footer = `
+      <p class="dim" style="margin-top:8px">${escapeHtml(run.outcomeSummary || '')}</p>
+      <div class="stat-grid">
+        ${(run.outcomeStats || [])
+          .map((s) => `<div class="stat-tile"><span>${escapeHtml(s.label)}</span><b>${escapeHtml(s.value)}</b></div>`)
+          .join('')}
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:10px">
+        ${
+          run.mode === 'mining' && run.poiId
+            ? `<button type="button" data-action="start-mining-cards" data-node="${run.nodeId}" data-poi="${escapeHtml(run.poiId)}">Mine Again</button>`
+            : ''
+        }
+        <button type="button" class="primary" data-action="close-popup">Continue</button>
+      </div>
+    `;
+  }
+
+  return {
+    hasDrawer: false,
+    html: `
+      <div class="popup-head">
+        <div>
+          <div class="popup-kicker">Rolling Exploration Deck · Pools P:${skills.piloting} M:${skills.mining} G:${skills.gunnery}</div>
+          <h2>${escapeHtml(run.sourceLabel)}</h2>
+        </div>
+        <button type="button" class="popup-close" data-action="close-popup">Close</button>
+      </div>
+      <div class="rolling-card-grid">${cardsHtml}</div>
+      ${footer}
+    `,
+  };
+}
+
+function renderCargoPopup(state: GameState, detailId?: string): { html: string; hasDrawer: boolean } {
+  const used = usedCargoWeight(state);
+  const max = maxCargoCapacity(state);
+
+  let drawerHtml: string | null = null;
+  if (detailId?.startsWith('good:')) {
+    const gid = detailId.slice(5) as GoodId;
+    if (getGoodDef(gid)) drawerHtml = renderGoodDetailDrawer(state, gid);
+  }
+
+  const renderGroup = (title: string, items: typeof GOODS_LIST) => `
+    <div style="margin-top:14px">
+      <div class="popup-kicker">${title}</div>
+      ${items
+        .map((g) => {
+          const have = state.cargo[g.id] || 0;
+          const hoarded = getTotalHoardedQty(state, g.id);
+          const cornered = isMarketCornered(state, g.id);
+          return `
+            <div class="row-item">
+              <div>
+                <b><span class="good-dot" style="background:${g.color}"></span>${escapeHtml(g.name)}</b>
+                <span class="dim num"> · ${g.rarity} · ${g.weight}t · ${g.baseCredits} CR</span>
+                ${cornered ? '<span class="badge-count" style="color:var(--warn)">MONOPOLY</span>' : ''}
+                <div class="dim" style="font-size:0.78rem">${escapeHtml(g.description)}</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px">
+                <span class="num" style="color:${have > 0 ? '#64f4df' : 'var(--dim)'};font-size:0.84rem">${have} (${hoarded} total)</span>
+                ${have > 0 ? `<button type="button" style="min-height:30px;padding:2px 8px;font-size:0.76rem" data-action="jettison-cargo" data-good="${g.id}" data-qty="1">Drop</button>` : ''}
+                ${arrowBtn(`good:${g.id}`, detailId)}
+              </div>
+            </div>
+          `;
+        })
+        .join('')}
+    </div>
+  `;
+
+  const mainHtml = `
+    <div class="popup-head">
+      <div>
+        <div class="popup-kicker">Cargo Manifest &amp; Hoarding Tracker</div>
+        <h2>Cargo Hold (${used}/${max}t)</h2>
+      </div>
+      <button type="button" class="popup-close" data-action="close-popup">Close</button>
+    </div>
+    <div class="bar" style="margin:0 0 8px"><i style="width:${Math.min(100, (used / Math.max(1, max)) * 100).toFixed(1)}%"></i></div>
+    <div class="dim">Hoard ${INITIAL_PRICES.economy.monopolyStockThreshold}+ of any good across Ship + Station Vaults to corner prices. Click <b>▶</b> on any row to expand details.</div>
+    ${renderGroup('Colony Goods', COLONY_GOODS)}
+    ${renderGroup('Minerals (-ium Tiers)', MINERALS_LIST)}
+  `;
+  return wrapWithDrawer(mainHtml, drawerHtml);
+}
+
+function renderCrewPopup(state: GameState, detailId?: string): { html: string; hasDrawer: boolean } {
+  const offCount = countOfficers(state);
+  const offCap = maxOfficerSlots(state);
+  const crewCount = countEnlistedCrew(state);
+  const crewCap = maxCrewSlots(state);
+  const wageDue = totalPayrollCost(state);
+  const traitsAgg = aggregateCrewTraitEffects(state.crew);
+
+  const facilities: Array<{ kind: 'station' | 'outpost'; nodeId: number; poiId: string; label: string }> = [];
+  for (const node of state.sector.nodes) {
+    for (const poi of node.system.pois) {
+      if (poi.station?.claimed) {
+        facilities.push({ kind: 'station', nodeId: node.id, poiId: poi.id, label: `${poi.name} (${poi.station.specialty})` });
+      }
+      if (poi.hub?.outpostSettled) {
+        facilities.push({ kind: 'outpost', nodeId: node.id, poiId: poi.id, label: `${poi.name} Outpost` });
+      }
+    }
+  }
+
+  let drawerHtml: string | null = null;
+  if (detailId?.startsWith('crew:')) {
+    const cid = detailId.slice(5);
+    const member = state.crew.find((c) => c.id === cid) || (state.recruitOffer || []).find((c) => c.id === cid);
+    if (member) {
+      const wage = crewMemberWage(member);
+      const moraleLabel = member.morale >= 80 ? 'Inspired (1.15× Traits)' : member.morale < 40 ? 'Low Morale (0.5× Traits!)' : 'Steady (1.0×)';
+      drawerHtml = `
+        <div class="popup-kicker">${member.rank} Dossier</div>
+        <h3>${escapeHtml(member.name)} · ${member.role}</h3>
+        <div class="stat-grid" style="grid-template-columns:1fr 1fr">
+          <div class="stat-tile"><span>Salary / 45s</span><b>${wage === 0 ? 'Profit Share' : `${wage} CR`}</b></div>
+          <div class="stat-tile"><span>Morale Effect</span><b style="font-size:0.84rem">${moraleLabel}</b></div>
+        </div>
+        <div class="popup-kicker" style="margin-top:8px">Active Traits</div>
+        ${member.traits
+          .map((tid) => {
+            const def = getTraitDef(tid);
+            return `
+              <div class="stat-tile" style="margin-top:6px">
+                <span style="color:${def.tone === 'mixed' ? 'var(--warn)' : 'var(--accent)'}">${escapeHtml(def.name)}</span>
+                <div class="dim" style="font-size:0.8rem">${escapeHtml(def.summary)}</div>
+              </div>
+            `;
+          })
+          .join('')}
+        <div class="dim" style="font-size:0.8rem;margin-top:10px">${escapeHtml(ROLE_META[member.role].bonus)}</div>
+      `;
+    }
+  }
+
+  const supplyIds: GoodId[] = ['rations', 'water', 'plants', 'vitamins', 'medicines'];
+  const supplyStrip = `
+    <div class="supply-strip">
+      ${supplyIds
+        .map((id) => {
+          const def = getGoodDef(id);
+          const have = state.cargo[id] || 0;
+          return `<button type="button" data-action="supply-crew" data-good="${id}" ${have > 0 && state.crew.length > 0 ? '' : 'disabled'}>
+            Use ${escapeHtml(def.name)} (${have})
+          </button>`;
+        })
+        .join('')}
+    </div>
+  `;
+
+  const rosterHtml = `
+    <div class="dispatch-grid">
+      ${state.crew
+        .map((c) => {
+          const busy = isCrewBusy(state, c.id);
+          const xpPct = Math.min(100, Math.round((c.xp / Math.max(1, c.xpNext)) * 100));
+          const wage = crewMemberWage(c);
+          const assignLabel = c.assignment.kind === 'ship' ? 'Flagship Bridge' : c.assignment.label;
+          const facButtons =
+            c.rank === 'Captain'
+              ? ''
+              : facilities
+                  .filter((f) => !((c.assignment.kind === 'station' || c.assignment.kind === 'outpost') && c.assignment.poiId === f.poiId))
+                  .slice(0, 2)
+                  .map(
+                    (f) => `<button type="button" style="min-height:30px;padding:3px 7px;font-size:0.74rem" data-action="assign-crew-facility" data-crew="${escapeHtml(c.id)}" data-kind="${f.kind}" data-node="${f.nodeId}" data-poi="${escapeHtml(f.poiId)}" data-label="${escapeHtml(f.label)}" ${busy ? 'disabled' : ''}>Post: ${escapeHtml(f.label.split(' ')[0])}</button>`,
+                  )
+                  .join('');
+
+          return `
+            <div class="entity-card">
+              <div class="crew-card-row">
+                <div class="portrait-box">${crewPortraitSvg(c)}</div>
+                <div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:4px">
+                    <span><span class="rank-tag ${c.rank.toLowerCase()}">${c.rank}</span> <b>${escapeHtml(c.name)}</b></span>
+                    ${arrowBtn(`crew:${c.id}`, detailId)}
+                  </div>
+                  <div class="dim num" style="font-size:0.78rem">${c.role} Lv.${c.level} · ${wage === 0 ? '0 CR' : `${wage} CR/45s`}</div>
+                  <div class="dim num" style="font-size:0.76rem">HP ${Math.round(c.hp)}% · Morale ${Math.round(c.morale)}% · ${escapeHtml(assignLabel)}</div>
+                  <div class="trait-line">${c.traits.map((t) => escapeHtml(getTraitDef(t).name)).join(' · ')}</div>
+                  <div class="bar"><i style="width:${xpPct}%"></i></div>
+                </div>
+              </div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+                ${
+                  c.assignment.kind !== 'ship'
+                    ? `<button type="button" style="min-height:30px;padding:3px 8px;font-size:0.74rem" data-action="assign-crew-ship" data-crew="${escapeHtml(c.id)}">Return to Ship</button>`
+                    : facButtons || `<span class="dim" style="font-size:0.74rem">${c.rank === 'Captain' ? 'Permanent Command' : 'Active Duty'}</span>`
+                }
+                ${
+                  c.rank !== 'Captain'
+                    ? `<button type="button" class="danger" style="min-height:30px;padding:3px 8px;font-size:0.74rem" data-action="dismiss-crew" data-crew="${escapeHtml(c.id)}" ${busy ? 'disabled' : ''}>Dismiss</button>`
+                    : ''
+                }
+              </div>
+            </div>
+          `;
+        })
+        .join('')}
+    </div>
+  `;
+
+  const offers = state.recruitOffer || [];
+  const candidatesHtml = offers
+    .map((c) => {
+      const isOff = c.rank === 'Officer';
+      const cost = crewHireCost(isOff ? offCount : crewCount, c.rank);
+      const hasRoom = isOff ? offCount < offCap : crewCount < crewCap;
+      return `
+        <div class="entity-card">
+          <div class="crew-card-row">
+            <div class="portrait-box">${crewPortraitSvg(c)}</div>
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:4px">
+                <span><span class="rank-tag ${c.rank.toLowerCase()}">${c.rank}</span> <b>${escapeHtml(c.name)}</b></span>
+                ${arrowBtn(`crew:${c.id}`, detailId)}
+              </div>
+              <div style="color:${c.color};font-size:0.82rem">${c.role} · Wage ${crewMemberWage(c)} CR/45s</div>
+              <div class="trait-line">${c.traits.map((t) => escapeHtml(getTraitDef(t).name)).join(' · ')}</div>
+            </div>
+          </div>
+          <button type="button" class="primary" data-action="recruit-crew" data-crew="${escapeHtml(c.id)}" ${state.credits >= cost && hasRoom ? '' : 'disabled'}>
+            ${hasRoom ? `Hire ${c.rank} (${formatNum(cost)} CR)` : `${c.rank} Bays Full`}
+          </button>
+        </div>
+      `;
+    })
+    .join('');
+
+  const mainHtml = `
+    <div class="popup-head">
+      <div>
+        <div class="popup-kicker">1 Captain + Max ${offCap} Officers + Max ${crewCap} Crew</div>
+        <h2>Command Roster &amp; Payroll</h2>
+      </div>
+      <button type="button" class="popup-close" data-action="close-popup">Close</button>
+    </div>
+    <div class="stat-grid" style="margin-top:0">
+      <div class="stat-tile"><span>Officers / Crew</span><b>${offCount}/${offCap} · ${crewCount}/${crewCap}</b></div>
+      <div class="stat-tile"><span>Payroll (45s)</span><b style="color:var(--warn)">-${wageDue} CR</b></div>
+      <div class="stat-tile"><span>Trait Bonuses</span><b>Mine x${traitsAgg.miningMult.toFixed(2)} · -${traitsAgg.hazardReducePct}% Haz</b></div>
+    </div>
+    <div class="popup-kicker">Crew Provisions</div>
+    ${supplyStrip}
+    ${rosterHtml}
+    <div class="row-item" style="margin-top:16px">
+      <div>
+        <div class="popup-kicker">Recruitment Beacon</div>
+        <b>Available Officers &amp; Specialists (Click ▶ for trait details)</b>
+      </div>
+      <button type="button" data-action="refresh-crew" ${state.data >= INITIAL_PRICES.crewRefreshDataCost ? '' : 'disabled'}>
+        Refresh (${INITIAL_PRICES.crewRefreshDataCost} Data)
+      </button>
+    </div>
+    <div class="dispatch-grid">${candidatesHtml}</div>
+  `;
+  return wrapWithDrawer(mainHtml, drawerHtml);
+}
+
+function renderShipPopup(
+  state: GameState,
+  selectedBay: ShipBayKey = 'drive',
+  detailId?: string,
+): { html: string; hasDrawer: boolean } {
+  const hullNames = ['Vanguard Corvette', 'Horizon Frigate', 'Aegis Cruiser'];
+  const hullName = hullNames[Math.min(hullNames.length - 1, state.ship.hullTier - 1)];
+  const hullCost = hullTierUpgradeCost(state.ship.hullTier);
+  const ferHave = state.cargo.ferronium || 0;
+  const canUpgradeHull =
+    state.ship.hullTier < 3 &&
+    state.credits >= hullCost.credits &&
+    state.data >= hullCost.data &&
+    ferHave >= hullCost.ferronium;
+
+  const bays: Array<{ key: ShipBayKey; name: string; desc: string; lv: number; deepDetail: string }> = [
+    { key: 'drive', name: 'Helios Drive', desc: '+30% passive Credits/s, +14% flight speed', lv: state.ship.driveLevel, deepDetail: 'Primary fusion thrusters. Accelerates every sector expedition and cuts transit times.' },
+    { key: 'cargo', name: 'Cargo Hold Bay', desc: '+14t Cargo capacity & +1 Trade pool per rank', lv: state.ship.cargoLevel, deepDetail: 'Pressurized cargo pods letting you haul heavy -ium minerals or hoard commodities.' },
+    { key: 'quarters', name: 'Crew Quarters', desc: '+2 Max Crew Berths per rank (starts at 4)', lv: state.ship.quartersLevel, deepDetail: 'Habitat bunks expanding enlisted Crew slots beyond the starter 4-crew hull limit.' },
+    { key: 'officers', name: 'Officer Cabins', desc: '+1 Max Officer Slot & helps unlock Fleet', lv: state.ship.officersLevel, deepDetail: 'Command suites allowing more Officers with double Traits and Fleet Commander duties.' },
+    { key: 'mining', name: 'Mining Rig & Arm', desc: 'Rarer -ium mineral veins & belt yield', lv: state.ship.miningLevel, deepDetail: 'Articulated cutter beams raising drop odds for Sparklight, Rarium, Aetherium & Voidium.' },
+    { key: 'scanner', name: 'Sensor & Probe Array', desc: 'Faster Radar, +Probe slots, +Card Controls', lv: state.ship.scannerLevel, deepDetail: 'Deep-space phased array shortening scan cooldown and granting extra card swaps.' },
+    { key: 'capacitor', name: 'Warp Core', desc: 'Faster Warp Charge & stronger Warp Pulses', lv: state.ship.capacitorLevel, deepDetail: 'Stabilizes jump energy to slash active expedition timers cleanly.' },
+    { key: 'hardpoint', name: 'Defense Hardpoint', desc: 'Hazard card mitigation & Raider deterrence', lv: state.ship.hardpointLevel, deepDetail: 'Point-defense turrets reducing Hull damage during Hostile cards (min 12% floor risk still applies).' },
+  ];
+
+  let drawerHtml: string | null = null;
+  if (detailId?.startsWith('bay:')) {
+    const bKey = detailId.slice(4) as ShipBayKey;
+    const found = bays.find((x) => x.key === bKey);
+    if (found) {
+      const nextCost = shipBayCost(found.key, state.ship);
+      drawerHtml = `
+        <div class="popup-kicker">Module Blueprint</div>
+        <h3>${found.name} (Mk.${found.lv})</h3>
+        <p class="dim">${found.deepDetail}</p>
+        <div class="stat-tile"><span>Next Upgrade Cost</span><b>${formatNum(nextCost.credits)} CR${nextCost.data > 0 ? ` + ${nextCost.data} Data` : ''}</b></div>
+        <div class="stat-tile" style="margin-top:8px"><span>Fleet Hangar Cap</span><b>${maxFleetSlots(state)} Vessels Unlocked</b></div>
+      `;
+    }
+  }
+
+  const bayHtml = bays
+    .map((b) => {
+      const cost = shipBayCost(b.key, state.ship);
+      const canBuy = state.credits >= cost.credits && state.data >= cost.data;
+      const highlight = selectedBay === b.key ? 'border:1px solid var(--accent);padding:11px;border-radius:12px;background:rgba(18,42,74,0.55);' : '';
+      const costLabel = `${formatNum(cost.credits)} CR${cost.data > 0 ? ` + ${cost.data} Data` : ''}`;
+      return `
+        <div class="row-item" style="${highlight}">
+          <div>
+            <b>${b.name}</b> <span class="badge-count">Mk.${b.lv}</span>
+            <div class="dim">${b.desc}</div>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center">
+            <button type="button" class="${canBuy ? 'primary' : ''}" data-action="upgrade-ship-bay" data-key="${b.key}" ${canBuy ? '' : 'disabled'}>
+              ${costLabel}
+            </button>
+            ${arrowBtn(`bay:${b.key}`, detailId)}
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  const perks: Array<{ key: 'warpDrive' | 'deepSensors' | 'probeBay' | 'crewQuarters'; name: string; desc: string }> = [
+    { key: 'warpDrive', name: 'Void Drive Harmonics', desc: '+22% Credits output & +12% flight speed' },
+    { key: 'deepSensors', name: 'Quantum Deep Sensors', desc: '-0.8s permanent Radar Scan cooldown' },
+    { key: 'probeBay', name: 'Auxiliary Probe Rack', desc: '+1 permanent Recon Probe slot' },
+    { key: 'crewQuarters', name: 'Void Crew Berths', desc: '+1 permanent Crew capacity slot' },
+  ];
+
+  const perksHtml = perks
+    .map((p) => {
+      const lv = state.voidPerks[p.key] || 0;
+      const dmCost = voidPerkCost(p.key, lv);
+      const canBuy = state.darkMatter >= dmCost;
+      return `
+        <div class="row-item">
+          <div>
+            <b>${p.name}</b> <span class="badge-count">Rank ${lv}</span>
+            <div class="dim">${p.desc}</div>
+          </div>
+          <button type="button" class="${canBuy ? 'void-btn' : ''}" data-action="upgrade-void" data-key="${p.key}" ${canBuy ? '' : 'disabled'}>${dmCost} DM</button>
+        </div>
+      `;
+    })
+    .join('');
+
+  const mainHtml = `
+    <div class="popup-head">
+      <div>
+        <div class="popup-kicker">Modular Ship Hangar · Tier ${state.ship.hullTier} ${hullName}</div>
+        <h2>Ship Structure &amp; Modules</h2>
+      </div>
+      <button type="button" class="popup-close" data-action="close-popup">Close</button>
+    </div>
+
+    <div class="ship-hangar-hero">
+      <div>
+        ${flagshipSchematicSvg(state, selectedBay)}
+        <div class="dim" style="font-size:0.74rem;text-align:center;margin-top:4px">Tap ship bays or ▶ arrows</div>
+      </div>
+      <div class="stat-grid" style="margin:0">
+        <div class="stat-tile"><span>Hull Integrity</span><b>${Math.round(state.ship.hullHp)}/${state.ship.hullMax} HP</b></div>
+        <div class="stat-tile"><span>Caps (Off / Crew)</span><b>${maxOfficerSlots(state)} Off / ${maxCrewSlots(state)} Crew</b></div>
+        <div class="stat-tile"><span>Cruise Speed</span><b>x${shipCruiseSpeedMult(state)}</b></div>
+        <div class="stat-tile"><span>Radar · Probes</span><b>${radarCooldownSec(state).toFixed(1)}s · ${maxActiveProbes(state)}</b></div>
+      </div>
+    </div>
+
+    <div class="row-item" style="border-top:0;padding-top:2px">
+      <div>
+        <b>Hull Repairs &amp; Frame Evolution</b>
+        <div class="dim">
+          ${state.ship.hullTier >= 3 ? 'Max Aegis Cruiser Hull active.' : `Next Frame: +70 HP, +1 Officer, +1 Crew &amp; Fleet Wing (${formatNum(hullCost.credits)} CR + ${hullCost.data} Data + ${hullCost.ferronium}x Ferronium)`}
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" data-action="repair-hull" ${state.ship.hullHp < state.ship.hullMax ? '' : 'disabled'}>Repair Hull</button>
+        ${
+          state.ship.hullTier < 3
+            ? `<button type="button" class="${canUpgradeHull ? 'primary' : ''}" data-action="upgrade-hull-tier" ${canUpgradeHull ? '' : 'disabled'}>Evolve Tier ${state.ship.hullTier + 1}</button>`
+            : '<span class="badge-count">TIER 3 MAX</span>'
+        }
+      </div>
+    </div>
+
+    ${bayHtml}
+    <div style="margin-top:16px">
+      <div class="popup-kicker" style="color:var(--purple)">Void Perks (Dark Matter)</div>
+      ${perksHtml}
+    </div>
+  `;
+  return wrapWithDrawer(mainHtml, drawerHtml);
+}
+
+function renderFleetPopup(state: GameState, detailId?: string, now = Date.now()): { html: string; hasDrawer: boolean } {
+  const cap = maxFleetSlots(state);
+  const cost = fleetDeployCost(state.fleet.length);
+  const ferHave = state.cargo.ferronium || 0;
+  const canDeploy = cap > state.fleet.length && state.credits >= cost.credits && state.data >= cost.data && ferHave >= cost.ferronium;
+
+  let drawerHtml: string | null = null;
+  if (detailId?.startsWith('fleet:')) {
+    const fid = detailId.slice(6);
+    const v = state.fleet.find((x) => x.id === fid);
+    if (v) {
+      const eligible = state.crew.filter((c) => c.rank !== 'Captain' && c.assignment.kind === 'ship' && !isCrewBusy(state, c.id));
+      drawerHtml = `
+        <div class="popup-kicker">Escort Telemetry</div>
+        <h3>${escapeHtml(v.name)}</h3>
+        <div class="dim">${escapeHtml(v.classLabel)} · Hull ${v.hullHp}/${v.hullMax} HP</div>
+        <div class="stat-grid" style="grid-template-columns:1fr 1fr">
+          <div class="stat-tile"><span>Earned Credits</span><b>${formatNum(v.totalCredits)}</b></div>
+          <div class="stat-tile"><span>Earned Data</span><b>${formatNum(v.totalData)}</b></div>
+        </div>
+        <div class="dim" style="font-size:0.8rem;margin-bottom:8px"><b>Last Report:</b> ${escapeHtml(v.lastReport)}</div>
+        <div class="popup-kicker">Assign Ship Commander</div>
+        ${v.commanderId ? `<button type="button" style="width:100%;margin-bottom:6px" data-action="assign-fleet-commander" data-fleet="${escapeHtml(v.id)}" data-crew="">Switch to Autopilot</button>` : ''}
+        ${
+          eligible.length > 0
+            ? eligible
+                .map(
+                  (c) => `<button type="button" style="width:100%;margin-top:4px" data-action="assign-fleet-commander" data-fleet="${escapeHtml(v.id)}" data-crew="${escapeHtml(c.id)}">Command: ${escapeHtml(c.name)} (${c.rank})</button>`,
+                )
+                .join('')
+            : '<div class="dim" style="font-size:0.78rem">No idle shipboard Officers/Crew free to command.</div>'
+        }
+      `;
+    }
+  }
+
+  const fleetHtml = state.fleet.length
+    ? state.fleet
+        .map((v: FleetVessel) => {
+          const cmd = v.commanderId ? state.crew.find((c) => c.id === v.commanderId) : null;
+          const rem = v.active ? Math.max(0, Math.ceil((v.cycleEnd - now) / 1000)) : 0;
+          return `
+            <div class="entity-card" style="margin-top:10px">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                <div>
+                  <b>${escapeHtml(v.name)}</b> <span class="dim">(${escapeHtml(v.classLabel)})</span>
+                  <div class="dim num" style="font-size:0.78rem">Hull ${v.hullHp}/${v.hullMax} · Cmd: ${cmd ? escapeHtml(cmd.name) : 'AI Autopilot'} · ${v.active ? `${rem}s cycle` : 'Docked (Repair Needed)'}</div>
+                </div>
+                ${arrowBtn(`fleet:${v.id}`, detailId)}
+              </div>
+              <div class="tab-strip" style="margin:4px 0">
+                <button type="button" class="${v.order === 'trade' ? 'active' : ''}" data-action="set-fleet-order" data-fleet="${escapeHtml(v.id)}" data-order="trade">Trade</button>
+                <button type="button" class="${v.order === 'bounty' ? 'active' : ''}" data-action="set-fleet-order" data-fleet="${escapeHtml(v.id)}" data-order="bounty">Bounty</button>
+                <button type="button" class="${v.order === 'explore' ? 'active' : ''}" data-action="set-fleet-order" data-fleet="${escapeHtml(v.id)}" data-order="explore">Explore</button>
+              </div>
+              ${v.hullHp < v.hullMax ? `<button type="button" class="primary" data-action="repair-fleet" data-fleet="${escapeHtml(v.id)}">Repair Escort Hull</button>` : ''}
+            </div>
+          `;
+        })
+        .join('')
+    : `<div class="stat-tile" style="margin-top:10px"><span>Active Escorts: 0/${cap}</span><div class="dim">${cap === 0 ? 'Midgame Unlock: Evolve Hull Tier 2, claim 2 Stations, upgrade Officer Cabins Mk.2, or enter Sector 2.' : 'Hangar unlocked! Deploy your first Escort Ship to automate Trade, Bounties, or Uncharted Recon.'}</div></div>`;
+
+  const mainHtml = `
+    <div class="popup-head">
+      <div>
+        <div class="popup-kicker">Midgame Autonomous Fleet (${state.fleet.length}/${cap} Vessels)</div>
+        <h2>Fleet Command Hangar</h2>
+      </div>
+      <button type="button" class="popup-close" data-action="close-popup">Close</button>
+    </div>
+    <div class="row-item" style="border-top:0;padding-top:2px">
+      <div>
+        <b>Commission Fleet Vessel (${state.fleet.length}/${cap})</b>
+        <div class="dim">Flies visible corridors across Sector Map · Cost: ${formatNum(cost.credits)} CR, ${cost.ferronium}x Ferronium, ${cost.data} Data</div>
+      </div>
+      <button type="button" class="${canDeploy ? 'primary' : ''}" data-action="deploy-fleet" ${canDeploy ? '' : 'disabled'}>
+        ${cap === 0 ? 'Locked (Early)' : state.fleet.length >= cap ? 'Cap Reached' : 'Deploy Ship'}
+      </button>
+    </div>
+    ${fleetHtml}
+  `;
+  return wrapWithDrawer(mainHtml, drawerHtml);
+}
+
+function renderFactionsPopup(state: GameState, detailId?: string): { html: string; hasDrawer: boolean } {
+  const factionIds: FactionId[] = ['league', 'guild', 'syndicate'];
+
+  let drawerHtml: string | null = null;
+  if (detailId?.startsWith('faction:')) {
+    const fid = detailId.slice(8) as FactionId;
+    const meta = FACTIONS_CATALOG[fid];
+    if (meta) {
+      const rep = state.reputation[fid] || 0;
+      drawerHtml = `
+        <div class="popup-kicker" style="color:${meta.color}">Diplomatic Briefing</div>
+        <h3>${escapeHtml(meta.name)}</h3>
+        <div class="dim" style="margin:6px 0">${escapeHtml(meta.motto)}</div>
+        <div class="stat-tile"><span>Current Standing</span><b>${rep >= 0 ? `+${rep}` : rep} / 100</b></div>
+        <div class="dim" style="font-size:0.82rem;margin-top:8px">${escapeHtml(meta.perkSummary)}</div>
+        <div class="dim" style="font-size:0.78rem;margin-top:8px">Positive Rep grants up to -14% Hub purchase discount and +16% sale payouts.</div>
+      `;
+    }
+  }
+
+  const rows = factionIds
+    .map((fid) => {
+      const meta = FACTIONS_CATALOG[fid];
+      const rep = state.reputation[fid] || 0;
+      const pct = Math.max(4, Math.min(100, Math.round(((rep + 100) / 200) * 100)));
+      const label = rep >= 40 ? 'Allied' : rep >= 10 ? 'Cordial' : rep <= -20 ? 'Hostile' : 'Neutral';
+      return `
+        <div class="entity-card" style="margin-top:10px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <div>
+              <b style="color:${meta.color}">${escapeHtml(meta.name)}</b> <span class="badge-count">${label} (${rep >= 0 ? `+${rep}` : rep})</span>
+              <div class="dim" style="font-size:0.8rem">${escapeHtml(meta.perkSummary)}</div>
+            </div>
+            ${arrowBtn(`faction:${fid}`, detailId)}
+          </div>
+          <div class="rep-bar-track">
+            <div class="rep-bar-fill" style="width:${pct}%;background:${meta.color}"></div>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  const mainHtml = `
+    <div class="popup-head">
+      <div>
+        <div class="popup-kicker">Sector Politics &amp; Standing</div>
+        <h2>Faction Reputation</h2>
+      </div>
+      <button type="button" class="popup-close" data-action="close-popup">Close</button>
+    </div>
+    <p class="dim" style="margin-top:0">Trade routes, Contracts, Bounty patrols, and Market Hoarding shift faction loyalty across the frontier. Click <b>▶</b> for tariff effects.</p>
+    ${rows}
+  `;
+  return wrapWithDrawer(mainHtml, drawerHtml);
+}
+
+function renderJumpPopup(state: GameState): { html: string; hasDrawer: boolean } {
+  const preview = sectorJumpDarkMatterPreview(state);
+  const atFrontier = state.sector.depth === state.unlockedSectorDepth;
+  const readyToUnlock = preview.chartedCount >= 2;
+
+  const unlockedCards = Array.from({ length: state.unlockedSectorDepth }, (_, i) => i + 1)
+    .map((d) => {
+      const isCurrent = d === state.sector.depth;
+      const hist = state.sectorHistory.find((h) => h.depth === d);
+      const secName = isCurrent ? state.sector.name : hist?.name || `Sector ${d}`;
+      return `
+        <div class="row-item">
+          <div>
+            <b>Sector ${d}: ${escapeHtml(secName)}</b>
+            <div class="dim">${isCurrent ? 'Current Active Sector' : 'Unlocked — Safe hyper-lane return anytime'}</div>
+          </div>
+          ${
+            isCurrent
+              ? '<span class="badge-count">HERE</span>'
+              : `<button type="button" class="primary" data-action="visit-sector" data-depth="${d}">Travel Here</button>`
+          }
+        </div>
+      `;
+    })
+    .join('');
+
+  const blurredNextCards = [state.unlockedSectorDepth + 1, state.unlockedSectorDepth + 2]
+    .map(
+      (d) => `
+      <div class="sector-blurred-tile" style="margin-top:8px">
+        <div class="sector-blurred-preview">
+          <b>Sector ${d}: [REDACTED HYPER-EXPANSE]</b>
+          <div class="dim">High-purity Voidium belts, Deep Research Enclaves &amp; Unknown Anomalies</div>
+        </div>
+        <div class="dim" style="margin-top:6px;font-size:0.78rem">
+          ${d === state.unlockedSectorDepth + 1 ? 'Chart 2+ systems in your frontier sector to clear the blur.' : `Unlocks after clearing Sector ${d - 1}.`}
+        </div>
+      </div>
+    `,
+    )
+    .join('');
+
+  return {
+    hasDrawer: false,
+    html: `
+      <div class="popup-head">
+        <div>
+          <div class="popup-kicker">Galaxy Horizon · Sector ${state.unlockedSectorDepth} Unlocked</div>
+          <h2>Sector Navigator &amp; Warp Jump</h2>
+        </div>
+        <button type="button" class="popup-close" data-action="close-popup">Close</button>
+      </div>
+
+      <div class="popup-kicker">Unlocked Sectors</div>
+      ${unlockedCards}
+
+      <div style="margin-top:14px">
+        <div class="popup-kicker" style="color:var(--purple)">Shrouded Outer Frontier</div>
+        ${blurredNextCards}
+      </div>
+
+      ${
+        atFrontier
+          ? `<div class="stat-grid" style="margin-top:12px">
+               <div class="stat-tile"><span>Charted Outer Systems</span><b>${preview.chartedCount} / 2+ Req</b></div>
+               <div class="stat-tile"><span>Jump Dark Matter</span><b style="color:var(--purple)">+${preview.total} DM</b></div>
+             </div>
+             <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px">
+               <button type="button" data-action="close-popup">Stay Here</button>
+               <button type="button" class="void-btn" data-action="execute-jump" ${readyToUnlock ? '' : 'disabled'}>
+                 Unlock &amp; Jump to Sector ${state.sector.depth + 1} (+${preview.total} DM)
+               </button>
+             </div>`
+          : `<p class="dim" style="margin-top:12px">Travel back to Sector ${state.unlockedSectorDepth} to push the frontier deeper.</p>`
+      }
+    `,
+  };
+}
+
+function renderCodexPopup(
+  state: GameState,
+  codexTab: 'discoveries' | 'feed' | 'settings',
+  saveSlots: SaveSlotSummary[],
+): { html: string; hasDrawer: boolean } {
+  let inner = '';
+  if (codexTab === 'discoveries') {
+    const dataPerMin = passiveDataPerMin(state);
+    inner =
+      `<div class="stat-grid" style="margin-top:0">
+         <div class="stat-tile"><span>Unlocked Frontier</span><b>Sector ${state.unlockedSectorDepth}</b></div>
+         <div class="stat-tile"><span>Passive Data</span><b>+${dataPerMin}/min</b></div>
+         <div class="stat-tile"><span>Lifetime Credits</span><b>${formatNum(state.lifetimeCredits)}</b></div>
+       </div>` +
+      (state.discoveries.length
+        ? state.discoveries
+            .slice(0, 18)
+            .map(
+              (d) => `
+          <div class="row-item">
+            <div>
+              <b>${escapeHtml(d.title)}</b>
+              <div class="dim">${escapeHtml(d.detail)}</div>
+            </div>
+            <span class="dim num">S${d.depth}</span>
+          </div>
+        `,
+            )
+            .join('')
+        : '<p class="dim">No discoveries logged yet.</p>');
+  } else if (codexTab === 'feed') {
+    inner = state.feed.length
+      ? state.feed
+          .slice(0, 20)
+          .map((f) => `<div class="row-item"><span>${escapeHtml(f.text)}</span></div>`)
+          .join('')
+      : '<p class="dim">Flight log empty.</p>';
+  } else {
+    const trackCards = MUSIC_TRACKS.map(
+      (t) => `
+      <button type="button" class="track-card ${state.musicTrack === t.id ? 'active' : ''}" data-action="select-track" data-track="${t.id}">
+        <span class="popup-kicker">${escapeHtml(t.mood)} · ${t.bpm} BPM</span>
+        <b>${escapeHtml(t.title)}</b>
+        <span class="dim" style="font-size:0.78rem">${escapeHtml(t.description)}</span>
+      </button>
+    `,
+    ).join('');
+
+    const slotRows = saveSlots
+      .map((slot) => {
+        const isCurrent = slot.slotId === state.slotId;
+        const label = slot.slotId.replace('slot-', 'Slot ');
+        const metaText = slot.exists
+          ? `Sector ${slot.sectorDepth} (${escapeHtml(slot.sectorName)}) · ${slot.darkMatter} DM · ${slot.crewCount} Crew`
+          : 'Empty Frontier Slot';
+        return `
+          <div class="row-item">
+            <div>
+              <b>${label}</b> ${isCurrent ? '<span class="badge-count">ACTIVE</span>' : ''}
+              <div class="dim">${metaText}</div>
+            </div>
+            <div style="display:flex;gap:6px">
+              ${
+                isCurrent
+                  ? `<button type="button" data-action="save-now">Save</button>`
+                  : `<button type="button" class="primary" data-action="switch-slot" data-slot="${slot.slotId}">${slot.exists ? 'Load' : 'Start Here'}</button>`
+              }
+              <button type="button" class="danger" data-action="ask-reset-slot" data-slot="${slot.slotId}" ${!slot.exists && !isCurrent ? 'disabled' : ''}>Wipe</button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    inner = `
+      <div style="margin-bottom:14px">
+        <div class="row-item" style="border-top:0;padding-top:0">
+          <div>
+            <b>Space Exploration Synth Music</b>
+            <div class="dim">Lookahead scheduled (30fps mobile smooth)</div>
+          </div>
+          <button type="button" class="${state.musicEnabled ? 'primary' : 'muted-btn'}" data-action="toggle-music">
+            ${state.musicEnabled ? 'Music: On' : 'Music: Muted'}
+          </button>
+        </div>
+        <div class="track-grid">${trackCards}</div>
+        <div class="slider-row">
+          <label for="music-vol" class="dim">Volume</label>
+          <input id="music-vol" type="range" min="0" max="100" value="${Math.round(state.musicVolume * 100)}" data-action="music-volume"/>
+          <span class="num dim">${Math.round(state.musicVolume * 100)}%</span>
+        </div>
+      </div>
+
+      <div class="row-item">
+        <div><b>Synthesized Sound Effects</b><div class="dim">Chimes for trades, card draws, and docks</div></div>
+        <button type="button" class="${state.sfxEnabled ? 'primary' : 'muted-btn'}" data-action="toggle-sfx">${state.sfxEnabled ? 'On' : 'Muted'}</button>
+      </div>
+      <div class="row-item">
+        <div><b>Starfield &amp; Particle VFX (30 FPS)</b><div class="dim">Deep-space starfield &amp; warp bursts</div></div>
+        <button type="button" class="${state.vfxEnabled ? 'primary' : 'muted-btn'}" data-action="toggle-vfx">${state.vfxEnabled ? 'On' : 'Off'}</button>
+      </div>
+
+      <div style="margin-top:14px">
+        <div class="popup-kicker">IndexedDB Save Slots (Schema v3)</div>
+        ${slotRows}
+      </div>
+    `;
+  }
+
+  return {
+    hasDrawer: false,
+    html: `
+      <div class="popup-head">
+        <div>
+          <div class="popup-kicker">Ship Archive</div>
+          <h2>Codex, Music &amp; Saves</h2>
+        </div>
+        <button type="button" class="popup-close" data-action="close-popup">Close</button>
+      </div>
+      <div class="tab-strip">
+        <button type="button" class="${codexTab === 'discoveries' ? 'active' : ''}" data-action="codex-tab" data-tab="discoveries">Discoveries</button>
+        <button type="button" class="${codexTab === 'feed' ? 'active' : ''}" data-action="codex-tab" data-tab="feed">Flight Log</button>
+        <button type="button" class="${codexTab === 'settings' ? 'active' : ''}" data-action="codex-tab" data-tab="settings">Music &amp; Saves</button>
+      </div>
+      ${inner}
+    `,
+  };
+}
+
+export function renderPopupHtml(
+  state: GameState,
+  popup: PopupKind,
+  codexTab: 'discoveries' | 'feed' | 'settings',
+  saveSlots: SaveSlotSummary[],
+  tradeSliderQty = 1,
+  now = Date.now(),
+): { html: string; narrow: boolean; hasDrawer: boolean } | null {
+  if (!popup) return null;
+
+  switch (popup.type) {
+    case 'node':
+      return { ...renderNodePopup(state, popup.nodeId, now), narrow: false };
+    case 'systemPoi':
+      return {
+        ...renderSystemPoiPopup(state, popup.nodeId, popup.poiId, popup.tradeTab || 'overview', popup.detailId, tradeSliderQty, now),
+        narrow: false,
+      };
+    case 'cards':
+      return { ...renderCardsPopup(state), narrow: false };
+    case 'cargo':
+      return { ...renderCargoPopup(state, popup.detailId), narrow: false };
+    case 'crew':
+      return { ...renderCrewPopup(state, popup.detailId), narrow: false };
+    case 'ship':
+      return { ...renderShipPopup(state, popup.selectedBay || 'drive', popup.detailId), narrow: false };
+    case 'fleet':
+      return { ...renderFleetPopup(state, popup.detailId, now), narrow: false };
+    case 'factions':
+      return { ...renderFactionsPopup(state, popup.detailId), narrow: false };
+    case 'jump':
+      return { ...renderJumpPopup(state), narrow: false };
+    case 'codex':
+      return { ...renderCodexPopup(state, codexTab, saveSlots), narrow: false };
+    case 'result':
+      return {
+        narrow: true,
+        hasDrawer: false,
+        html: `
+          <div class="popup-head">
+            <div>
+              <div class="popup-kicker">Telemetry Debrief</div>
+              <h2>${escapeHtml(popup.title)}</h2>
+            </div>
+            <button type="button" class="popup-close" data-action="close-popup">Close</button>
+          </div>
+          <p class="dim">${escapeHtml(popup.summary)}</p>
+          <div class="stat-grid">
+            ${popup.stats
+              .map(
+                (st) => `
+              <div class="stat-tile"><span>${escapeHtml(st.label)}</span><b>${escapeHtml(st.value)}</b></div>
+            `,
+              )
+              .join('')}
+          </div>
+          <div style="display:flex;justify-content:flex-end;margin-top:14px">
+            <button type="button" class="primary" data-action="close-popup">Continue</button>
+          </div>
+        `,
+      };
+    case 'confirm':
+      return {
+        narrow: true,
+        hasDrawer: false,
+        html: `
+          <div class="popup-head">
+            <div>
+              <div class="popup-kicker">Confirmation Required</div>
+              <h2>${escapeHtml(popup.title)}</h2>
+            </div>
+            <button type="button" class="popup-close" data-action="close-popup">Cancel</button>
+          </div>
+          <p class="dim">${escapeHtml(popup.message)}</p>
+          <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px">
+            <button type="button" data-action="close-popup">Cancel</button>
+            <button type="button" class="danger" data-action="${escapeHtml(popup.confirmAction)}" ${popup.confirmArg ? `data-slot="${escapeHtml(popup.confirmArg)}"` : ''}>Confirm</button>
+          </div>
+        `,
+      };
+  }
+}

@@ -1,0 +1,312 @@
+import { getGoodDef, GOODS_LIST, type GoodId } from './goods';
+import { INITIAL_PRICES } from './initialPrices';
+import { aggregateCrewTraitEffects } from './traits';
+import type {
+  FactionId,
+  GameState,
+  HubArchetype,
+  MarketState,
+  SectorNode,
+  StationSpecialty,
+  SystemPoi,
+} from './types';
+
+export interface FactionMeta {
+  id: FactionId;
+  name: string;
+  shortName: string;
+  color: string;
+  motto: string;
+  perkSummary: string;
+}
+
+export const FACTIONS_CATALOG: Record<FactionId, FactionMeta> = {
+  league: {
+    id: 'league',
+    name: 'Frontier Trade League',
+    shortName: 'Frontier League',
+    color: '#64f4df',
+    motto: 'Open lanes, stocked colonies, fair tariffs.',
+    perkSummary: 'Standing improves Colony Hub prices and rewards steady supply deliveries.',
+  },
+  guild: {
+    id: 'guild',
+    name: 'Aethel Science Guild',
+    shortName: 'Aethel Guild',
+    color: '#9ec5ff',
+    motto: 'Every horizon charted; every ore analyzed.',
+    perkSummary: 'High Guild standing boosts Refinery Research Data output and Exploration telemetry.',
+  },
+  syndicate: {
+    id: 'syndicate',
+    name: 'Iron Belt Syndicate',
+    shortName: 'Iron Syndicate',
+    color: '#ffb469',
+    motto: 'Control the vein, dictate the price.',
+    perkSummary: 'Respects Bounty patrols, Ore monopolies, and aggressive scarcity speculation.',
+  },
+};
+
+export const HUB_CHAINS: Record<HubArchetype, { produces: GoodId[]; consumes: GoodId[] }> = {
+  Agrarian: {
+    produces: ['rations', 'water', 'plants'],
+    consumes: ['vitamins', 'stardust_ore', 'sparklight'],
+  },
+  Industrial: {
+    produces: ['ferronium', 'stardust_ore', 'rarium'],
+    consumes: ['rations', 'water', 'medicines'],
+  },
+  Medical: {
+    produces: ['vitamins', 'medicines', 'plants'],
+    consumes: ['water', 'sparklight', 'aetherium'],
+  },
+  Frontier: {
+    produces: ['water', 'rations', 'stardust_ore'],
+    consumes: ['medicines', 'ferronium', 'sparklight'],
+  },
+  Research: {
+    produces: ['sparklight', 'vitamins', 'aetherium'],
+    consumes: ['plants', 'rarium', 'voidium'],
+  },
+};
+
+export const STATION_CHAINS: Record<StationSpecialty, { produces: GoodId[]; consumes: GoodId[] }> = {
+  Mining: {
+    produces: ['stardust_ore', 'ferronium', 'sparklight'],
+    consumes: ['rations', 'water', 'medicines'],
+  },
+  Refinery: {
+    produces: ['rarium', 'sparklight', 'aetherium'],
+    consumes: ['stardust_ore', 'ferronium', 'water'],
+  },
+  Orbital: {
+    produces: ['rations', 'water', 'vitamins'],
+    consumes: ['ferronium', 'sparklight', 'medicines'],
+  },
+  Research: {
+    produces: ['aetherium', 'vitamins', 'sparklight'],
+    consumes: ['plants', 'rarium', 'water'],
+  },
+};
+
+export function createMarketForPoi(produces: GoodId[], consumes: GoodId[], depth: number): MarketState {
+  const stock: Partial<Record<GoodId, number>> = {};
+  for (const g of GOODS_LIST) {
+    if (produces.includes(g.id)) {
+      stock[g.id] = 10 + depth * 2;
+    } else if (consumes.includes(g.id)) {
+      stock[g.id] = 3 + Math.min(3, depth);
+    } else {
+      stock[g.id] = 5 + Math.floor(depth / 2);
+    }
+  }
+  return {
+    produces: [...produces],
+    consumes: [...consumes],
+    stock,
+    lastTickAt: 0,
+  };
+}
+
+export function getPoiFaction(poi: SystemPoi): FactionId {
+  if (poi.hub) return poi.hub.faction;
+  if (poi.station) return poi.station.faction;
+  return 'league';
+}
+
+export function getTotalHoardedQty(state: GameState, goodId: GoodId): number {
+  let total = state.cargo[goodId] || 0;
+  for (const node of state.sector.nodes) {
+    for (const poi of node.system.pois) {
+      if (poi.station?.claimed) {
+        total += poi.station.warehouse?.[goodId] || 0;
+      }
+    }
+  }
+  return total;
+}
+
+export function getSectorAvailableSupply(state: GameState, goodId: GoodId): number {
+  let total = 0;
+  for (const node of state.sector.nodes) {
+    if (!node.revealed) continue;
+    for (const poi of node.system.pois) {
+      const market = poi.hub?.market || poi.station?.market;
+      if (market) {
+        total += market.stock[goodId] || 0;
+      }
+    }
+  }
+  return total;
+}
+
+export function isMarketCornered(state: GameState, goodId: GoodId): boolean {
+  const hoarded = getTotalHoardedQty(state, goodId);
+  if (hoarded < INITIAL_PRICES.economy.monopolyStockThreshold) return false;
+  const openSupply = getSectorAvailableSupply(state, goodId);
+  return hoarded >= openSupply * 0.45 || openSupply <= 18;
+}
+
+export function tickSectorMarkets(state: GameState, elapsedSec: number, now = Date.now()): void {
+  if (elapsedSec <= 0) return;
+  const cycleProgress = elapsedSec / INITIAL_PRICES.economy.marketTickSec;
+  if (cycleProgress <= 0) return;
+
+  for (const node of state.sector.nodes) {
+    for (const poi of node.system.pois) {
+      const market = poi.hub?.market || poi.station?.market;
+      if (!market) continue;
+
+      let starvedInputs = 0;
+      for (const req of market.consumes) {
+        const cur = market.stock[req] ?? 0;
+        if (cur < 1) {
+          starvedInputs++;
+        } else {
+          market.stock[req] = Math.max(0, Number((cur - 0.18 * cycleProgress).toFixed(2)));
+        }
+      }
+
+      const healthRatio =
+        market.consumes.length > 0 ? Math.max(0.25, 1 - starvedInputs / market.consumes.length) : 1;
+
+      for (const prod of market.produces) {
+        const cur = market.stock[prod] ?? 0;
+        const cap = 18 + state.sector.depth * 2;
+        if (cur < cap) {
+          const boost = poi.station?.claimed ? 1.25 : 1;
+          market.stock[prod] = Math.min(cap, Number((cur + 0.36 * healthRatio * boost * cycleProgress).toFixed(2)));
+        }
+      }
+
+      market.lastTickAt = now;
+    }
+  }
+}
+
+export function getFactionDiscountMult(rep: number, side: 'buy' | 'sell'): number {
+  const clamped = Math.max(-100, Math.min(100, rep));
+  if (side === 'buy') {
+    return 1 - clamped * 0.0014;
+  }
+  return 1 + clamped * 0.0016;
+}
+
+export function getDynamicMarketPrice(
+  goodId: GoodId,
+  market: MarketState,
+  faction: FactionId,
+  side: 'buy' | 'sell',
+  state: GameState,
+  tradePool: number,
+): {
+  price: number;
+  stock: number;
+  monopolyCornered: boolean;
+  scarcityMult: number;
+} {
+  const def = getGoodDef(goodId);
+  const stock = Math.floor(market.stock[goodId] ?? 5);
+  const isProd = market.produces.includes(goodId);
+  const isCons = market.consumes.includes(goodId);
+  const traits = aggregateCrewTraitEffects(state.crew);
+
+  const depthScale =
+    def.category === 'mineral' ? 1 + (state.sector.depth - 1) * 0.14 : 1 + (state.sector.depth - 1) * 0.08;
+  const rep = state.reputation[faction] || 0;
+  const repMult = getFactionDiscountMult(rep, side);
+  const cornered = isMarketCornered(state, goodId);
+
+  const rawScarcity = stock <= 0 ? 1.68 : stock <= 2 ? 1.44 : stock <= 4 ? 1.22 : stock >= 14 ? 0.78 : 1.0;
+  const monopolyBoost = cornered && side === 'sell' ? 1.32 : 1.0;
+  const scarcityMult = Math.min(
+    INITIAL_PRICES.economy.maxScarcityMult,
+    Number((rawScarcity * monopolyBoost).toFixed(2)),
+  );
+
+  if (side === 'buy') {
+    const baseRoleMult = isProd ? 0.68 : isCons ? 1.34 : 1.06;
+    const buyScarcity = stock <= 1 ? 1.45 : stock <= 3 ? 1.2 : stock >= 12 ? 0.85 : 1.0;
+    const tradeDiscount = Math.min(0.18, tradePool * 0.015) + Math.max(0, traits.tradeMult - 1) * 0.35;
+    const price = Math.max(
+      5,
+      Math.round(
+        def.baseCredits * depthScale * baseRoleMult * buyScarcity * repMult * Math.max(0.7, 1 - tradeDiscount),
+      ),
+    );
+    return { price, stock, monopolyCornered: cornered, scarcityMult: buyScarcity };
+  }
+
+  const baseSellMult = isCons ? 1.54 : isProd ? 0.72 : 0.94;
+  const tradeBoost = Math.min(0.24, tradePool * 0.022) + (traits.tradeMult - 1);
+  const oversupplyTrim = stock >= 16 ? 0.76 : 1;
+  const rawSell =
+    def.baseCredits *
+    depthScale *
+    baseSellMult *
+    scarcityMult *
+    oversupplyTrim *
+    repMult *
+    Math.max(0.8, 1 + tradeBoost);
+
+  return {
+    price: Math.max(5, Math.round(rawSell)),
+    stock,
+    monopolyCornered: cornered,
+    scarcityMult,
+  };
+}
+
+export type NodeHeatStatus = 'surplus' | 'shortage' | 'neutral';
+
+export function getNodeEconomyHeat(node: SectorNode): {
+  status: NodeHeatStatus;
+  shortageCount: number;
+  surplusCount: number;
+  hotSummary: string;
+} {
+  let shortageCount = 0;
+  let surplusCount = 0;
+  const shortageItems: string[] = [];
+  const surplusItems: string[] = [];
+
+  for (const poi of node.system.pois) {
+    const market = poi.hub?.market || poi.station?.market;
+    if (!market) continue;
+    for (const c of market.consumes) {
+      if ((market.stock[c] ?? 0) <= 3) {
+        shortageCount++;
+        if (shortageItems.length < 1) shortageItems.push(getGoodDef(c).name);
+      }
+    }
+    for (const p of market.produces) {
+      if ((market.stock[p] ?? 0) >= 9) {
+        surplusCount++;
+        if (surplusItems.length < 1) surplusItems.push(getGoodDef(p).name);
+      }
+    }
+  }
+
+  if (shortageCount > surplusCount && shortageItems.length > 0) {
+    return {
+      status: 'shortage',
+      shortageCount,
+      surplusCount,
+      hotSummary: `NEED ${shortageItems[0].toUpperCase()}`,
+    };
+  }
+  if (surplusItems.length > 0) {
+    return {
+      status: 'surplus',
+      shortageCount,
+      surplusCount,
+      hotSummary: `BUY ${surplusItems[0].toUpperCase()}`,
+    };
+  }
+  return {
+    status: 'neutral',
+    shortageCount,
+    surplusCount,
+    hotSummary: 'BALANCED',
+  };
+}

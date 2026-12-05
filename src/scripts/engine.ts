@@ -1,0 +1,1981 @@
+import { createCardSession, generateSingleCard, getShipSkillPools } from './cards';
+import {
+  FACTIONS_CATALOG,
+  getDynamicMarketPrice,
+  getPoiFaction,
+  tickSectorMarkets,
+} from './economy';
+import { getGoodDef, type GoodId } from './goods';
+import { INITIAL_PRICES } from './initialPrices';
+import {
+  createRandomSystemPoi,
+  generateCrewCandidates,
+  generateFactionContracts,
+  generateSector,
+  ROLE_META,
+} from './procedural';
+import { hashSeed, mulberry32 } from './rng';
+import {
+  countEnlistedCrew,
+  countOfficers,
+  crewHireCost,
+  dehydrateSector,
+  fleetDeployCost,
+  formatNum,
+  getSystemStationBonus,
+  hullTierUpgradeCost,
+  hydrateSector,
+  maxActiveProbes,
+  maxCargoCapacity,
+  maxCrewSlots,
+  maxFleetSlots,
+  maxOfficerSlots,
+  passiveCreditsPerSec,
+  passiveDataPerMin,
+  radarCooldownSec,
+  sectorJumpDarkMatterPreview,
+  shipBayCost,
+  shipCruiseSpeedMult,
+  stationUpgradeCost,
+  totalPayrollCost,
+  usedCargoWeight,
+  voidPerkCost,
+} from './state';
+import { aggregateCrewTraitEffects } from './traits';
+import type {
+  ActiveMission,
+  CrewAssignment,
+  CrewMember,
+  FactionId,
+  FleetOrderKind,
+  FleetVessel,
+  GameState,
+  PopupKind,
+  SectorNode,
+  ShipBayKey,
+} from './types';
+
+export interface EngineActionOutcome {
+  toast?: string;
+  popup?: PopupKind;
+  burstColor?: string;
+  sound?: 'click' | 'scan' | 'launch' | 'success' | 'warn' | 'jump';
+  floatText?: string;
+  warpStreak?: boolean;
+  radarPulse?: boolean;
+}
+
+export function getAdjacentNodeIds(state: GameState, nodeId: number): number[] {
+  const out: number[] = [];
+  for (const e of state.sector.edges) {
+    if (e.from === nodeId) out.push(e.to);
+    else if (e.to === nodeId) out.push(e.from);
+  }
+  return out;
+}
+
+export function isNodeBusy(state: GameState, nodeId: number): ActiveMission | undefined {
+  return state.missions.find((m) => m.scope === 'sector' && m.nodeId === nodeId);
+}
+
+export function isPoiBusy(state: GameState, nodeId: number, poiId: string): ActiveMission | undefined {
+  return state.missions.find((m) => m.scope === 'system' && m.nodeId === nodeId && m.poiId === poiId);
+}
+
+export function isCrewBusy(state: GameState, crewId: string): ActiveMission | undefined {
+  return state.missions.find((m) => m.crewId === crewId);
+}
+
+export function activeProbeCount(state: GameState): number {
+  return state.missions.filter((m) => m.kind === 'probe').length;
+}
+
+export function revealAdjacentNodes(state: GameState, nodeId: number): SectorNode[] {
+  const newlyRevealed: SectorNode[] = [];
+  for (const adjId of getAdjacentNodeIds(state, nodeId)) {
+    const target = state.sector.nodes.find((n) => n.id === adjId);
+    if (target && !target.revealed) {
+      target.revealed = true;
+      newlyRevealed.push(target);
+    }
+  }
+  return newlyRevealed;
+}
+
+function addFeed(state: GameState, text: string, time: number): void {
+  state.feed.unshift({ time, text });
+  if (state.feed.length > 35) state.feed.length = 35;
+}
+
+function addDiscovery(state: GameState, title: string, detail: string, time: number): void {
+  state.discoveries.unshift({
+    id: `disc-${hashSeed(`${title}-${time}-${state.discoveries.length}`)}`,
+    title,
+    detail,
+    sectorName: state.sector.name,
+    depth: state.sector.depth,
+    timestamp: time,
+  });
+  if (state.discoveries.length > 50) state.discoveries.length = 50;
+}
+
+export function shiftReputation(state: GameState, faction: FactionId, delta: number): void {
+  const next = Math.max(-100, Math.min(100, (state.reputation[faction] || 0) + Math.round(delta)));
+  state.reputation[faction] = next;
+}
+
+export function addCargoToHold(state: GameState, goodId: GoodId, qty: number): number {
+  const def = getGoodDef(goodId);
+  const freeWeight = Math.max(0, maxCargoCapacity(state) - usedCargoWeight(state));
+  const fit = Math.min(qty, Math.floor(freeWeight / def.weight));
+  if (fit <= 0) return 0;
+  state.cargo[goodId] = (state.cargo[goodId] || 0) + fit;
+  return fit;
+}
+
+export function jettisonCargoItem(state: GameState, goodId: GoodId, qty = 1, now = Date.now()): EngineActionOutcome {
+  const have = state.cargo[goodId] || 0;
+  if (have <= 0) return {};
+  const drop = Math.min(have, qty);
+  state.cargo[goodId] = have - drop;
+  if (state.cargo[goodId] === 0) delete state.cargo[goodId];
+  const def = getGoodDef(goodId);
+  addFeed(state, `Jettisoned ${drop}x ${def.name} from Cargo Hold.`, now);
+  return { toast: `Jettisoned ${drop}x ${def.name}.`, sound: 'click' };
+}
+
+function grantCrewXp(crew: CrewMember, amount: number): boolean {
+  const moraleMult = crew.morale >= 80 ? 1.2 : 1;
+  crew.xp += Math.round(amount * moraleMult);
+  let leveled = false;
+  while (crew.xp >= crew.xpNext) {
+    crew.xp -= crew.xpNext;
+    crew.level += 1;
+    crew.xpNext = Math.round(crew.xpNext * 1.45);
+    crew.hp = Math.min(100, crew.hp + 15);
+    leveled = true;
+  }
+  return leveled;
+}
+
+function completeSectorMission(state: GameState, mission: ActiveMission, now: number): EngineActionOutcome {
+  const node = state.sector.nodes.find((n) => n.id === mission.nodeId);
+  if (!node) return {};
+
+  const ips = passiveCreditsPerSec(state);
+  const crew = mission.crewId ? state.crew.find((c) => c.id === mission.crewId) : undefined;
+  const skills = getShipSkillPools(state);
+  const traits = aggregateCrewTraitEffects(state.crew);
+  const isFirstChart = !node.charted;
+
+  let roleYieldMult = 1 + skills.trade * 0.02;
+  let roleDataMult = (1 + skills.medical * 0.03) * traits.dataMult;
+  if (crew) {
+    const lvMult = 1 + (crew.level - 1) * 0.14;
+    if (crew.role === 'Prospector') roleYieldMult += 0.28 * lvMult;
+    if (crew.role === 'Medic') roleDataMult += 0.32 * lvMult;
+    if (crew.role === 'Pilot') roleYieldMult += 0.14 * lvMult;
+  } else {
+    roleYieldMult += (state.ship.scannerLevel - 1) * 0.18;
+    roleDataMult += (state.ship.scannerLevel - 1) * 0.22;
+  }
+
+  const firstBonus = isFirstChart ? 1.45 : 0.78;
+  const crGain = Math.max(20, Math.round(ips * mission.durationSec * 1.35 * node.rewardMult * roleYieldMult * firstBonus));
+  const dataGain = Math.max(
+    4,
+    Math.round((5 + node.riskTier * 4 + state.sector.depth * 2) * roleDataMult * (isFirstChart ? 1.35 : 0.75)),
+  );
+
+  let dmGain = 0;
+  if (isFirstChart && node.dmDeposit > 0) {
+    dmGain = node.dmDeposit;
+    node.dmDeposit = 0;
+    state.darkMatter += dmGain;
+    state.lifetimeDarkMatter += dmGain;
+  }
+
+  state.credits += crGain;
+  state.lifetimeCredits += crGain;
+  state.data += dataGain;
+  node.revealed = true;
+  node.charted = true;
+  node.scansCount += 1;
+
+  if (isFirstChart) {
+    shiftReputation(state, 'guild', 2);
+  }
+
+  let cargoText = '';
+  if (isFirstChart) {
+    const gid: GoodId = node.riskTier >= 2 ? 'sparklight' : 'stardust_ore';
+    const fit = addCargoToHold(state, gid, 1);
+    if (fit > 0) cargoText = `, +${fit}x ${getGoodDef(gid).name}`;
+  }
+
+  const newlyRevealed = revealAdjacentNodes(state, node.id);
+  if (crew?.role === 'Pilot') {
+    const hidden = state.sector.nodes.find((n) => !n.revealed);
+    if (hidden) {
+      hidden.revealed = true;
+      newlyRevealed.push(hidden);
+    }
+  }
+
+  let levelUpText = '';
+  if (crew) {
+    const xpAmount = Math.round(14 + node.riskTier * 8 + state.sector.depth * 3);
+    if (grantCrewXp(crew, xpAmount)) {
+      levelUpText = ` · ${crew.name} reached Lv.${crew.level}!`;
+    }
+  }
+
+  const dmText = dmGain > 0 ? `, +${dmGain} Dark Matter` : '';
+  const anomalyText = node.anomaly && !node.anomaly.resolved ? ' · Anomaly detected!' : '';
+  const revealText = newlyRevealed.length > 0 ? ` · Revealed ${newlyRevealed.map((n) => n.name).join(', ')}` : '';
+
+  const summary = `${mission.kind === 'crew' && crew ? crew.name : 'Recon Probe'} charted ${node.name} (+${formatNum(crGain)} CR, +${dataGain} Data${cargoText}${dmText})${levelUpText}${anomalyText}`;
+  addFeed(state, summary, now);
+  if (isFirstChart) {
+    addDiscovery(state, `Charted ${node.name}`, `${node.biome} · Multiplier x${node.rewardMult}${revealText}`, now);
+  }
+
+  return {
+    toast: summary,
+    burstColor: node.color,
+    sound: 'success',
+    floatText: `+${formatNum(crGain)} CR · +${dataGain} Data${dmGain > 0 ? ` · +${dmGain} DM` : ''}`,
+  };
+}
+
+function completeSystemMission(state: GameState, mission: ActiveMission, now: number): EngineActionOutcome {
+  const node = state.sector.nodes.find((n) => n.id === mission.nodeId);
+  const poi = node?.system?.pois.find((p) => p.id === mission.poiId);
+  if (!node || !poi) return {};
+
+  const ips = passiveCreditsPerSec(state);
+  const crew = mission.crewId ? state.crew.find((c) => c.id === mission.crewId) : undefined;
+  const stationMult = getSystemStationBonus(node);
+  const skills = getShipSkillPools(state);
+  const traits = aggregateCrewTraitEffects(state.crew);
+
+  let roleYieldMult = (1 + (poi.kind === 'asteroids' ? skills.mining * 0.04 : 0)) * (poi.kind === 'asteroids' ? traits.miningMult : 1);
+  let roleDataMult = (1 + skills.medical * 0.03) * traits.dataMult;
+  if (crew) {
+    const lvMult = 1 + (crew.level - 1) * 0.14;
+    if (crew.role === 'Prospector') roleYieldMult += 0.32 * lvMult;
+    if (crew.role === 'Medic') roleDataMult += 0.32 * lvMult;
+  } else {
+    roleYieldMult += (state.ship.scannerLevel - 1) * 0.18;
+    roleDataMult += (state.ship.scannerLevel - 1) * 0.2;
+  }
+
+  const crGain = Math.max(12, Math.round(ips * mission.durationSec * 1.15 * poi.yieldMult * stationMult * roleYieldMult));
+  const dataGain = Math.max(2, Math.round(poi.dataBonus * stationMult * roleDataMult));
+  let dmGain = 0;
+  if (poi.dmBonus > 0 && (!poi.persistent || poi.lastHarvestedAt === 0)) {
+    dmGain = poi.dmBonus;
+    state.darkMatter += dmGain;
+    state.lifetimeDarkMatter += dmGain;
+  }
+
+  state.credits += crGain;
+  state.lifetimeCredits += crGain;
+  state.data += dataGain;
+  poi.lastHarvestedAt = now;
+
+  let cargoMsg = '';
+  if (poi.kind === 'asteroids') {
+    const oreId: GoodId = state.ship.miningLevel >= 3 ? 'rarium' : state.ship.miningLevel >= 2 ? 'sparklight' : 'stardust_ore';
+    const qty = addCargoToHold(state, oreId, 2);
+    if (qty > 0) cargoMsg = `, +${qty}x ${getGoodDef(oreId).name}`;
+  } else if (poi.kind === 'deposit') {
+    const qty = addCargoToHold(state, 'stardust_ore', 1);
+    if (qty > 0) cargoMsg = `, +${qty}x Stardust Ore`;
+  }
+
+  if (!poi.persistent && poi.kind !== 'encounter') {
+    poi.consumed = true;
+  }
+
+  if (crew) {
+    grantCrewXp(crew, 10 + state.sector.depth * 2);
+  }
+
+  const summary = `${mission.kind === 'crew' && crew ? crew.name : 'Probe'} surveyed ${poi.name} (+${formatNum(crGain)} CR, +${dataGain} Data${cargoMsg}${dmGain > 0 ? `, +${dmGain} DM` : ''})`;
+  addFeed(state, summary, now);
+
+  if (!poi.persistent && poi.kind === 'encounter') {
+    state.activeCardRun = createCardSession(state, 'encounter', node.id, poi.id, `Contact: ${poi.name}`, now);
+    return {
+      toast: `Probe reached ${poi.name}! Rolling Encounter Cards ready.`,
+      burstColor: poi.color,
+      sound: 'scan',
+      popup: { type: 'cards' },
+    };
+  }
+
+  return {
+    toast: summary,
+    burstColor: poi.color,
+    sound: 'success',
+    floatText: `+${formatNum(crGain)} CR · +${dataGain} Data${cargoMsg}`,
+  };
+}
+
+function resolveFleetCycle(state: GameState, vessel: FleetVessel, now: number): EngineActionOutcome | null {
+  const rng = mulberry32(hashSeed(`fleet-${vessel.id}-${vessel.toNodeId}-${now}`));
+  const cmd = vessel.commanderId ? state.crew.find((c) => c.id === vessel.commanderId) : undefined;
+  const cmdBonus = cmd ? 1 + cmd.level * 0.14 + (cmd.rank === 'Officer' ? 0.2 : 0.1) : 1;
+  const traits = aggregateCrewTraitEffects(state.crew);
+  const depthScale = 1 + (state.sector.depth - 1) * 0.28;
+
+  const revealedNodes = state.sector.nodes.filter((n) => n.revealed);
+  const targetCandidates = revealedNodes.filter((n) => n.id !== vessel.toNodeId);
+  const nextNode = targetCandidates.length > 0
+    ? targetCandidates[Math.floor(rng() * targetCandidates.length)]
+    : state.sector.nodes[0];
+
+  vessel.fromNodeId = vessel.toNodeId;
+  vessel.toNodeId = nextNode.id;
+  vessel.cycleStart = now;
+  vessel.cycleEnd = now + INITIAL_PRICES.fleet.orderCycleSec * 1000;
+
+  if (vessel.order === 'trade') {
+    const cr = Math.round((48 + rng() * 34) * cmdBonus * traits.tradeMult * depthScale);
+    state.credits += cr;
+    state.lifetimeCredits += cr;
+    vessel.totalCredits += cr;
+    shiftReputation(state, 'league', 1);
+    vessel.lastReport = `Traded corridor to ${nextNode.name}: +${cr} CR (+1 League Rep)`;
+    if (cmd) grantCrewXp(cmd, 8);
+    addFeed(state, `${vessel.name} [Trade]: ${vessel.lastReport}`, now);
+    return { toast: `${vessel.name}: +${formatNum(cr)} CR trade profit`, sound: 'click' };
+  }
+
+  if (vessel.order === 'bounty') {
+    const cr = Math.round((62 + rng() * 44) * cmdBonus * traits.bountyMult * depthScale);
+    state.credits += cr;
+    state.lifetimeCredits += cr;
+    vessel.totalCredits += cr;
+    shiftReputation(state, 'syndicate', 2);
+    shiftReputation(state, 'league', 1);
+    const salvage: GoodId = rng() < 0.45 ? 'ferronium' : 'sparklight';
+    const fit = addCargoToHold(state, salvage, 1);
+    const wear = Math.max(2, Math.round((6 - (cmd?.role === 'Engineer' ? 2 : 0)) * (1 - traits.hazardReducePct / 200)));
+    vessel.hullHp = Math.max(15, vessel.hullHp - wear);
+    if (vessel.hullHp <= 20) {
+      vessel.active = false;
+      vessel.lastReport = `Disabled raider (+${cr} CR) — docked at low hull (${vessel.hullHp} HP)!`;
+    } else {
+      vessel.lastReport = `Bounty hit near ${nextNode.name}: +${cr} CR${fit > 0 ? `, +1x ${getGoodDef(salvage).name}` : ''}`;
+    }
+    if (cmd) grantCrewXp(cmd, 12);
+    addFeed(state, `${vessel.name} [Bounty]: ${vessel.lastReport}`, now);
+    return { toast: `${vessel.name} claimed +${formatNum(cr)} CR bounty`, sound: 'success' };
+  }
+
+  // 'explore' order
+  const dataGain = Math.round((7 + rng() * 6) * cmdBonus * traits.dataMult * (1 + (state.sector.depth - 1) * 0.2));
+  const cr = Math.round((24 + rng() * 18) * depthScale);
+  state.data += dataGain;
+  state.credits += cr;
+  state.lifetimeCredits += cr;
+  vessel.totalData += dataGain;
+  vessel.totalCredits += cr;
+  shiftReputation(state, 'guild', 2);
+
+  const hidden = state.sector.nodes.find((n) => !n.revealed);
+  let revealMsg = '';
+  if (hidden && rng() < 0.48) {
+    hidden.revealed = true;
+    revealMsg = ` · Revealed ${hidden.name}!`;
+  }
+  vessel.lastReport = `Recon @ ${nextNode.name}: +${dataGain} Data, +${cr} CR${revealMsg}`;
+  if (cmd) grantCrewXp(cmd, 10);
+  addFeed(state, `${vessel.name} [Recon]: ${vessel.lastReport}`, now);
+  return { toast: `${vessel.name} relayed +${dataGain} Data${revealMsg}`, sound: 'scan' };
+}
+
+export function advanceSimulation(state: GameState, now = Date.now()): EngineActionOutcome[] {
+  const outcomes: EngineActionOutcome[] = [];
+  const elapsedSec = Math.max(0, Math.min(8 * 3600, (now - state.lastTick) / 1000));
+  state.lastTick = now;
+
+  if (elapsedSec > 0) {
+    const ips = passiveCreditsPerSec(state);
+    const earned = ips * elapsedSec;
+    state.credits += earned;
+    state.lifetimeCredits += earned;
+
+    const dataRate = passiveDataPerMin(state) / 60;
+    if (dataRate > 0) {
+      state.data += dataRate * elapsedSec;
+    }
+
+    const skills = getShipSkillPools(state);
+    if (state.ship.hullHp < state.ship.hullMax) {
+      const engHeal = (0.12 + Math.max(0, skills.engineering - 2) * 0.08) * elapsedSec;
+      state.ship.hullHp = Math.min(state.ship.hullMax, state.ship.hullHp + engHeal);
+    }
+
+    const capRate =
+      INITIAL_PRICES.warpChargePerSecBase + (state.ship.capacitorLevel - 1) * INITIAL_PRICES.warpChargePerCapLevel;
+    state.warpCharge = Math.min(100, state.warpCharge + capRate * elapsedSec);
+
+    // Tick dynamic supply-chain markets across sector hubs & stations
+    tickSectorMarkets(state, elapsedSec, now);
+  }
+
+  // Periodic Credit Payroll for hired Officers & Crew (Captain wage = 0)
+  const payrollMs = INITIAL_PRICES.payrollIntervalSec * 1000;
+  if (now - state.lastPayrollAt >= payrollMs) {
+    const cycles = Math.min(4, Math.floor((now - state.lastPayrollAt) / payrollMs));
+    state.lastPayrollAt = now - ((now - state.lastPayrollAt) % payrollMs);
+    const wagePerCycle = totalPayrollCost(state);
+    if (wagePerCycle > 0) {
+      const totalDue = wagePerCycle * cycles;
+      if (state.credits >= totalDue) {
+        state.credits -= totalDue;
+        for (const c of state.crew) {
+          c.morale = Math.min(95, c.morale + 2);
+        }
+        addFeed(state, `Payroll settled: -${formatNum(totalDue)} CR for ${state.crew.length - 1} hired personnel.`, now);
+      } else {
+        state.credits = 0;
+        for (const c of state.crew) {
+          if (c.rank !== 'Captain') c.morale = Math.max(20, c.morale - 10);
+        }
+        const warn = `Payroll shortfall (${formatNum(totalDue)} CR due)! Crew Morale dropped — earn Credits trading or mining.`;
+        addFeed(state, warn, now);
+        outcomes.push({ toast: warn, sound: 'warn' });
+      }
+    }
+  }
+
+  // Advance Deployed Fleet Vessels
+  for (const vessel of state.fleet) {
+    if (vessel.active && now >= vessel.cycleEnd) {
+      const out = resolveFleetCycle(state, vessel, now);
+      if (out) outcomes.push(out);
+    }
+  }
+
+  const remainingMissions: ActiveMission[] = [];
+  for (const m of state.missions) {
+    if (now >= m.endTime) {
+      outcomes.push(m.scope === 'system' ? completeSystemMission(state, m, now) : completeSectorMission(state, m, now));
+    } else {
+      remainingMissions.push(m);
+    }
+  }
+  state.missions = remainingMissions;
+
+  // Resolve completed Faction Contracts
+  const remainingContracts = [];
+  let finishedContract = false;
+  for (const c of state.contracts) {
+    if (c.status === 'active' && c.endTime && now >= c.endTime) {
+      finishedContract = true;
+      if (c.creditReward > 0) {
+        state.credits += c.creditReward;
+        state.lifetimeCredits += c.creditReward;
+      }
+      if (c.dataReward > 0) state.data += c.dataReward;
+      if (c.dmReward > 0) {
+        state.darkMatter += c.dmReward;
+        state.lifetimeDarkMatter += c.dmReward;
+      }
+      if (c.factionId && c.repReward) {
+        shiftReputation(state, c.factionId, c.repReward);
+      }
+      const rewardParts = [
+        c.creditReward > 0 ? `+${formatNum(c.creditReward)} CR` : '',
+        c.dataReward > 0 ? `+${c.dataReward} Data` : '',
+        c.dmReward > 0 ? `+${c.dmReward} DM` : '',
+        c.repReward ? `+${c.repReward} ${FACTIONS_CATALOG[c.factionId]?.shortName || ''} Rep` : '',
+      ].filter(Boolean);
+      const msg = `Contract Completed (${c.title}): ${rewardParts.join(', ')}`;
+      addFeed(state, msg, now);
+      outcomes.push({
+        toast: msg,
+        sound: 'success',
+        burstColor: c.dmReward > 0 ? '#b78cff' : '#64f4df',
+        floatText: rewardParts.slice(0, 2).join(' · '),
+      });
+    } else {
+      remainingContracts.push(c);
+    }
+  }
+  state.contracts = remainingContracts;
+  if (finishedContract && state.contracts.filter((c) => c.status === 'available').length === 0) {
+    state.contracts.push(...generateFactionContracts(state.sector.depth, hashSeed(`${state.sector.seed}-${now}`)));
+  }
+
+  return outcomes;
+}
+
+export function runRadarScan(
+  state: GameState,
+  now = Date.now(),
+  activeSystemNodeId: number | null = null,
+): EngineActionOutcome {
+  const cdMs = radarCooldownSec(state) * 1000;
+  const rem = state.lastScanTime + cdMs - now;
+  if (rem > 0) {
+    return { toast: `Scanner recharging (${Math.ceil(rem / 1000)}s).`, sound: 'warn' };
+  }
+
+  state.lastScanTime = now;
+  const traits = aggregateCrewTraitEffects(state.crew);
+  const ips = passiveCreditsPerSec(state);
+  const bonusData = Math.round((INITIAL_PRICES.radarScanBonusDataBase + state.ship.scannerLevel * 2 + state.sector.depth) * traits.dataMult);
+  const bonusCr = Math.round(ips * (INITIAL_PRICES.radarScanBonusCreditSecMult + state.ship.scannerLevel * 2));
+  state.data += bonusData;
+  state.credits += bonusCr;
+  state.lifetimeCredits += bonusCr;
+
+  if (activeSystemNodeId !== null) {
+    const sysNode = state.sector.nodes.find((n) => n.id === activeSystemNodeId);
+    if (sysNode?.system) {
+      const activeRandoms = sysNode.system.pois.filter((p) => !p.persistent && !p.consumed);
+      if (activeRandoms.length < 4) {
+        sysNode.system.randomSpawnCount += 1;
+        const rng = mulberry32(hashSeed(`scan-sys-${sysNode.id}-${now}-${sysNode.system.randomSpawnCount}`));
+        const freshPoi = createRandomSystemPoi(rng, state.sector.depth, sysNode.name, sysNode.system.randomSpawnCount);
+        sysNode.system.pois.push(freshPoi);
+        const msg = `System Sweep detected ${freshPoi.name} (${freshPoi.subtitle}) in ${sysNode.name}! +${bonusData} Data`;
+        addFeed(state, msg, now);
+        return {
+          toast: msg,
+          burstColor: freshPoi.color,
+          sound: 'scan',
+          radarPulse: true,
+          floatText: `Detected: ${freshPoi.name}`,
+        };
+      }
+      state.activeCardRun = createCardSession(state, 'sweep', sysNode.id, undefined, `${sysNode.name} Deep Sweep`, now);
+      return {
+        toast: `System Sweep intercepted an orbital contact deck in ${sysNode.name}!`,
+        burstColor: '#64f4df',
+        sound: 'scan',
+        radarPulse: true,
+        popup: { type: 'cards' },
+      };
+    }
+  }
+
+  const hidden = state.sector.nodes.filter((n) => !n.revealed);
+  if (hidden.length > 0) {
+    const frontier = hidden.find((h) =>
+      getAdjacentNodeIds(state, h.id).some((adj) => state.sector.nodes[adj]?.revealed),
+    );
+    const target = frontier ?? hidden[0];
+    target.revealed = true;
+    const msg = `Long-range sweep locked onto ${target.name} (${target.biome})! +${bonusData} Data`;
+    addFeed(state, msg, now);
+    return {
+      toast: msg,
+      burstColor: target.color,
+      sound: 'scan',
+      radarPulse: true,
+      floatText: `Signal Locked: ${target.name}`,
+    };
+  }
+
+  const msg = `Deep sweep extracted +${formatNum(bonusCr)} CR & +${bonusData} Research Data.`;
+  addFeed(state, msg, now);
+  return {
+    toast: msg,
+    burstColor: '#64f4df',
+    sound: 'scan',
+    radarPulse: true,
+    floatText: `+${formatNum(bonusCr)} CR · +${bonusData} Data`,
+  };
+}
+
+export function activateWarpPulse(state: GameState, now = Date.now()): EngineActionOutcome {
+  if (state.warpCharge < INITIAL_PRICES.warpPulseMinCharge) {
+    return { toast: `Warp Capacitor needs at least ${INITIAL_PRICES.warpPulseMinCharge}% charge.`, sound: 'warn' };
+  }
+
+  const spentFactor = state.warpCharge >= 95 ? 1.5 : 1;
+  state.warpCharge = 0;
+
+  let boostedCount = 0;
+  for (const m of state.missions) {
+    const rem = Math.max(0, m.endTime - now);
+    m.endTime = Math.max(now + 400, m.endTime - rem * 0.45);
+    boostedCount++;
+  }
+
+  const crBurst = Math.round(
+    passiveCreditsPerSec(state) * 18 * spentFactor * (1 + (state.ship.capacitorLevel - 1) * 0.2),
+  );
+  state.credits += crBurst;
+  state.lifetimeCredits += crBurst;
+
+  const msg =
+    boostedCount > 0
+      ? `Warp Pulse fired! +${formatNum(crBurst)} CR & accelerated ${boostedCount} expedition(s).`
+      : `Warp Pulse fired! Harvested +${formatNum(crBurst)} CR from cosmic drift.`;
+  addFeed(state, msg, now);
+  return {
+    toast: msg,
+    sound: 'jump',
+    warpStreak: true,
+    burstColor: '#b78cff',
+    floatText: `WARP PULSE +${formatNum(crBurst)} CR`,
+  };
+}
+
+// ============================================================================
+// ROLLING CARD DECK ACTIONS (With Traits, Captain Override & Minimum Floor Risk)
+// ============================================================================
+export function startCardRun(
+  state: GameState,
+  mode: 'mining' | 'sweep' | 'encounter',
+  nodeId: number,
+  poiId: string | undefined,
+  sourceLabel: string,
+  now = Date.now(),
+): EngineActionOutcome {
+  state.activeCardRun = createCardSession(state, mode, nodeId, poiId, sourceLabel, now);
+  return {
+    toast: `Rolling Card Deck drawn for ${sourceLabel}.`,
+    sound: 'scan',
+    popup: { type: 'cards' },
+  };
+}
+
+export function rerollCardSlot(state: GameState, index: number, now = Date.now()): EngineActionOutcome {
+  const run = state.activeCardRun;
+  if (!run || run.phase !== 'rigging') return {};
+  if (run.controlsLeft <= 0) {
+    return { toast: 'No Tactical Control charges left for this draw.', sound: 'warn' };
+  }
+  if (index < 0 || index >= run.cards.length) return {};
+
+  const skills = getShipSkillPools(state);
+  const rng = mulberry32(hashSeed(`reroll-${run.id}-${index}-${now}`));
+  run.controlsLeft -= 1;
+  run.cards[index] = generateSingleCard(
+    rng,
+    run.mode,
+    state.sector.depth,
+    state.ship.miningLevel,
+    skills.mining,
+    index + 10 + (now % 100),
+    true,
+  );
+  return { toast: `Replaced Card #${index + 1} (${run.controlsLeft} Control left).`, sound: 'scan' };
+}
+
+export function captainDowngradeCard(state: GameState, index: number, now = Date.now()): EngineActionOutcome {
+  const run = state.activeCardRun;
+  if (!run || run.phase !== 'rigging') return {};
+  if (run.captainUsed) {
+    return { toast: 'Captain already issued Command Override on this draw.', sound: 'warn' };
+  }
+  const captain = state.crew.find((c) => c.rank === 'Captain' && c.assignment.kind === 'ship' && c.hp > 10);
+  if (!captain) {
+    return { toast: 'Captain must be stationed aboard Ship with >10 HP for Command Override.', sound: 'warn' };
+  }
+  const card = run.cards[index];
+  if (!card || (card.family !== 'hostile' && card.family !== 'hazard')) {
+    return { toast: 'Select a Red (Hostile) or Yellow (Hazard) card to downgrade.', sound: 'warn' };
+  }
+
+  const skills = getShipSkillPools(state);
+  const rng = mulberry32(hashSeed(`capt-cmd-${run.id}-${index}-${now}`));
+  run.captainUsed = true;
+  run.cards[index] = generateSingleCard(
+    rng,
+    run.mode,
+    state.sector.depth,
+    state.ship.miningLevel,
+    skills.mining + 4,
+    index + 44 + (now % 100),
+    true,
+  );
+  return { toast: `Captain ${captain.name} overrode threat on Card #${index + 1}!`, sound: 'success', burstColor: '#64f4df' };
+}
+
+export function resolveCardTactic(
+  state: GameState,
+  tactic: 'safe' | 'bold',
+  now = Date.now(),
+): EngineActionOutcome {
+  const run = state.activeCardRun;
+  if (!run || run.phase !== 'drawn' || run.drawnIndex === null) return {};
+  const card = run.cards[run.drawnIndex];
+  if (!card) return {};
+
+  const skills = getShipSkillPools(state);
+  const traits = aggregateCrewTraitEffects(state.crew);
+
+  const rawMitigation =
+    (state.ship.hardpointLevel - 1) * 0.12 +
+    skills.piloting * 0.03 +
+    skills.gunnery * 0.025 +
+    traits.hazardReducePct / 100;
+  const hullMitigation = Math.max(0.05, Math.min(0.68, rawMitigation));
+
+  const floorRisk = Math.max(INITIAL_PRICES.minFloorRiskPct, card.floorRiskPct || INITIAL_PRICES.minFloorRiskPct);
+  const rng = mulberry32(hashSeed(`tactic-${run.id}-${tactic}-${now}`));
+
+  let hullDamage = 0;
+  let crGain = Math.round((card.credits || 0) * (card.family === 'vein' ? traits.miningMult : 1));
+  let dataGain = Math.round((card.data || 0) * traits.dataMult);
+  let dmGain = card.dm || 0;
+  let cargoAddedText = 'None';
+
+  if (card.family === 'hazard' || card.family === 'hostile') {
+    const baseHit = card.hullRisk || 12;
+    const hitChance = tactic === 'safe'
+      ? Math.max(floorRisk, 48 - skills.piloting * 3 - traits.hazardReducePct)
+      : Math.max(floorRisk + 18, 82 - Math.round(traits.hazardReducePct * 0.6));
+    const failedEvade = rng() * 100 < hitChance;
+
+    if (tactic === 'safe') {
+      hullDamage = failedEvade ? Math.max(3, Math.round(baseHit * (1 - hullMitigation) * 0.58)) : 0;
+      crGain = Math.round(crGain * 0.5);
+      dataGain = Math.round(dataGain * 0.7);
+      dmGain = 0;
+    } else {
+      hullDamage = failedEvade ? Math.max(3, Math.round(baseHit * (1 - hullMitigation))) : Math.max(1, Math.round(baseHit * 0.2));
+      crGain = Math.round(crGain * 1.45);
+      dataGain = Math.round(dataGain * 1.35);
+      if (card.goodId && card.goodQty) {
+        const bonusQty = Math.max(1, Math.round(card.goodQty * (traits.miningMult >= 1.2 ? 1.5 : 1)));
+        const added = addCargoToHold(state, card.goodId, bonusQty);
+        cargoAddedText = added > 0 ? `+${added}x ${getGoodDef(card.goodId).name}` : 'Hold Full';
+      }
+      if (card.crewHpRisk && state.crew.length > 0 && failedEvade) {
+        const medShield = Math.min(0.65, skills.medical * 0.08);
+        const hpHit = Math.max(2, Math.round(card.crewHpRisk * (1 - medShield)));
+        for (const c of state.crew) {
+          if (c.assignment.kind === 'ship') {
+            c.hp = Math.max(10, c.hp - hpHit);
+          }
+        }
+      }
+    }
+  } else {
+    if (card.goodId && card.goodQty) {
+      const bonusQty = card.family === 'vein' && traits.miningMult >= 1.2 ? card.goodQty + 1 : card.goodQty;
+      const added = addCargoToHold(state, card.goodId, bonusQty);
+      cargoAddedText = added > 0 ? `+${added}x ${getGoodDef(card.goodId).name}` : 'Cargo Hold Full';
+    }
+  }
+
+  state.ship.hullHp = Math.max(10, Math.round(state.ship.hullHp - hullDamage));
+  state.credits += crGain;
+  state.lifetimeCredits += crGain;
+  state.data += dataGain;
+  if (dmGain > 0) {
+    state.darkMatter += dmGain;
+    state.lifetimeDarkMatter += dmGain;
+  }
+
+  for (const c of state.crew) {
+    if (c.assignment.kind === 'ship') grantCrewXp(c, 10 + state.sector.depth * 2);
+  }
+
+  if (run.poiId) {
+    const node = state.sector.nodes.find((n) => n.id === run.nodeId);
+    const poi = node?.system?.pois.find((p) => p.id === run.poiId);
+    if (poi && !poi.persistent) {
+      poi.consumed = true;
+    }
+    if (poi && poi.persistent) {
+      poi.lastHarvestedAt = now;
+    }
+  }
+
+  const outcomeSummary =
+    hullDamage > 0
+      ? `Resolved ${card.title} (min ${floorRisk}% hazard hit!): Hull took ${hullDamage} damage.`
+      : `Cleanly resolved ${card.title} (Floor risk ${floorRisk}% avoided)! Crew earned XP.`;
+
+  run.phase = 'resolved';
+  run.outcomeSummary = outcomeSummary;
+  run.outcomeStats = [
+    { label: 'Credits', value: `+${formatNum(crGain)} CR` },
+    { label: 'Cargo', value: cargoAddedText },
+    { label: 'Data / DM', value: `+${dataGain} Data${dmGain > 0 ? ` · +${dmGain} DM` : ''}` },
+    { label: 'Hull Integrity', value: `${Math.round(state.ship.hullHp)}/${state.ship.hullMax} HP` },
+  ];
+
+  addFeed(state, `${card.title} (${run.sourceLabel}): +${crGain} CR, ${cargoAddedText}`, now);
+  return {
+    toast: outcomeSummary,
+    sound: hullDamage > 0 ? 'warn' : 'success',
+    burstColor: hullDamage > 0 ? '#ffb469' : '#64f4df',
+  };
+}
+
+export function drawRollingCard(state: GameState, now = Date.now()): EngineActionOutcome {
+  const run = state.activeCardRun;
+  if (!run || run.phase !== 'rigging') return {};
+
+  const rng = mulberry32(hashSeed(`draw-${run.id}-${now}-${run.controlsLeft}`));
+  const skills = getShipSkillPools(state);
+  const weights = run.cards.map((c) => {
+    if (c.family === 'hostile') return Math.max(0.45, 1 - skills.piloting * 0.035);
+    if (c.family === 'vein' || c.family === 'contact') return 1.15;
+    return 1;
+  });
+  const totalW = weights.reduce((a, b) => a + b, 0);
+  let r = rng() * totalW;
+  let chosen = 0;
+  for (let i = 0; i < weights.length; i++) {
+    r -= weights[i];
+    if (r <= 0) {
+      chosen = i;
+      break;
+    }
+  }
+
+  run.drawnIndex = chosen;
+  run.phase = 'drawn';
+  const card = run.cards[chosen];
+
+  if (card.family === 'vein' || card.family === 'contact') {
+    return resolveCardTactic(state, 'safe', now);
+  }
+
+  return {
+    toast: `Drawn: ${card.title}! Min ${card.floorRiskPct}% risk applies to both tactics.`,
+    sound: card.family === 'hostile' ? 'warn' : 'scan',
+  };
+}
+
+// ============================================================================
+// DYNAMIC MARKET TRADING, STATION WAREHOUSING, HOARDING MONOPOLIES & REPUTATION
+// ============================================================================
+export function buyHubGood(
+  state: GameState,
+  nodeId: number,
+  poiId: string,
+  goodId: GoodId,
+  qty: number,
+  now = Date.now(),
+): EngineActionOutcome {
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  const poi = node?.system?.pois.find((p) => p.id === poiId && (p.hub || p.station));
+  const market = poi?.hub?.market || poi?.station?.market;
+  if (!node || !poi || !market) return {};
+
+  const faction = getPoiFaction(poi);
+  const skills = getShipSkillPools(state);
+  const quote = getDynamicMarketPrice(goodId, market, faction, 'buy', state, skills.trade);
+  if (quote.stock <= 0) {
+    return { toast: `${getGoodDef(goodId).name} stock depleted here! Wait for supply chains or buy elsewhere.`, sound: 'warn' };
+  }
+
+  const def = getGoodDef(goodId);
+  const freeWeight = Math.max(0, maxCargoCapacity(state) - usedCargoWeight(state));
+  const maxFit = Math.floor(freeWeight / def.weight);
+  const buyQty = Math.min(qty, maxFit, quote.stock);
+  if (buyQty <= 0) {
+    return { toast: 'Cargo Hold full! Upgrade Cargo Bay, deposit to Station Warehouse, or sell goods.', sound: 'warn' };
+  }
+
+  const totalCost = quote.price * buyQty;
+  if (state.credits < totalCost) {
+    return { toast: `Need ${formatNum(totalCost)} CR to buy ${buyQty}x ${def.name}.`, sound: 'warn' };
+  }
+
+  state.credits -= totalCost;
+  market.stock[goodId] = Math.max(0, Number(((market.stock[goodId] ?? 0) - buyQty).toFixed(2)));
+  addCargoToHold(state, goodId, buyQty);
+
+  // Buying out the last units shifts Syndicate respect vs League distaste for hoarding
+  if ((market.stock[goodId] ?? 0) <= 1) {
+    shiftReputation(state, 'syndicate', 2);
+    shiftReputation(state, 'league', -1);
+  } else {
+    shiftReputation(state, faction, 1);
+  }
+
+  addFeed(state, `Bought ${buyQty}x ${def.name} at ${poi.name} for ${formatNum(totalCost)} CR.`, now);
+  return { toast: `Bought ${buyQty}x ${def.name} (-${formatNum(totalCost)} CR).`, sound: 'click' };
+}
+
+export function sellHubGood(
+  state: GameState,
+  nodeId: number,
+  poiId: string,
+  goodId: GoodId,
+  qty: number,
+  now = Date.now(),
+): EngineActionOutcome {
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  const poi = node?.system?.pois.find((p) => p.id === poiId && (p.hub || p.station));
+  const market = poi?.hub?.market || poi?.station?.market;
+  if (!node || !poi || !market) return {};
+
+  const have = state.cargo[goodId] || 0;
+  const sellQty = Math.min(qty, have);
+  if (sellQty <= 0) return {};
+
+  const faction = getPoiFaction(poi);
+  const skills = getShipSkillPools(state);
+  const quote = getDynamicMarketPrice(goodId, market, faction, 'sell', state, skills.trade);
+  const payout = quote.price * sellQty;
+  state.cargo[goodId] = have - sellQty;
+  if (state.cargo[goodId] === 0) delete state.cargo[goodId];
+  market.stock[goodId] = Number(((market.stock[goodId] ?? 0) + sellQty).toFixed(2));
+  state.credits += payout;
+  state.lifetimeCredits += payout;
+
+  if (quote.monopolyCornered) {
+    shiftReputation(state, 'league', -3);
+    shiftReputation(state, 'syndicate', 4);
+  } else {
+    shiftReputation(state, faction, 2);
+  }
+
+  const def = getGoodDef(goodId);
+  const monoTag = quote.monopolyCornered ? ' [MONOPOLY SURGE!]' : '';
+  addFeed(state, `Sold ${sellQty}x ${def.name} at ${poi.name} for +${formatNum(payout)} CR${monoTag}.`, now);
+  return {
+    toast: `Sold ${sellQty}x ${def.name} (+${formatNum(payout)} CR)${monoTag}!`,
+    sound: 'success',
+    floatText: `+${formatNum(payout)} CR`,
+  };
+}
+
+export function depositWarehouseGood(
+  state: GameState,
+  nodeId: number,
+  poiId: string,
+  goodId: GoodId,
+  qty: number,
+  now = Date.now(),
+): EngineActionOutcome {
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  const poi = node?.system?.pois.find((p) => p.id === poiId && p.station?.claimed);
+  if (!node || !poi || !poi.station) return { toast: 'Claim this Station first to unlock hoarding warehouse.', sound: 'warn' };
+
+  const have = state.cargo[goodId] || 0;
+  const move = Math.min(qty, have);
+  if (move <= 0) return { toast: 'None in Cargo Hold to store.', sound: 'warn' };
+
+  state.cargo[goodId] = have - move;
+  if (state.cargo[goodId] === 0) delete state.cargo[goodId];
+  poi.station.warehouse[goodId] = (poi.station.warehouse[goodId] || 0) + move;
+  addFeed(state, `Stored ${move}x ${getGoodDef(goodId).name} in ${poi.name} Warehouse.`, now);
+  return { toast: `Stored ${move}x ${getGoodDef(goodId).name} in Vault.`, sound: 'click' };
+}
+
+export function withdrawWarehouseGood(
+  state: GameState,
+  nodeId: number,
+  poiId: string,
+  goodId: GoodId,
+  qty: number,
+  now = Date.now(),
+): EngineActionOutcome {
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  const poi = node?.system?.pois.find((p) => p.id === poiId && p.station?.claimed);
+  if (!node || !poi || !poi.station) return {};
+
+  const stored = poi.station.warehouse[goodId] || 0;
+  const moved = addCargoToHold(state, goodId, Math.min(qty, stored));
+  if (moved <= 0) return { toast: 'Cargo Hold full — free weight before withdrawing.', sound: 'warn' };
+
+  poi.station.warehouse[goodId] = stored - moved;
+  if (poi.station.warehouse[goodId] === 0) delete poi.station.warehouse[goodId];
+  addFeed(state, `Loaded ${moved}x ${getGoodDef(goodId).name} from ${poi.name} Warehouse.`, now);
+  return { toast: `Loaded ${moved}x ${getGoodDef(goodId).name} to Cargo.`, sound: 'click' };
+}
+
+export function settlePlanetOutpost(
+  state: GameState,
+  nodeId: number,
+  poiId: string,
+  now = Date.now(),
+): EngineActionOutcome {
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  const poi = node?.system?.pois.find((p) => p.id === poiId && p.hub);
+  if (!node || !poi || !poi.hub) return {};
+  if (poi.hub.outpostSettled) return { toast: 'Outpost already established on this planet.', sound: 'warn' };
+
+  const crCost = INITIAL_PRICES.outpost.settleCredits;
+  const ratNeed = INITIAL_PRICES.outpost.settleRations;
+  const watNeed = INITIAL_PRICES.outpost.settleWater;
+  const haveRat = state.cargo.rations || 0;
+  const haveWat = state.cargo.water || 0;
+
+  if (state.credits < crCost || haveRat < ratNeed || haveWat < watNeed) {
+    return {
+      toast: `Need ${crCost} CR, ${ratNeed}x Rations & ${watNeed}x Purified Water to settle an Outpost.`,
+      sound: 'warn',
+    };
+  }
+
+  state.credits -= crCost;
+  state.cargo.rations = haveRat - ratNeed;
+  if (state.cargo.rations === 0) delete state.cargo.rations;
+  state.cargo.water = haveWat - watNeed;
+  if (state.cargo.water === 0) delete state.cargo.water;
+
+  poi.hub.outpostSettled = true;
+  poi.hub.outpostLevel = 1;
+  shiftReputation(state, poi.hub.faction, 8);
+  const msg = `Settled Frontier Outpost on ${poi.name}! Earns steady passive Credits & Research Data.`;
+  addFeed(state, msg, now);
+  addDiscovery(state, `Outpost Founded: ${poi.name}`, `${poi.hub.archetype} hub outpost generating Credits & Data.`, now);
+  return { toast: msg, sound: 'success', burstColor: '#64f4df', floatText: 'OUTPOST SETTLED' };
+}
+
+export function dockAtStation(state: GameState, nodeId: number, poiId: string, now = Date.now()): EngineActionOutcome {
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  const poi = node?.system?.pois.find((p) => p.id === poiId && p.kind === 'base' && p.station);
+  if (!node || !poi || !poi.station) return { toast: 'Space Station not found.', sound: 'warn' };
+
+  const cdSec = Math.max(8, INITIAL_PRICES.station.dockCooldownSec - (poi.station.level - 1) * 2);
+  const rem = Math.ceil((poi.station.lastDockAt + cdSec * 1000 - now) / 1000);
+  if (poi.station.lastDockAt > 0 && rem > 0) {
+    return { toast: `Station docking bay recharging (${rem}s).`, sound: 'warn' };
+  }
+
+  poi.station.lastDockAt = now;
+  const lv = poi.station.level;
+  const spec = poi.station.specialty;
+
+  const warpGain = (spec === 'Orbital' ? INITIAL_PRICES.station.dockWarpChargeGain + 14 : INITIAL_PRICES.station.dockWarpChargeGain) + (lv - 1) * 8;
+  state.warpCharge = Math.min(100, state.warpCharge + warpGain);
+
+  const hullHealed = Math.min(state.ship.hullMax - state.ship.hullHp, 25 + lv * 12);
+  state.ship.hullHp += hullHealed;
+
+  const crMult = spec === 'Refinery' || spec === 'Mining' ? 1.45 : 1;
+  const dataBonus = spec === 'Research' ? 7 + lv * 3 : 3 + lv;
+  const crGain = Math.round(passiveCreditsPerSec(state) * (9 + lv * 4) * crMult);
+
+  state.credits += crGain;
+  state.lifetimeCredits += crGain;
+  state.data += dataBonus;
+
+  const msg = `Docked at ${poi.name} Mk.${lv} (+${formatNum(crGain)} CR, +${dataBonus} Data, +${warpGain}% Warp${hullHealed > 0 ? `, +${Math.round(hullHealed)} Hull HP` : ''})`;
+  addFeed(state, msg, now);
+  return {
+    toast: msg,
+    sound: 'success',
+    burstColor: '#64f4df',
+    floatText: `+${formatNum(crGain)} CR · +${warpGain}% Warp`,
+  };
+}
+
+export function claimSystemStation(state: GameState, nodeId: number, poiId: string, now = Date.now()): EngineActionOutcome {
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  const poi = node?.system?.pois.find((p) => p.id === poiId && p.kind === 'base' && p.station);
+  if (!node || !poi || !poi.station) return {};
+  if (poi.station.claimed) return { toast: 'Station is already under your banner.', sound: 'warn' };
+
+  const crCost = INITIAL_PRICES.station.claimCredits;
+  const dataCost = INITIAL_PRICES.station.claimData;
+  const ferCost = INITIAL_PRICES.station.claimFerronium;
+  const haveFer = state.cargo.ferronium || 0;
+
+  if (state.credits < crCost || state.data < dataCost || haveFer < ferCost) {
+    return {
+      toast: `Claim requires ${crCost} CR, ${dataCost} Data & ${ferCost}x Ferronium.`,
+      sound: 'warn',
+    };
+  }
+
+  state.credits -= crCost;
+  state.data -= dataCost;
+  state.cargo.ferronium = haveFer - ferCost;
+  if (state.cargo.ferronium === 0) delete state.cargo.ferronium;
+  poi.station.claimed = true;
+  shiftReputation(state, poi.station.faction, 8);
+
+  const msg = `Claimed ${poi.name} (${poi.station.specialty})! Warehouse unlocked + passive Credits.`;
+  addFeed(state, msg, now);
+  addDiscovery(state, `Claimed ${poi.name}`, `${poi.station.specialty} station & Warehouse brought under Starward ownership.`, now);
+  return { toast: msg, sound: 'success', burstColor: '#9ec5ff', floatText: 'STATION CLAIMED' };
+}
+
+export function upgradeSystemStation(
+  state: GameState,
+  nodeId: number,
+  poiId: string,
+  now = Date.now(),
+): EngineActionOutcome {
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  const poi = node?.system?.pois.find((p) => p.id === poiId && p.kind === 'base' && p.station);
+  if (!node || !poi || !poi.station) return { toast: 'Space Station not found.', sound: 'warn' };
+  if (poi.station.level >= INITIAL_PRICES.station.maxLevel) {
+    return { toast: `${poi.name} is already at maximum Mk.${INITIAL_PRICES.station.maxLevel}!`, sound: 'warn' };
+  }
+
+  const cost = stationUpgradeCost(poi.station.level);
+  const haveFer = state.cargo.ferronium || 0;
+  if (state.credits < cost.credits || state.data < cost.data || haveFer < cost.ferronium) {
+    return {
+      toast: `Need ${formatNum(cost.credits)} CR, ${cost.data} Data${cost.ferronium > 0 ? ` & ${cost.ferronium}x Ferronium` : ''}.`,
+      sound: 'warn',
+    };
+  }
+
+  state.credits -= cost.credits;
+  state.data -= cost.data;
+  if (cost.ferronium > 0) {
+    state.cargo.ferronium = haveFer - cost.ferronium;
+    if (state.cargo.ferronium === 0) delete state.cargo.ferronium;
+  }
+  poi.station.level += 1;
+
+  const msg = `Upgraded ${poi.name} to Mk.${poi.station.level}! (+20% ${node.name} System yield)`;
+  addFeed(state, msg, now);
+  addDiscovery(state, `${poi.name} Expanded to Mk.${poi.station.level}`, `${poi.station.specialty} modules upgraded in ${node.name}.`, now);
+  return {
+    toast: msg,
+    sound: 'success',
+    burstColor: '#9ec5ff',
+    floatText: `STATION Mk.${poi.station.level}`,
+  };
+}
+
+export function refineMineralAtStation(
+  state: GameState,
+  nodeId: number,
+  poiId: string,
+  goodId: GoodId,
+  now = Date.now(),
+): EngineActionOutcome {
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  const poi = node?.system?.pois.find((p) => p.id === poiId && p.kind === 'base' && p.station);
+  if (!node || !poi || !poi.station) return {};
+
+  const have = state.cargo[goodId] || 0;
+  if (have <= 0) return { toast: 'None in Cargo Hold to refine.', sound: 'warn' };
+
+  const def = getGoodDef(goodId);
+  if (def.category !== 'mineral') return {};
+
+  const refineryBoost = poi.station.specialty === 'Refinery' ? 1.35 : 1.1;
+  const rankBoost = 1 + (poi.station.level - 1) * 0.14;
+  const guildBonus = 1 + Math.max(0, state.reputation.guild) * 0.002;
+  const crGain = Math.round(def.baseCredits * 1.28 * refineryBoost * rankBoost);
+  const dataGain = Math.max(1, Math.round(def.refineData * rankBoost * guildBonus));
+  const dmGain = def.refineDm;
+
+  state.cargo[goodId] = have - 1;
+  if (state.cargo[goodId] === 0) delete state.cargo[goodId];
+  state.credits += crGain;
+  state.lifetimeCredits += crGain;
+  state.data += dataGain;
+  if (dmGain > 0) {
+    state.darkMatter += dmGain;
+    state.lifetimeDarkMatter += dmGain;
+  }
+
+  const msg = `Refined 1x ${def.name}: +${formatNum(crGain)} CR, +${dataGain} Data${dmGain > 0 ? `, +${dmGain} DM` : ''}`;
+  addFeed(state, msg, now);
+  return { toast: msg, sound: 'success', burstColor: def.color, floatText: `+${formatNum(crGain)} CR` };
+}
+
+export function acceptFactionContract(state: GameState, contractId: string, now = Date.now()): EngineActionOutcome {
+  const c = state.contracts.find((x) => x.id === contractId && x.status === 'available');
+  if (!c) return { toast: 'Contract unavailable.', sound: 'warn' };
+
+  if (c.creditCost > 0 && state.credits < c.creditCost) {
+    return { toast: `Need ${formatNum(c.creditCost)} CR to fund this contract.`, sound: 'warn' };
+  }
+  if (c.goodId && c.goodQty) {
+    const have = state.cargo[c.goodId] || 0;
+    if (have < c.goodQty) {
+      return { toast: `Need ${c.goodQty}x ${getGoodDef(c.goodId).name} in Cargo Hold.`, sound: 'warn' };
+    }
+    state.cargo[c.goodId] = have - c.goodQty;
+    if (state.cargo[c.goodId] === 0) delete state.cargo[c.goodId];
+  }
+
+  state.credits -= c.creditCost;
+  c.status = 'active';
+  c.startTime = now;
+  c.endTime = now + c.durationSec * 1000;
+  addFeed(state, `Accepted Faction Contract: ${c.title} (${c.durationSec}s).`, now);
+  return { toast: `Started contract: ${c.title} (${c.durationSec}s).`, sound: 'launch', burstColor: '#64f4df' };
+}
+
+export function refreshFactionContracts(state: GameState, now = Date.now()): EngineActionOutcome {
+  const active = state.contracts.filter((c) => c.status === 'active');
+  const fresh = generateFactionContracts(state.sector.depth, hashSeed(`${state.sector.seed}-${now}`));
+  state.contracts = [...active, ...fresh];
+  return { toast: 'Updated Faction Contract board.', sound: 'scan' };
+}
+
+// ============================================================================
+// MIDGAME AUTONOMOUS FLEET DEPLOYMENT
+// ============================================================================
+export function deployFleetVessel(state: GameState, now = Date.now()): EngineActionOutcome {
+  const cap = maxFleetSlots(state);
+  if (cap === 0) {
+    return {
+      toast: 'Fleet Hangar unlocks midgame: Evolve Hull Tier 2, claim 2 Stations, reach Sector 2, or upgrade Officer Cabins.',
+      sound: 'warn',
+    };
+  }
+  if (state.fleet.length >= cap) {
+    return { toast: `Fleet cap reached (${state.fleet.length}/${cap}). Upgrade Hull Tier or Officer Cabins.`, sound: 'warn' };
+  }
+
+  const cost = fleetDeployCost(state.fleet.length);
+  const ferHave = state.cargo.ferronium || 0;
+  if (state.credits < cost.credits || state.data < cost.data || ferHave < cost.ferronium) {
+    return {
+      toast: `Escort requires ${formatNum(cost.credits)} CR, ${cost.ferronium}x Ferronium & ${cost.data} Data.`,
+      sound: 'warn',
+    };
+  }
+
+  state.credits -= cost.credits;
+  state.data -= cost.data;
+  state.cargo.ferronium = ferHave - cost.ferronium;
+  if (state.cargo.ferronium === 0) delete state.cargo.ferronium;
+
+  const classes: FleetVessel['classLabel'][] = ['Escort Corvette', 'Armed Freighter', 'Survey Cutter'];
+  const names = ['Kestrel Courier', 'Valkyrie Cutter', 'Helios Brigantine'];
+  const idx = state.fleet.length;
+  const targetNode = state.sector.nodes.find((n) => n.id !== 0 && n.revealed) || state.sector.nodes[0];
+
+  const vessel: FleetVessel = {
+    id: `fleet-${hashSeed(`${now}-${idx}`)}`,
+    name: names[idx % names.length],
+    classLabel: classes[idx % classes.length],
+    order: 'trade',
+    commanderId: null,
+    hullHp: 100,
+    hullMax: 100,
+    active: true,
+    fromNodeId: 0,
+    toNodeId: targetNode.id,
+    cycleStart: now,
+    cycleEnd: now + INITIAL_PRICES.fleet.orderCycleSec * 1000,
+    lastReport: `Deployed on Trade patrol toward ${targetNode.name}`,
+    totalCredits: 0,
+    totalData: 0,
+  };
+
+  state.fleet.push(vessel);
+  addFeed(state, `Deployed Fleet Ship: ${vessel.name} (${vessel.classLabel}).`, now);
+  addDiscovery(state, `Fleet Commissioned: ${vessel.name}`, `Autonomous ${vessel.classLabel} deployed to run sector Trade, Bounty & Recon.`, now);
+  return { toast: `Deployed ${vessel.name} onto the Sector Map!`, sound: 'jump', warpStreak: true, burstColor: '#64f4df' };
+}
+
+export function setFleetOrder(
+  state: GameState,
+  fleetId: string,
+  order: FleetOrderKind,
+  now = Date.now(),
+): EngineActionOutcome {
+  const vessel = state.fleet.find((f) => f.id === fleetId);
+  if (!vessel) return {};
+  vessel.order = order;
+  vessel.active = vessel.hullHp > 20;
+  vessel.cycleStart = now;
+  vessel.cycleEnd = now + INITIAL_PRICES.fleet.orderCycleSec * 1000;
+  const labels: Record<FleetOrderKind, string> = {
+    trade: 'Trade Routes',
+    bounty: 'Bounty Patrols',
+    explore: 'Uncharted Recon',
+  };
+  addFeed(state, `${vessel.name} ordered onto ${labels[order]}.`, now);
+  return { toast: `${vessel.name} assigned to ${labels[order]}.`, sound: 'click' };
+}
+
+export function assignFleetCommander(
+  state: GameState,
+  fleetId: string,
+  crewId: string | null,
+  now = Date.now(),
+): EngineActionOutcome {
+  const vessel = state.fleet.find((f) => f.id === fleetId);
+  if (!vessel) return {};
+
+  // Unassign previous commander
+  if (vessel.commanderId) {
+    const oldCmd = state.crew.find((c) => c.id === vessel.commanderId);
+    if (oldCmd && oldCmd.assignment.kind === 'fleet') oldCmd.assignment = { kind: 'ship' };
+    vessel.commanderId = null;
+  }
+
+  if (!crewId) {
+    addFeed(state, `${vessel.name} switched to Autonomous AI autopilot.`, now);
+    return { toast: `${vessel.name} running on autopilot.`, sound: 'click' };
+  }
+
+  const crew = state.crew.find((c) => c.id === crewId);
+  if (!crew || crew.rank === 'Captain') {
+    return { toast: 'Assign an Officer or Specialist Crew (Captain commands the flagship).', sound: 'warn' };
+  }
+  if (isCrewBusy(state, crew.id)) {
+    return { toast: `${crew.name} is busy on a mission.`, sound: 'warn' };
+  }
+
+  // Detach from any previous station/outpost/fleet
+  const prevAssign = crew.assignment;
+  if (prevAssign.kind === 'station') {
+    const prev = state.sector.nodes.find((n) => n.id === prevAssign.nodeId)?.system.pois.find((p) => p.id === prevAssign.poiId);
+    if (prev?.station && prev.station.assignedCrewId === crew.id) prev.station.assignedCrewId = null;
+  } else if (prevAssign.kind === 'outpost') {
+    const prev = state.sector.nodes.find((n) => n.id === prevAssign.nodeId)?.system.pois.find((p) => p.id === prevAssign.poiId);
+    if (prev?.hub && prev.hub.outpostCrewId === crew.id) prev.hub.outpostCrewId = null;
+  } else if (prevAssign.kind === 'fleet') {
+    const oldShip = state.fleet.find((f) => f.id === prevAssign.fleetId);
+    if (oldShip) oldShip.commanderId = null;
+  }
+
+  crew.assignment = { kind: 'fleet', fleetId: vessel.id, label: vessel.name };
+  vessel.commanderId = crew.id;
+  addFeed(state, `${crew.name} took command of ${vessel.name}.`, now);
+  return { toast: `${crew.name} now commands ${vessel.name}!`, sound: 'success' };
+}
+
+export function repairFleetVessel(state: GameState, fleetId: string, now = Date.now()): EngineActionOutcome {
+  const vessel = state.fleet.find((f) => f.id === fleetId);
+  if (!vessel) return {};
+  if (vessel.hullHp >= vessel.hullMax) return { toast: `${vessel.name} is at full hull.`, sound: 'click' };
+  const cost = Math.max(18, Math.round((vessel.hullMax - vessel.hullHp) * 0.9));
+  if (state.credits < cost) return { toast: `Need ${cost} CR to repair ${vessel.name}.`, sound: 'warn' };
+  state.credits -= cost;
+  vessel.hullHp = vessel.hullMax;
+  vessel.active = true;
+  vessel.cycleStart = now;
+  vessel.cycleEnd = now + INITIAL_PRICES.fleet.orderCycleSec * 1000;
+  addFeed(state, `Repaired ${vessel.name} to 100% hull (-${cost} CR).`, now);
+  return { toast: `${vessel.name} repaired & back on patrol!`, sound: 'success' };
+}
+
+// ============================================================================
+// CREW SUPPLY, ASSIGNMENT & RECRUITMENT (1 Captain + Officers + Crew Caps)
+// ============================================================================
+export function supplyCrewGood(state: GameState, goodId: GoodId, now = Date.now()): EngineActionOutcome {
+  if (state.crew.length === 0) return {};
+  const have = state.cargo[goodId] || 0;
+  if (have <= 0) return { toast: `No ${getGoodDef(goodId).name} in Cargo Hold.`, sound: 'warn' };
+
+  state.cargo[goodId] = have - 1;
+  if (state.cargo[goodId] === 0) delete state.cargo[goodId];
+
+  const skills = getShipSkillPools(state);
+  const medicBonus = skills.medical * 2;
+  let effect = '';
+  if (goodId === 'rations' || goodId === 'water') {
+    for (const c of state.crew) c.morale = Math.min(100, c.morale + 18);
+    effect = '+18 Morale to all personnel';
+  } else if (goodId === 'plants') {
+    for (const c of state.crew) {
+      c.morale = Math.min(100, c.morale + 22);
+      grantCrewXp(c, 10);
+    }
+    effect = '+22 Morale & +10 XP';
+  } else if (goodId === 'vitamins') {
+    for (const c of state.crew) {
+      c.morale = Math.min(100, c.morale + 16);
+      c.hp = Math.min(100, c.hp + 20 + medicBonus);
+    }
+    effect = `+${20 + medicBonus} HP & +16 Morale`;
+  } else if (goodId === 'medicines') {
+    for (const c of state.crew) {
+      c.hp = Math.min(100, c.hp + 50 + medicBonus);
+      c.morale = Math.min(100, c.morale + 10);
+    }
+    effect = `Treated injuries (+${50 + medicBonus} HP)`;
+  }
+
+  addFeed(state, `Distributed 1x ${getGoodDef(goodId).name}: ${effect}.`, now);
+  return { toast: `${getGoodDef(goodId).name} used: ${effect}.`, sound: 'success', burstColor: '#5eead4' };
+}
+
+export function assignCrewToFacility(
+  state: GameState,
+  crewId: string,
+  assignment: CrewAssignment,
+  now = Date.now(),
+): EngineActionOutcome {
+  const crew = state.crew.find((c) => c.id === crewId);
+  if (!crew) return {};
+  if (crew.rank === 'Captain' && assignment.kind !== 'ship') {
+    return { toast: 'The Captain remains aboard the Flagship bridge.', sound: 'warn' };
+  }
+  if (isCrewBusy(state, crewId)) {
+    return { toast: `${crew.name} is currently flying an expedition.`, sound: 'warn' };
+  }
+
+  const prevAssign = crew.assignment;
+  if (prevAssign.kind === 'station') {
+    const prev = state.sector.nodes.find((n) => n.id === prevAssign.nodeId)?.system.pois.find((p) => p.id === prevAssign.poiId);
+    if (prev?.station && prev.station.assignedCrewId === crew.id) prev.station.assignedCrewId = null;
+  } else if (prevAssign.kind === 'outpost') {
+    const prev = state.sector.nodes.find((n) => n.id === prevAssign.nodeId)?.system.pois.find((p) => p.id === prevAssign.poiId);
+    if (prev?.hub && prev.hub.outpostCrewId === crew.id) prev.hub.outpostCrewId = null;
+  } else if (prevAssign.kind === 'fleet') {
+    const oldShip = state.fleet.find((f) => f.id === prevAssign.fleetId);
+    if (oldShip) oldShip.commanderId = null;
+  }
+
+  if (assignment.kind === 'ship') {
+    crew.assignment = { kind: 'ship' };
+    addFeed(state, `${crew.name} returned to Flagship Bridge duty.`, now);
+    return { toast: `${crew.name} assigned aboard Flagship.`, sound: 'click' };
+  }
+  if (assignment.kind === 'fleet') return {};
+
+  const node = state.sector.nodes.find((n) => n.id === assignment.nodeId);
+  const poi = node?.system.pois.find((p) => p.id === assignment.poiId);
+  if (!poi) return {};
+
+  if (assignment.kind === 'station' && poi.station?.claimed) {
+    poi.station.assignedCrewId = crew.id;
+    crew.assignment = assignment;
+    return { toast: `${crew.name} now oversees ${poi.name} (+55% yield)!`, sound: 'success' };
+  }
+  if (assignment.kind === 'outpost' && poi.hub?.outpostSettled) {
+    poi.hub.outpostCrewId = crew.id;
+    crew.assignment = assignment;
+    return { toast: `${crew.name} now manages ${poi.name} Outpost (+55% yield)!`, sound: 'success' };
+  }
+  return {};
+}
+
+// ============================================================================
+// SHIP MODULAR BAYS & HULL UPGRADES
+// ============================================================================
+export function upgradeShipBay(state: GameState, key: ShipBayKey, now = Date.now()): EngineActionOutcome {
+  const cost = shipBayCost(key, state.ship);
+  if (state.credits < cost.credits || state.data < cost.data) {
+    return { toast: `Need ${formatNum(cost.credits)} CR${cost.data > 0 ? ` + ${cost.data} Data` : ''} for bay upgrade.`, sound: 'warn' };
+  }
+  state.credits -= cost.credits;
+  state.data -= cost.data;
+
+  if (key === 'drive') state.ship.driveLevel += 1;
+  if (key === 'cargo') state.ship.cargoLevel += 1;
+  if (key === 'mining') state.ship.miningLevel += 1;
+  if (key === 'scanner') {
+    state.ship.scannerLevel += 1;
+    if (state.ship.scannerLevel % 2 === 1) state.ship.probesTotal += 1;
+  }
+  if (key === 'capacitor') state.ship.capacitorLevel += 1;
+  if (key === 'hardpoint') state.ship.hardpointLevel += 1;
+  if (key === 'quarters') state.ship.quartersLevel += 1;
+  if (key === 'officers') state.ship.officersLevel += 1;
+
+  const lvMap: Record<ShipBayKey, number> = {
+    drive: state.ship.driveLevel,
+    cargo: state.ship.cargoLevel,
+    mining: state.ship.miningLevel,
+    scanner: state.ship.scannerLevel,
+    capacitor: state.ship.capacitorLevel,
+    hardpoint: state.ship.hardpointLevel,
+    quarters: state.ship.quartersLevel,
+    officers: state.ship.officersLevel,
+  };
+  const labelMap: Record<ShipBayKey, string> = {
+    drive: 'Helios Drive',
+    cargo: 'Cargo Hold',
+    mining: 'Mining Rig',
+    scanner: 'Sensor & Probe Array',
+    capacitor: 'Warp Core',
+    hardpoint: 'Defense Hardpoint',
+    quarters: 'Crew Quarters (+2 Crew Cap)',
+    officers: 'Officer Cabins (+1 Officer Cap)',
+  };
+  const msg = `${labelMap[key]} upgraded to Mk.${lvMap[key]}`;
+  addFeed(state, msg, now);
+  return { toast: msg, sound: 'success', burstColor: '#64f4df' };
+}
+
+export function upgradeShipHullTier(state: GameState, now = Date.now()): EngineActionOutcome {
+  if (state.ship.hullTier >= 3) {
+    return { toast: 'Ship Hull is already at Aegis Cruiser Tier 3!', sound: 'warn' };
+  }
+  const cost = hullTierUpgradeCost(state.ship.hullTier);
+  const haveFer = state.cargo.ferronium || 0;
+  if (state.credits < cost.credits || state.data < cost.data || haveFer < cost.ferronium) {
+    return {
+      toast: `Hull Frame requires ${formatNum(cost.credits)} CR, ${cost.data} Data & ${cost.ferronium}x Ferronium.`,
+      sound: 'warn',
+    };
+  }
+  state.credits -= cost.credits;
+  state.data -= cost.data;
+  state.cargo.ferronium = haveFer - cost.ferronium;
+  if (state.cargo.ferronium === 0) delete state.cargo.ferronium;
+
+  state.ship.hullTier += 1;
+  state.ship.hullMax += INITIAL_PRICES.hullTierUpgrade.hpGainPerTier;
+  state.ship.hullHp = state.ship.hullMax;
+  const tierName = state.ship.hullTier === 2 ? 'Horizon Frigate' : 'Aegis Cruiser';
+  const msg = `Hull Rebuilt to Tier ${state.ship.hullTier} (${tierName})! +1 Officer & +1 Crew Berth, Fleet Hangar expanded!`;
+  addFeed(state, msg, now);
+  addDiscovery(state, `Ship Evolved: ${tierName}`, `Hull structural expansion complete (${state.ship.hullMax} HP).`, now);
+  return { toast: msg, sound: 'jump', warpStreak: true, burstColor: '#64f4df', floatText: `HULL TIER ${state.ship.hullTier}` };
+}
+
+export function repairShipHull(state: GameState, now = Date.now()): EngineActionOutcome {
+  const missing = state.ship.hullMax - state.ship.hullHp;
+  if (missing <= 1) return { toast: 'Hull integrity is already at 100%.', sound: 'click' };
+  const ferHave = state.cargo.ferronium || 0;
+  if (ferHave > 0) {
+    state.cargo.ferronium = ferHave - 1;
+    if (state.cargo.ferronium === 0) delete state.cargo.ferronium;
+    state.ship.hullHp = Math.min(state.ship.hullMax, state.ship.hullHp + 45);
+    addFeed(state, 'Used 1x Ferronium plating to repair +45 Hull HP.', now);
+    return { toast: 'Repaired +45 Hull HP using 1x Ferronium.', sound: 'success' };
+  }
+  const crCost = Math.max(20, Math.round(missing * 1.4));
+  if (state.credits < crCost) {
+    return { toast: `Need ${crCost} CR (or 1x Ferronium) for field hull repair.`, sound: 'warn' };
+  }
+  state.credits -= crCost;
+  state.ship.hullHp = state.ship.hullMax;
+  addFeed(state, `Field nanite patch restored Hull to 100% (-${crCost} CR).`, now);
+  return { toast: `Hull repaired to 100% (-${crCost} CR).`, sound: 'success' };
+}
+
+// ============================================================================
+// SECTOR / SYSTEM DISPATCH & ANOMALIES
+// ============================================================================
+export function dispatchCrewMission(state: GameState, nodeId: number, crewId: string, now = Date.now()): EngineActionOutcome {
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  if (!node || !node.revealed || node.id === 0) {
+    return { toast: 'Select a revealed outer star node first.', sound: 'warn' };
+  }
+  if (isNodeBusy(state, nodeId)) return { toast: `${node.name} already has an active vessel en route.`, sound: 'warn' };
+  const crew = state.crew.find((c) => c.id === crewId);
+  if (!crew) return { toast: 'Explorer not found.', sound: 'warn' };
+  if (crew.assignment.kind !== 'ship') return { toast: `${crew.name} is stationed off-ship. Reassign to Ship first.`, sound: 'warn' };
+  if (isCrewBusy(state, crewId)) return { toast: `${crew.name} is currently on another flight.`, sound: 'warn' };
+
+  const driveSpeed = shipCruiseSpeedMult(state);
+  const navSpeed = crew.role === 'Pilot' ? 0.85 : 1;
+  const baseSec = 13 + node.riskTier * 5 + state.sector.depth * 2;
+  const durationSec = Math.max(6, Math.round((baseSec * navSpeed) / driveSpeed));
+
+  state.missions.push({
+    id: `m-crew-${hashSeed(`${nodeId}-${crewId}-${now}`)}`,
+    scope: 'sector',
+    kind: 'crew',
+    nodeId,
+    crewId,
+    label: `${crew.name} → ${node.name}`,
+    startTime: now,
+    endTime: now + durationSec * 1000,
+    durationSec,
+    ready: false,
+  });
+
+  addFeed(state, `Dispatched ${crew.name} (${crew.role}) to ${node.name} (${durationSec}s).`, now);
+  return { toast: `${crew.name} launched toward ${node.name} (${durationSec}s).`, popup: null, sound: 'launch', burstColor: crew.color };
+}
+
+export function launchProbeMission(state: GameState, nodeId: number, now = Date.now()): EngineActionOutcome {
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  if (!node || !node.revealed || node.id === 0) return { toast: 'Target node must be revealed first.', sound: 'warn' };
+  if (isNodeBusy(state, nodeId)) return { toast: `${node.name} already has an active probe or explorer.`, sound: 'warn' };
+  if (activeProbeCount(state) >= maxActiveProbes(state)) {
+    return { toast: 'All Recon Probes are deployed. Upgrade Sensor Array or wait for return.', sound: 'warn' };
+  }
+
+  const probeSpeed = 1 + (state.ship.scannerLevel - 1) * 0.16 + (state.crew.some((c) => c.role === 'Engineer') ? 0.15 : 0);
+  const baseSec = 10 + node.riskTier * 5 + state.sector.depth * 1.5;
+  const durationSec = Math.max(5, Math.round(baseSec / probeSpeed));
+
+  state.missions.push({
+    id: `m-probe-${hashSeed(`${nodeId}-${now}`)}`,
+    scope: 'sector',
+    kind: 'probe',
+    nodeId,
+    crewId: null,
+    label: `Probe → ${node.name}`,
+    startTime: now,
+    endTime: now + durationSec * 1000,
+    durationSec,
+    ready: false,
+  });
+
+  addFeed(state, `Launched automated Recon Probe to ${node.name} (${durationSec}s).`, now);
+  return { toast: `Probe inbound to ${node.name} (${durationSec}s).`, popup: null, sound: 'launch', burstColor: '#7cc4ff' };
+}
+
+export function launchSystemPoiMission(
+  state: GameState,
+  nodeId: number,
+  poiId: string,
+  mode: 'probe' | 'crew',
+  crewId: string | null,
+  now = Date.now(),
+): EngineActionOutcome {
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  const poi = node?.system?.pois.find((p) => p.id === poiId);
+  if (!node || !poi || poi.consumed) return { toast: 'Target is no longer active in this system.', sound: 'warn' };
+  if (isPoiBusy(state, nodeId, poiId)) return { toast: `${poi.name} is already being surveyed.`, sound: 'warn' };
+
+  if (poi.persistent && poi.lastHarvestedAt > 0) {
+    const cdMs = INITIAL_PRICES.systemPoi.persistentCooldownSec * 1000;
+    const rem = Math.ceil((poi.lastHarvestedAt + cdMs - now) / 1000);
+    if (rem > 0) return { toast: `${poi.name} recharging (${rem}s).`, sound: 'warn' };
+  }
+
+  let crew: CrewMember | undefined;
+  if (mode === 'crew') {
+    if (!crewId) return { toast: 'Select an explorer.', sound: 'warn' };
+    crew = state.crew.find((c) => c.id === crewId);
+    if (!crew) return { toast: 'Personnel not found.', sound: 'warn' };
+    if (crew.assignment.kind !== 'ship') return { toast: `${crew.name} is stationed off-ship.`, sound: 'warn' };
+    if (isCrewBusy(state, crew.id)) return { toast: `${crew.name} is busy on another flight.`, sound: 'warn' };
+  } else if (activeProbeCount(state) >= maxActiveProbes(state)) {
+    return { toast: 'All Recon Probes are currently deployed.', sound: 'warn' };
+  }
+
+  const baseSec =
+    poi.kind === 'deposit'
+      ? INITIAL_PRICES.systemPoi.depositCollectSec
+      : poi.kind === 'base'
+        ? INITIAL_PRICES.systemPoi.baseVisitSec
+        : poi.kind === 'asteroids'
+          ? INITIAL_PRICES.systemPoi.asteroidMineSec
+          : poi.kind === 'encounter'
+            ? INITIAL_PRICES.systemPoi.encounterSec
+            : INITIAL_PRICES.systemPoi.planetScanSec;
+
+  const speedMult =
+    mode === 'crew'
+      ? shipCruiseSpeedMult(state) * (crew?.role === 'Pilot' ? 1.15 : 1)
+      : 1 + (state.ship.scannerLevel - 1) * 0.16;
+  const durationSec = Math.max(3, Math.round(baseSec / speedMult));
+
+  state.missions.push({
+    id: `m-sys-${hashSeed(`${nodeId}-${poiId}-${now}`)}`,
+    scope: 'system',
+    kind: mode,
+    nodeId,
+    poiId,
+    crewId: crew?.id ?? null,
+    label: `${crew ? crew.name : 'Probe'} → ${poi.name}`,
+    startTime: now,
+    endTime: now + durationSec * 1000,
+    durationSec,
+    ready: false,
+  });
+
+  addFeed(state, `Launched ${crew ? crew.name : 'Probe'} to ${poi.name} (${durationSec}s).`, now);
+  return { toast: `${crew ? crew.name : 'Probe'} inbound to ${poi.name} (${durationSec}s).`, popup: null, sound: 'launch', burstColor: poi.color };
+}
+
+export function quickCollectSmallPoi(
+  state: GameState,
+  nodeId: number,
+  poiId: string,
+  now = Date.now(),
+): EngineActionOutcome {
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  const poi = node?.system?.pois.find((p) => p.id === poiId);
+  if (!node || !poi || poi.consumed || poi.kind !== 'deposit') {
+    return { toast: 'Only drifting Deposits can be tractor-collected directly.', sound: 'warn' };
+  }
+
+  const ips = passiveCreditsPerSec(state);
+  const stationMult = getSystemStationBonus(node);
+  const traits = aggregateCrewTraitEffects(state.crew);
+  const crGain = Math.max(14, Math.round(ips * INITIAL_PRICES.systemPoi.depositCrSecMult * poi.yieldMult * stationMult * 0.65));
+  const dataGain = Math.max(2, Math.round(poi.dataBonus * stationMult * traits.dataMult));
+  const dmGain = poi.dmBonus || 0;
+
+  state.credits += crGain;
+  state.lifetimeCredits += crGain;
+  state.data += dataGain;
+  if (dmGain > 0) {
+    state.darkMatter += dmGain;
+    state.lifetimeDarkMatter += dmGain;
+  }
+  const oreQty = addCargoToHold(state, state.sector.depth >= 2 ? 'sparklight' : 'stardust_ore', 1);
+  poi.consumed = true;
+
+  const cargoText = oreQty > 0 ? `, +${oreQty}x ${state.sector.depth >= 2 ? 'Sparklight' : 'Stardust Ore'}` : '';
+  const msg = `Collected ${poi.name}: +${formatNum(crGain)} CR, +${dataGain} Data${cargoText}${dmGain > 0 ? `, +${dmGain} DM` : ''}`;
+  addFeed(state, msg, now);
+  return { toast: msg, popup: null, burstColor: poi.color, sound: 'success', floatText: `+${formatNum(crGain)} CR${cargoText}` };
+}
+
+export function resolveAnomalyChoice(
+  state: GameState,
+  nodeId: number,
+  choiceId: string,
+  now = Date.now(),
+): EngineActionOutcome {
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  if (!node || !node.charted || !node.anomaly || node.anomaly.resolved) {
+    return { toast: 'This anomaly is not ready or has already been resolved.', sound: 'warn' };
+  }
+  const choice = node.anomaly.choices.find((c) => c.id === choiceId);
+  if (!choice) return { toast: 'Invalid anomaly choice.', sound: 'warn' };
+
+  const traits = aggregateCrewTraitEffects(state.crew);
+  const medBonus = state.crew.filter((c) => c.role === 'Medic' && c.assignment.kind === 'ship').reduce((a, c) => a + 5 + c.level * 2, 0);
+  const effectiveRisk = Math.max(INITIAL_PRICES.minFloorRiskPct, choice.riskPct - medBonus - (state.ship.scannerLevel - 1) * 3 - Math.round(traits.hazardReducePct * 0.25));
+  const roll = hashSeed(`${node.id}-${choiceId}-${now % 100000}`) % 100;
+  const success = roll >= effectiveRisk;
+
+  node.anomaly.resolved = true;
+
+  const ips = passiveCreditsPerSec(state);
+  const mult = success ? 1 : 0.45;
+  const crGain = Math.round(ips * choice.creditsMult * node.rewardMult * mult * 0.25);
+  const dataGain = Math.max(2, Math.round(choice.dataReward * mult * traits.dataMult));
+  const dmGain = success ? choice.dmReward : 0;
+
+  state.credits += crGain;
+  state.lifetimeCredits += crGain;
+  state.data += dataGain;
+  if (dmGain > 0) {
+    state.darkMatter += dmGain;
+    state.lifetimeDarkMatter += dmGain;
+  }
+
+  let cargoText = 'None';
+  if (success && choice.goodReward) {
+    const added = addCargoToHold(state, choice.goodReward.id, choice.goodReward.qty);
+    cargoText = added > 0 ? `+${added}x ${getGoodDef(choice.goodReward.id).name}` : 'Hold Full';
+  }
+
+  if (success && choice.id === 'decode') {
+    const hidden = state.sector.nodes.find((n) => !n.revealed);
+    if (hidden) hidden.revealed = true;
+  }
+
+  const title = success ? `${node.anomaly.title} — Success` : `${node.anomaly.title} — Turbulent Surge`;
+  const summary = success
+    ? choice.logText
+    : `Containment rippled during the maneuver on ${node.name}, forcing an early extraction with partial telemetry.`;
+
+  addFeed(state, `${title}: +${formatNum(crGain)} CR, +${dataGain} Data${dmGain > 0 ? `, +${dmGain} DM` : ''}`, now);
+  addDiscovery(state, title, summary, now);
+
+  return {
+    toast: title,
+    burstColor: success ? '#64f4df' : '#ffb469',
+    sound: success ? 'success' : 'warn',
+    popup: {
+      type: 'result',
+      title,
+      summary,
+      stats: [
+        { label: 'Credits', value: `+${formatNum(crGain)}` },
+        { label: 'Cargo', value: cargoText },
+        { label: 'Research Data', value: `+${dataGain}` },
+        { label: 'Dark Matter', value: dmGain > 0 ? `+${dmGain}` : '0' },
+      ],
+    },
+  };
+}
+
+export function upgradeVoidPerk(
+  state: GameState,
+  key: 'warpDrive' | 'deepSensors' | 'probeBay' | 'crewQuarters',
+  now = Date.now(),
+): EngineActionOutcome {
+  const cur = state.voidPerks[key] || 0;
+  const cost = voidPerkCost(key, cur);
+  if (state.darkMatter < cost) {
+    return { toast: `Need ${cost} Dark Matter for this Void Perk.`, sound: 'warn' };
+  }
+  state.darkMatter -= cost;
+  state.voidPerks[key] = cur + 1;
+
+  const names: Record<typeof key, string> = {
+    warpDrive: 'Void Drive Harmonics',
+    deepSensors: 'Quantum Deep Sensors',
+    probeBay: 'Auxiliary Probe Rack',
+    crewQuarters: 'Expanded Crew Berths',
+  };
+  const msg = `${names[key]} upgraded to Rank ${cur + 1}!`;
+  addFeed(state, msg, now);
+  return { toast: msg, sound: 'success', burstColor: '#b78cff' };
+}
+
+export function recruitCrewMember(state: GameState, candidateId: string, now = Date.now()): EngineActionOutcome {
+  const pool = state.recruitOffer || [];
+  const candidate = pool.find((c) => c.id === candidateId);
+  if (!candidate) return { toast: 'Candidate no longer available.', sound: 'warn' };
+
+  if (candidate.rank === 'Officer') {
+    const officersNow = countOfficers(state);
+    if (officersNow >= maxOfficerSlots(state)) {
+      return { toast: `Officer Cabins full (${officersNow}/${maxOfficerSlots(state)}). Upgrade Officer Cabins or Hull Tier.`, sound: 'warn' };
+    }
+    const cost = crewHireCost(officersNow, 'Officer');
+    if (state.credits < cost) {
+      return { toast: `Need ${formatNum(cost)} Credits to commission Officer ${candidate.name}.`, sound: 'warn' };
+    }
+    state.credits -= cost;
+  } else {
+    const crewNow = countEnlistedCrew(state);
+    if (crewNow >= maxCrewSlots(state)) {
+      return { toast: `Crew Quarters full (${crewNow}/${maxCrewSlots(state)}). Upgrade Crew Quarters or Hull Tier.`, sound: 'warn' };
+    }
+    const cost = crewHireCost(crewNow, 'Crew');
+    if (state.credits < cost) {
+      return { toast: `Need ${formatNum(cost)} Credits to hire ${candidate.name}.`, sound: 'warn' };
+    }
+    state.credits -= cost;
+  }
+
+  state.crew.push(candidate);
+  state.recruitOffer = generateCrewCandidates(
+    hashSeed(`refresh-${now}-${state.crew.length}`),
+    state.crew.map((c) => c.name),
+    undefined,
+    4,
+  );
+  const msg = `Hired ${candidate.rank} ${candidate.name} (${candidate.role}).`;
+  addFeed(state, msg, now);
+  return { toast: msg, sound: 'success', burstColor: ROLE_META[candidate.role].color };
+}
+
+export function refreshCrewPool(state: GameState, now = Date.now()): EngineActionOutcome {
+  const cost = INITIAL_PRICES.crewRefreshDataCost;
+  if (state.data < cost) {
+    return { toast: `Need ${cost} Research Data to broadcast a new recruitment beacon.`, sound: 'warn' };
+  }
+  state.data -= cost;
+  state.recruitOffer = generateCrewCandidates(
+    hashSeed(`beacon-${now}-${state.data}`),
+    state.crew.map((c) => c.name),
+    undefined,
+    4,
+  );
+  return { toast: 'New Officer & Crew candidates arrived on comms.', sound: 'scan', burstColor: '#7cc4ff' };
+}
+
+export function dismissCrewMember(state: GameState, crewId: string, now = Date.now()): EngineActionOutcome {
+  const target = state.crew.find((c) => c.id === crewId);
+  if (!target) return {};
+  if (target.rank === 'Captain') {
+    return { toast: 'Your Captain is permanent and cannot be dismissed.', sound: 'warn' };
+  }
+  if (isCrewBusy(state, crewId)) {
+    return { toast: 'Wait until this explorer returns from mission before dismissing.', sound: 'warn' };
+  }
+
+  // Detach from any fleet/station/outpost
+  const prevAssign = target.assignment;
+  if (prevAssign.kind === 'station') {
+    const prev = state.sector.nodes.find((n) => n.id === prevAssign.nodeId)?.system.pois.find((p) => p.id === prevAssign.poiId);
+    if (prev?.station) prev.station.assignedCrewId = null;
+  } else if (prevAssign.kind === 'outpost') {
+    const prev = state.sector.nodes.find((n) => n.id === prevAssign.nodeId)?.system.pois.find((p) => p.id === prevAssign.poiId);
+    if (prev?.hub) prev.hub.outpostCrewId = null;
+  } else if (prevAssign.kind === 'fleet') {
+    const ship = state.fleet.find((f) => f.id === prevAssign.fleetId);
+    if (ship) ship.commanderId = null;
+  }
+
+  const idx = state.crew.findIndex((c) => c.id === crewId);
+  const [removed] = state.crew.splice(idx, 1);
+  addFeed(state, `${removed.rank} ${removed.name} discharged from payroll.`, now);
+  return { toast: `${removed.name} dismissed.`, sound: 'click' };
+}
+
+export function executeSectorJump(state: GameState, now = Date.now()): EngineActionOutcome {
+  const preview = sectorJumpDarkMatterPreview(state);
+  if (preview.chartedCount < 2) {
+    return { toast: 'Chart at least 2 outer star systems before unlocking the next sector.', sound: 'warn' };
+  }
+
+  const curDepth = state.sector.depth;
+  state.sectorsByDepth[curDepth] = dehydrateSector(state.sector);
+
+  const existingHist = state.sectorHistory.findIndex((h) => h.depth === curDepth);
+  const entry = { depth: curDepth, seed: state.sector.seed, name: state.sector.name, chartedCount: preview.chartedCount };
+  if (existingHist >= 0) state.sectorHistory[existingHist] = entry;
+  else state.sectorHistory.unshift(entry);
+
+  const nextDepth = curDepth + 1;
+  state.unlockedSectorDepth = Math.max(state.unlockedSectorDepth, nextDepth);
+
+  const nextSector = state.sectorsByDepth[nextDepth]
+    ? hydrateSector(state.sectorsByDepth[nextDepth])
+    : generateSector(nextDepth, hashSeed(`sector-${nextDepth}-${state.lifetimeDarkMatter}-${now % 100000}`));
+
+  const isFirstUnlock = nextDepth >= state.unlockedSectorDepth;
+  const dmGain = isFirstUnlock ? preview.total : Math.max(1, Math.floor(preview.total / 2));
+  state.darkMatter += dmGain;
+  state.lifetimeDarkMatter += dmGain;
+
+  if ((state.cargo.rations || 0) > 0 && state.crew.length > 0) {
+    state.cargo.rations = (state.cargo.rations || 1) - 1;
+    if (state.cargo.rations === 0) delete state.cargo.rations;
+    for (const c of state.crew) c.morale = Math.min(100, c.morale + 10);
+  }
+
+  state.missions = [];
+  state.sector = nextSector;
+  state.sectorsByDepth[nextDepth] = dehydrateSector(nextSector);
+  state.contracts = [
+    ...state.contracts.filter((c) => c.status === 'active'),
+    ...generateFactionContracts(nextDepth, nextSector.seed),
+  ];
+  state.warpCharge = 100;
+  state.lastScanTime = 0;
+
+  addFeed(state, `Unlocked Sector ${nextDepth}: ${nextSector.name} (+${dmGain} Dark Matter banked)!`, now);
+  addDiscovery(
+    state,
+    `Cleared Blur: ${nextSector.name} (S${nextDepth})`,
+    `Sector ${nextDepth} horizon unlocked (+${dmGain} Dark Matter). All previous sectors stay visitable.`,
+    now,
+  );
+
+  return {
+    toast: `Entered ${nextSector.name} (Sector ${nextDepth})!`,
+    sound: 'jump',
+    warpStreak: true,
+    burstColor: '#b78cff',
+    popup: {
+      type: 'result',
+      title: `Sector ${nextDepth}: ${nextSector.name}`,
+      summary: `Sector fog cleared! Credits, Cargo Hold, Crew, Fleet Ships, and Stations remain intact.`,
+      stats: [
+        { label: 'Unlocked Horizon', value: `Sector ${state.unlockedSectorDepth}` },
+        { label: 'Dark Matter Earned', value: `+${dmGain}` },
+        { label: 'Total Dark Matter', value: `${state.darkMatter}` },
+        { label: 'Star Systems', value: `${nextSector.nodes.length}` },
+      ],
+    },
+  };
+}
+
+export function visitUnlockedSector(state: GameState, targetDepth: number, now = Date.now()): EngineActionOutcome {
+  if (targetDepth > state.unlockedSectorDepth || targetDepth < 1) {
+    return { toast: 'This sector is still blurred behind unexplored hyper-lanes.', sound: 'warn' };
+  }
+  if (targetDepth === state.sector.depth) return { popup: null };
+
+  state.sectorsByDepth[state.sector.depth] = dehydrateSector(state.sector);
+  const delta = state.sectorsByDepth[targetDepth];
+  if (!delta) return { toast: 'Sector chart unavailable.', sound: 'warn' };
+
+  state.missions = [];
+  state.sector = hydrateSector(delta);
+  state.contracts = [
+    ...state.contracts.filter((c) => c.status === 'active'),
+    ...generateFactionContracts(targetDepth, state.sector.seed),
+  ];
+  addFeed(state, `Navigated back to Sector ${targetDepth}: ${state.sector.name}.`, now);
+  return {
+    toast: `Returned to ${state.sector.name} (Sector ${targetDepth}).`,
+    sound: 'jump',
+    warpStreak: true,
+    popup: null,
+  };
+}

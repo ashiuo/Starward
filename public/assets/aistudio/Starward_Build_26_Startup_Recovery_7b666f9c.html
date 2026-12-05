@@ -1,0 +1,846 @@
+<!DOCTYPE html>
+<html lang="en">
+<!-- Starward Build 25: in-place developer profile switching to avoid blocked navigation. Normal save key preserved. -->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Starward — Build 25 Developer Profile Fix</title>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#070b1a;--panel:#0f1830;--line:#22305a;--text:#dbe4ff;--dim:#8794bd;--accent:#4de3c4;--accent-ink:#04201b;--warn:#ff7a59;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:light){:root:not([data-theme="dark"]){--bg:#eef2fb;--panel:#ffffff;--line:#c5cee6;--text:#141c36;--dim:#5a6689;--accent:#0b8f78;--accent-ink:#ffffff;--warn:#c4411f;color-scheme:light}}
+:root[data-theme="light"]{--bg:#eef2fb;--panel:#ffffff;--line:#c5cee6;--text:#141c36;--dim:#5a6689;--accent:#0b8f78;--accent-ink:#ffffff;--warn:#c4411f;color-scheme:light}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--text);font:16px/1.45 Inter,system-ui,sans-serif;min-height:100vh}
+main{max-width:640px;margin:0 auto;padding:16px}
+h1,h2,.num{font-family:"Chakra Petch",system-ui,sans-serif}
+h1{font-size:1.1rem;margin:0 0 12px;color:var(--dim);font-weight:500}
+.hud{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+.big{font-size:2.4rem;font-weight:700;line-height:1;color:var(--accent)}
+.dim{color:var(--dim);font-size:.9rem}
+nav{display:flex;gap:6px;overflow-x:auto;margin-bottom:12px}
+nav button{flex:1;white-space:nowrap}
+button{font:inherit;font-weight:500;background:transparent;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 14px;cursor:pointer}
+button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button.on,button.go{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+button:disabled{opacity:.4;cursor:not-allowed}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.row:first-child{border-top:0}
+.row b{font-family:"Chakra Petch",sans-serif}
+.bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:var(--accent)}.bar.xp{direction:ltr}
+select{font:inherit;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px;width:100%;margin-bottom:8px}
+.log{font-size:.85rem;color:var(--dim);margin-top:12px;min-height:2.6em}
+.warn{color:var(--warn)}
+@media (prefers-reduced-motion:no-preference){.bar i{transition:width .9s linear}}
+.chip{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}.card{display:block;width:100%;text-align:left;margin-top:8px}.card.r1{border-color:var(--accent)}.col{display:flex;flex-direction:column;gap:6px}textarea{width:100%;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:8px;font:12px monospace}h3{font-size:1rem;margin:16px 0 0}.tip{border-bottom:1px dotted var(--dim);cursor:help}.track{position:relative;height:30px;border-bottom:2px dashed var(--line);margin:14px 0 6px}.track span{position:absolute;bottom:-4px;transform:translateX(-50%);font-size:1.4rem;line-height:1}#toast{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));max-width:616px;margin:0 auto;background:var(--panel);border:1px solid var(--accent);border-radius:12px;padding:12px;font-size:.9rem;z-index:5}
+
+/* STARWARD IMMERSIVE VISUAL PASS — presentation only; gameplay and save schema untouched */
+:root{--bg:#050916;--panel:rgba(12,22,44,.88);--line:rgba(102,151,216,.28);--text:#e6efff;--dim:#8da5ca;--accent:#64f4df;--accent-ink:#041a22;--warn:#ffb36b;--glow:rgba(72,218,232,.16);color-scheme:dark}
+html{background:#050916;min-height:100%;}
+body{position:relative;isolation:isolate;background:radial-gradient(ellipse at 50% -12%,rgba(38,89,153,.36),transparent 52%),radial-gradient(ellipse at 100% 38%,rgba(63,34,122,.18),transparent 42%),linear-gradient(180deg,#050916 0%,#071126 48%,#050916 100%);background-attachment:fixed;}
+body:before,body:after{content:"";position:fixed;inset:0;pointer-events:none;z-index:-1}
+body:before{opacity:.5;background-image:radial-gradient(1px 1px at 7% 13%,#d9f8ff 98%,transparent),radial-gradient(1px 1px at 23% 71%,#b5d8ff 98%,transparent),radial-gradient(1px 1px at 45% 28%,#fff 98%,transparent),radial-gradient(1px 1px at 67% 11%,#9cecff 98%,transparent),radial-gradient(1px 1px at 81% 57%,#fff 98%,transparent),radial-gradient(1px 1px at 93% 83%,#b8caff 98%,transparent),radial-gradient(2px 2px at 34% 46%,#a6dfff 98%,transparent),radial-gradient(1px 1px at 59% 88%,#fff 98%,transparent);background-size:420px 360px}
+body:after{background:radial-gradient(ellipse at center,transparent 35%,rgba(1,4,14,.48) 100%);}
+main{max-width:760px;padding:calc(16px + env(safe-area-inset-top,0px)) 14px calc(24px + env(safe-area-inset-bottom,0px));}
+.brandbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;padding:10px 2px 14px;border-bottom:1px solid rgba(108,165,227,.2)}
+.brandlock{display:flex;align-items:center;gap:11px;min-width:0}
+.brandmark{display:grid;place-items:center;width:42px;height:42px;flex:0 0 42px;border:1px solid rgba(100,244,223,.62);border-radius:13px;color:var(--accent);font:700 1.35rem "Chakra Petch",sans-serif;background:linear-gradient(145deg,rgba(66,177,218,.2),rgba(87,82,190,.12));box-shadow:0 0 22px rgba(71,228,229,.1),inset 0 0 18px rgba(71,228,229,.08)}
+.brandname{font:700 1.28rem/1.1 "Chakra Petch",system-ui,sans-serif;letter-spacing:.13em;text-transform:uppercase;color:#eff8ff}
+.brandtag{font-size:.65rem;letter-spacing:.16em;text-transform:uppercase;color:#85a8d1;margin-top:5px}
+#bell{font-size:.83rem;padding:9px 12px;border-color:rgba(100,244,223,.36);background:rgba(15,37,59,.78);}
+.hud{background:linear-gradient(145deg,rgba(15,29,55,.94),rgba(8,16,34,.91));border:1px solid var(--line);border-radius:17px;padding:16px;margin-bottom:12px;box-shadow:0 10px 28px rgba(0,0,0,.15),inset 0 1px 0 rgba(220,241,255,.035);backdrop-filter:blur(10px);}
+#hud{position:relative;overflow:hidden;border-color:rgba(100,244,223,.27);background:radial-gradient(ellipse at 100% 0%,rgba(54,182,201,.12),transparent 46%),linear-gradient(135deg,rgba(13,35,59,.97),rgba(8,16,34,.94));}
+#hud:after{content:"STAR SYSTEM // LIVE";display:block;margin-top:13px;padding-top:10px;border-top:1px solid rgba(108,165,227,.17);font:500 .62rem "Chakra Petch",sans-serif;letter-spacing:.2em;color:#6387af;}
+.big{font-size:clamp(2.25rem,8vw,3.2rem);letter-spacing:-.045em;text-shadow:0 0 28px rgba(100,244,223,.16);}
+.dim{color:var(--dim);}
+nav{display:flex;gap:7px;overflow-x:auto;margin:0 -2px 13px;padding:2px 2px 8px;scrollbar-width:thin;scrollbar-color:#25496a transparent;}
+nav button{flex:0 0 auto;white-space:nowrap;font-size:.83rem;letter-spacing:.015em;padding:10px 13px;border-radius:11px;background:rgba(10,22,43,.82);border-color:rgba(100,144,198,.24);}
+nav button.on{background:linear-gradient(135deg,#67f2df,#72c7f2);color:#041a25;border-color:#8affec;box-shadow:0 0 18px rgba(100,244,223,.15);}
+button{background:rgba(12,25,47,.72);border-color:rgba(105,151,209,.3);border-radius:11px;transition:background .18s,border-color .18s,transform .18s,box-shadow .18s;}
+button:active{transform:translateY(1px)}
+button.go{background:linear-gradient(120deg,#64f4df,#80d9f3);color:#041a22;border-color:#86ffed;box-shadow:0 4px 16px rgba(69,220,220,.08);}
+button.on{background:linear-gradient(120deg,#64f4df,#80d9f3);color:#041a22;border-color:#86ffed;}
+button:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:3px;}
+.row{border-top-color:rgba(103,151,207,.17);gap:10px;}
+.row b,h2,h3{color:#e8f3ff;}
+h3{font:700 1rem "Chakra Petch",system-ui,sans-serif;letter-spacing:.035em;margin-top:20px;padding-top:8px;}
+select,textarea{background:rgba(5,14,30,.92);border-color:rgba(103,151,207,.35);border-radius:11px;}
+.bar{background:rgba(102,151,216,.2);height:7px;border-radius:99px;}
+.bar i{background:linear-gradient(90deg,#4fbbf3,#64f4df);box-shadow:0 0 10px rgba(100,244,223,.2);}
+.card{border-radius:14px!important;padding:14px!important;background:linear-gradient(135deg,rgba(14,31,58,.96),rgba(7,15,31,.96));}
+#ev{border-color:rgba(100,244,223,.38);box-shadow:0 0 30px rgba(57,203,218,.07);}
+#ev> b{font:700 1.1rem "Chakra Petch",sans-serif;letter-spacing:.05em;text-transform:uppercase;}
+#toast{background:rgba(9,22,43,.97);backdrop-filter:blur(12px);border-color:var(--accent);box-shadow:0 8px 30px rgba(0,0,0,.35);}
+.log{padding:2px 5px 10px;font-size:.78rem;}
+@media(min-width:680px){main{padding-left:20px;padding-right:20px}.hud{padding:20px}nav button{flex:1}.brandname{font-size:1.45rem}}
+@media(max-width:380px){main{padding-left:10px;padding-right:10px}.hud{padding:13px}.brandmark{width:37px;height:37px;flex-basis:37px}.brandname{font-size:1.08rem}.brandtag{font-size:.57rem;letter-spacing:.1em}.row{align-items:flex-start}.row button{padding:9px 10px}}
+
+/* Immersive preview 02: animated stellar field + interactive system chart */
+@keyframes starDrift{from{background-position:0 0,0 0}to{background-position:420px 360px,-260px 180px}}
+@keyframes nebulaPulse{0%,100%{opacity:.28;transform:scale(1)}50%{opacity:.52;transform:scale(1.06)}}
+@keyframes scanSweep{0%{transform:translateY(-120%);opacity:0}15%{opacity:.22}85%{opacity:.12}100%{transform:translateY(120vh);opacity:0}}
+@keyframes shipTravel{0%{offset-distance:0%}100%{offset-distance:100%}}
+@keyframes nodePulse{0%,100%{filter:drop-shadow(0 0 3px rgba(100,244,223,.3))}50%{filter:drop-shadow(0 0 10px rgba(100,244,223,.95))}}
+body:before{animation:starDrift 100s linear infinite;will-change:background-position}
+body:after{z-index:-1}
+.space-nebula{position:fixed;inset:-10%;pointer-events:none;z-index:-1;background:radial-gradient(ellipse at 15% 28%,rgba(44,100,211,.12),transparent 30%),radial-gradient(ellipse at 82% 62%,rgba(132,65,210,.11),transparent 32%),radial-gradient(ellipse at 55% 8%,rgba(42,191,190,.08),transparent 25%);animation:nebulaPulse 18s ease-in-out infinite;will-change:transform,opacity}
+.scan-sweep{position:fixed;left:0;right:0;top:0;height:25vh;pointer-events:none;z-index:10;background:linear-gradient(180deg,transparent,rgba(83,238,225,.035),transparent);animation:scanSweep 16s linear infinite;opacity:0}
+.map-shell{position:relative;overflow:hidden;min-height:280px;border:1px solid rgba(94,180,221,.3);border-radius:16px;background:radial-gradient(ellipse at 50% 45%,rgba(24,72,121,.36),rgba(4,11,27,.96) 70%);box-shadow:inset 0 0 45px rgba(31,113,174,.12)}
+.map-shell:before{content:"SECTOR 07 · LONG-RANGE SCAN";position:absolute;left:13px;top:12px;z-index:1;font: .62rem "Chakra Petch",sans-serif;letter-spacing:.16em;color:#79a9d2}
+.map-shell:after{content:"NAV GRID // LIVE";position:absolute;right:12px;bottom:10px;font:.58rem "Chakra Petch",sans-serif;letter-spacing:.14em;color:#4e769f}
+.system-map{display:block;width:100%;height:auto;min-height:280px;max-height:440px}
+.map-grid{stroke:rgba(81,142,190,.13);stroke-width:.7;stroke-dasharray:2 7}
+.map-route{fill:none;stroke:rgba(87,217,222,.5);stroke-width:1.4;stroke-dasharray:4 7;animation:routeDash 18s linear infinite}
+@keyframes routeDash{to{stroke-dashoffset:-110}}
+.map-node{cursor:pointer;outline:none}.map-node .core{stroke:#b8ffff;stroke-width:1.2;transition:r .2s,fill .2s}.map-node.selected .core{fill:#d5fff8;animation:nodePulse 2.5s ease-in-out infinite}.map-node:focus .core{stroke:white;stroke-width:3}.map-node text{font:9px "Chakra Petch",sans-serif;fill:#b9d9f3;letter-spacing:.04em;pointer-events:none}.map-node .orbit{fill:none;stroke:rgba(114,192,225,.2);stroke-width:1}.map-active-ring{fill:none;stroke:#ffb36b;stroke-width:2;stroke-dasharray:3 4;animation:nodePulse 1.8s ease-in-out infinite}.map-active-label{font:8px "Chakra Petch",sans-serif;fill:#ffcf8d;letter-spacing:.08em}.expedition-card{display:block;border:1px solid var(--line);border-radius:13px;padding:13px;margin:10px 0;background:linear-gradient(135deg,rgba(30,53,88,.7),rgba(8,16,34,.85))}.expedition-card.active{border-color:#ffb36b;box-shadow:0 0 22px rgba(255,179,107,.08)}.crew-manifest{display:flex;flex-wrap:wrap;gap:6px;margin:9px 0}.crew-manifest span{font-size:.78rem;padding:5px 8px;border-radius:20px;border:1px solid var(--line);background:rgba(100,244,223,.06)}.map-ship{offset-path:path("M 80 205 Q 150 95 230 150 T 390 110");offset-rotate:auto;animation:shipTravel 22s linear infinite}.map-info{display:grid;grid-template-columns:1fr auto;align-items:center;gap:12px}.map-tag{display:inline-flex;align-items:center;gap:6px;color:var(--accent);font:.65rem "Chakra Petch",sans-serif;letter-spacing:.13em;text-transform:uppercase}.map-tag:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)}
+@media(prefers-reduced-motion:reduce){body:before,.space-nebula,.scan-sweep,.map-route,.map-node.selected .core,.map-ship{animation:none!important}}
+
+
+/* BUILD 06 ACCESSIBILITY PASS: readable inactive controls on desktop and mobile */
+button{font-weight:500;color:#dce9ff;background:linear-gradient(145deg,rgba(35,57,88,.96),rgba(20,36,62,.96));border:1px solid rgba(137,177,225,.58);text-shadow:0 1px 1px rgba(0,0,0,.28);box-shadow:inset 0 1px 0 rgba(230,244,255,.06);}
+nav button{color:#dce9ff;background:linear-gradient(145deg,rgba(35,57,88,.98),rgba(20,36,62,.98));border-color:rgba(137,177,225,.62);font-weight:500;}
+button:hover:not(:disabled){background:linear-gradient(145deg,rgba(54,82,120,.98),rgba(30,52,84,.98));border-color:rgba(151,224,245,.9);box-shadow:0 0 0 1px rgba(100,244,223,.08),0 5px 16px rgba(0,0,0,.18);}
+button:focus-visible{outline:2px solid #8affec;outline-offset:3px;}
+button.on,nav button.on{background:linear-gradient(120deg,#67f2df,#72c7f2);color:#041a25;border-color:#a1fff0;font-weight:600;text-shadow:none;}
+button.go{background:linear-gradient(120deg,#64f4df,#80d9f3);color:#041a22;border-color:#a1fff0;font-weight:600;text-shadow:none;}
+button:disabled{opacity:.48;color:#9caec8;background:rgba(18,29,48,.65);border-color:rgba(105,133,171,.25);box-shadow:none;text-shadow:none;}
+.card{color:#e5efff;background:linear-gradient(135deg,rgba(28,49,80,.98),rgba(12,25,48,.98));border-color:rgba(130,171,220,.55);}
+#boot-status{margin:0 0 12px;padding:10px 12px;border:1px solid rgba(100,244,223,.38);border-radius:12px;background:rgba(9,24,43,.96);color:#dce9ff;font-size:.85rem;}
+#boot-status[hidden]{display:none}
+@media(hover:none){button:hover:not(:disabled){background:linear-gradient(145deg,rgba(35,57,88,.96),rgba(20,36,62,.96));}}
+
+
+/* BUILD 12 — immersive cards, motion, map depth, and mobile-first controls */
+@keyframes cardArrive{from{opacity:0;transform:translateY(12px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes cardAura{0%,100%{box-shadow:0 8px 22px #0005, inset 0 1px #d9f7ff08}50%{box-shadow:0 10px 30px #1e9dc01a,0 0 22px #64f4df0c,inset 0 1px #d9f7ff10}}
+@keyframes orbitSpin{to{transform:rotate(360deg)}}
+@keyframes mapStarBlink{0%,100%{opacity:.2}50%{opacity:.95}}
+@keyframes routeFlow{to{stroke-dashoffset:-44}}
+@keyframes scanline{0%{transform:translateY(-100%);opacity:0}15%{opacity:.16}90%{opacity:.06}100%{transform:translateY(450px);opacity:0}}
+@keyframes floatPanel{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
+.hud,.expedition-card,.card,.crew-card{animation:cardArrive .38s ease both,cardAura 7s ease-in-out infinite}
+.row:has(.chip){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;margin:10px 0;padding:14px;border:1px solid rgba(105,151,209,.28);border-radius:15px;background:linear-gradient(135deg,rgba(17,39,70,.92),rgba(7,16,34,.96));box-shadow:inset 0 1px rgba(225,248,255,.05),0 8px 22px #0003;animation:cardArrive .35s ease both;position:relative;overflow:hidden}
+.row:has(.chip):before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:2px;background:var(--accent);box-shadow:0 0 12px var(--accent);opacity:.65}
+.row:has(.chip) .bar{margin:9px 0 6px}
+.row:has(.chip) .col{min-width:92px}
+.map-shell{position:relative;overflow:hidden;border:1px solid rgba(93,174,225,.3);border-radius:18px;background:radial-gradient(ellipse at 48% 42%,#122b4e 0%,#081329 52%,#030713 100%);box-shadow:inset 0 0 48px #2c68b51a,0 12px 35px #0005}
+.map-shell:before{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(1px 1px at 12% 22%,#d9f8ff 98%,transparent),radial-gradient(1px 1px at 81% 17%,#a4ddff 98%,transparent),radial-gradient(2px 2px at 71% 72%,#fff 98%,transparent),radial-gradient(1px 1px at 34% 81%,#8feaff 98%,transparent);background-size:130px 110px,170px 140px,190px 150px,220px 170px;animation:starDrift 36s linear infinite;opacity:.7}
+.map-shell:after{content:"";position:absolute;left:0;right:0;top:0;height:35%;pointer-events:none;background:linear-gradient(180deg,transparent,rgba(100,244,223,.06),transparent);animation:scanline 8s linear infinite}
+.system-map{position:relative;z-index:1;min-height:300px;filter:drop-shadow(0 0 5px #1a6b9a18);touch-action:pan-y}
+.map-route{stroke-dasharray:5 7;animation:routeFlow 8s linear infinite;stroke-width:1.4}
+.map-node .orbit{stroke-dasharray:2 6;transform-box:fill-box;transform-origin:center;animation:orbitSpin 30s linear infinite}.moon-orbit{transform-box:view-box;transform-origin:center;animation:orbitSpin 12s linear infinite}.moon-orbit circle{filter:drop-shadow(0 0 5px currentColor)}
+.map-node .core{filter:drop-shadow(0 0 5px currentColor)}
+.map-node:hover .core,.map-node.selected .core{filter:drop-shadow(0 0 11px currentColor);stroke-width:2.5}
+.map-node.selected{animation:floatPanel 3s ease-in-out infinite}
+.expedition-card.active{position:relative;overflow:hidden}
+.expedition-card.active:after{content:"";position:absolute;top:0;bottom:0;left:-35%;width:22%;background:linear-gradient(90deg,transparent,#64f4df12,transparent);transform:skewX(-18deg);animation:scanSweep 5s linear infinite;pointer-events:none}
+button{background:linear-gradient(145deg,rgba(27,48,78,.9),rgba(12,25,47,.92));border-color:rgba(120,172,226,.42);color:#e1edff}
+button:hover:not(:disabled){border-color:rgba(100,244,223,.78);box-shadow:0 0 17px rgba(100,244,223,.12);transform:translateY(-1px)}
+button:disabled{filter:saturate(.45);opacity:.36}
+button.go{background:linear-gradient(120deg,#64f4df,#8bdcff);color:#041a22}
+@media(max-width:520px){.row:has(.chip){grid-template-columns:minmax(0,1fr);}.row:has(.chip)>.col{display:grid;grid-template-columns:1fr 1fr;}.system-map{min-height:270px}.map-info{grid-template-columns:1fr auto}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition:none!important}}
+
+
+/* Build 13: cohesive cards, no full-screen flash, and landscape command layout */
+.crew-deck{display:grid;grid-template-columns:repeat(auto-fit,minmax(245px,1fr));gap:14px;margin:14px 0}
+.crew-card{position:relative;display:grid;grid-template-columns:94px minmax(0,1fr);gap:12px;padding:12px;border:1px solid rgba(120,172,226,.34);border-radius:16px;background:linear-gradient(145deg,rgba(17,35,64,.96),rgba(5,12,28,.98));box-shadow:inset 0 1px rgba(255,255,255,.04),0 8px 22px #0003;overflow:hidden;animation:cardEnter .35s ease both}
+.crew-card:before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--crew-accent,#64f4df);box-shadow:0 0 14px var(--crew-accent,#64f4df)}
+.crew-portrait{width:94px;height:118px;border-radius:10px;overflow:hidden;border:1px solid color-mix(in srgb,var(--crew-accent,#64f4df) 60%,transparent);background:radial-gradient(ellipse at 50% 25%,color-mix(in srgb,var(--crew-accent,#64f4df) 25%,#10182c),#050916 72%);display:flex;align-items:center;justify-content:center}
+.crew-portrait svg{width:100%;height:100%;display:block}
+.crew-card h3{padding:0;border:0;margin:2px 0 5px;font-size:1.03rem}
+.crew-card .crew-controls{grid-column:1/-1;display:flex;gap:7px;flex-wrap:wrap}
+.crew-card .crew-controls button{flex:1;min-width:90px}
+.card-collection{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:14px 0}
+.owned-card{position:relative;min-height:150px;border-radius:15px;padding:14px;background:linear-gradient(150deg,#172a49,#070d1c);border:1px solid var(--rarity,#7294b5);box-shadow:inset 0 0 20px color-mix(in srgb,var(--rarity,#7294b5) 12%,transparent);transition:transform .2s,border-color .2s}
+.owned-card:hover{transform:translateY(-3px);border-color:#64f4df}
+.drone-dispatch{display:grid;grid-template-columns:minmax(0,1fr) 140px auto auto;gap:9px;align-items:center}
+@keyframes cardEnter{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:none}}
+@keyframes nebulaPulse{0%,100%{opacity:.45;transform:scale(1)}50%{opacity:.85;transform:scale(1.04)}}
+.map-shell:before{background-size:130px 110px,170px 140px,190px 150px,220px 170px,260px 200px;animation:starDrift 20s linear infinite,nebulaPulse 8s ease-in-out infinite}
+.map-route{stroke-dasharray:3 10;animation:routeFlow 3.5s linear infinite;stroke-width:1.8}
+.map-node .orbit{animation-duration:14s}
+.map-active-ring{animation:orbitSpin 8s linear infinite,activePulse 1.8s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+@keyframes activePulse{0%,100%{opacity:.4;stroke-width:1.5}50%{opacity:1;stroke-width:3}}
+body.layout-landscape main{max-width:1400px}body.layout-portrait main{max-width:760px}body.layout-auto main{max-width:1400px}main{width:calc(100% - 24px);margin-inline:auto}
+@media(max-width:700px){.drone-dispatch{grid-template-columns:minmax(0,1fr) 90px;}.drone-dispatch button{width:100%}.crew-deck{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}}
+
+
+/* BUILD 18 — focused usability layer. Existing art direction retained. */
+:root{--control-bg:rgba(24,43,72,.92);--control-border:rgba(132,174,226,.46);--control-hover:rgba(34,63,96,.98)}
+button{background:var(--control-bg);border-color:var(--control-border);color:#e6efff}
+button:hover:not(:disabled){background:var(--control-hover);border-color:rgba(100,244,223,.85)}
+button:disabled{opacity:.38;filter:saturate(.35);box-shadow:none}
+input[type=number],input[type=text]{font:inherit;color:var(--text);background:rgba(5,14,30,.96);border:1px solid var(--control-border);border-radius:10px;padding:10px;min-height:42px;max-width:100%}
+input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.research-assign{display:grid;grid-template-columns:minmax(90px,140px) auto auto auto;gap:8px;align-items:center}
+.jump-preview{border:1px solid rgba(100,244,223,.28);border-radius:12px;padding:12px;background:linear-gradient(120deg,rgba(20,48,73,.7),rgba(8,17,34,.65));margin:10px 0}
+@media(max-width:520px){.research-assign{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.research-assign input{width:100%!important}.research-assign button{width:100%}}
+@media(prefers-reduced-motion:reduce){button{transition:none!important}}
+
+/* BUILD 19 — living systems, readable cards, responsive completion and debrief overlays */
+@keyframes cardShimmer{0%{transform:translateX(-140%) skewX(-18deg)}100%{transform:translateX(240%) skewX(-18deg)}}
+@keyframes cardGlow{0%,100%{box-shadow:0 8px 24px #0005,0 0 8px color-mix(in srgb,var(--rarity,var(--crew-accent,#64f4df)) 12%,transparent)}50%{box-shadow:0 12px 32px #0006,0 0 22px color-mix(in srgb,var(--rarity,var(--crew-accent,#64f4df)) 25%,transparent)}}
+@keyframes modalIn{from{opacity:0;transform:translateY(18px) scale(.96)}to{opacity:1;transform:none}}
+@keyframes cardFlipGlow{0%{filter:brightness(.8)}50%{filter:brightness(1.35)}100%{filter:brightness(1)}}
+@keyframes storyUnlock{0%,100%{box-shadow:0 0 0 rgba(100,244,223,0)}50%{box-shadow:0 0 24px rgba(100,244,223,.18)}}
+.crew-card{transition:transform .22s,border-color .22s,box-shadow .22s;animation:cardEnter .35s ease both,cardGlow 6s ease-in-out infinite;cursor:default}
+.crew-card:hover{transform:translateY(-3px);border-color:var(--crew-accent);box-shadow:0 0 24px color-mix(in srgb,var(--crew-accent) 22%,transparent)}
+.crew-portrait{position:relative;overflow:hidden;border-radius:11px;border:1px solid color-mix(in srgb,var(--crew-accent) 50%,transparent);box-shadow:0 0 18px color-mix(in srgb,var(--crew-accent) 15%,transparent)}
+.crew-portrait:after{content:"";position:absolute;inset:-20% auto -20% -55%;width:35%;background:linear-gradient(90deg,transparent,#eaffff2b,transparent);transform:skewX(-18deg);animation:cardShimmer 7s ease-in-out infinite;pointer-events:none}
+.owned-card{overflow:hidden;min-height:220px;display:flex;flex-direction:column;align-items:stretch;gap:8px;text-align:left;animation:cardEnter .35s ease both,cardGlow 7s ease-in-out infinite;background:radial-gradient(ellipse at 100% 0%,color-mix(in srgb,var(--rarity) 22%,transparent),transparent 55%),linear-gradient(150deg,#172a49,#070d1c 72%);}
+.owned-card:before{content:"✦  STARWARD SIGNAL  ✦";display:block;font:500 .59rem "Chakra Petch",sans-serif;letter-spacing:.18em;color:var(--rarity);border-bottom:1px solid color-mix(in srgb,var(--rarity) 45%,transparent);padding-bottom:8px}
+.owned-card:after{content:"";position:absolute;top:0;bottom:0;left:-40%;width:25%;background:linear-gradient(90deg,transparent,#fff2,transparent);transform:skewX(-18deg);animation:cardShimmer 8s ease-in-out infinite;pointer-events:none}
+.owned-card h3{margin:0;padding:0;border:0;color:var(--rarity);font-size:1.02rem}
+.owned-card[aria-pressed="true"]{transform:translateY(-4px);outline:2px solid var(--rarity)!important;box-shadow:0 0 28px color-mix(in srgb,var(--rarity) 35%,transparent)}
+.card-collection{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
+@media(max-width:390px){.card-collection{grid-template-columns:1fr}.owned-card{min-height:170px}}
+.card-icon{font-size:1.8rem;filter:drop-shadow(0 0 9px var(--rarity));margin:2px 0}
+.perk-chip{display:inline-flex;align-items:center;gap:5px;border:1px solid color-mix(in srgb,var(--crew-accent) 48%,transparent);border-radius:9px;padding:5px 7px;margin:4px 3px 0 0;background:color-mix(in srgb,var(--crew-accent) 9%,transparent);font-size:.75rem}
+.crew-perks{grid-column:1/-1;padding:9px;border:1px solid rgba(100,244,223,.16);border-radius:11px;background:rgba(3,12,28,.55)}
+.story-chapter{position:relative;overflow:hidden;border:1px solid rgba(100,244,223,.22);border-radius:16px;padding:14px;margin:12px 0;background:linear-gradient(145deg,rgba(18,37,68,.96),rgba(5,12,27,.97));}
+.story-chapter.unlocked{border-color:rgba(100,244,223,.52);animation:storyUnlock 5s ease-in-out infinite}
+.story-art{min-height:125px;display:grid;place-items:center;text-align:center;border-radius:12px;margin:10px 0;padding:20px;background:radial-gradient(ellipse at 50% 50%,rgba(100,244,223,.22),transparent 50%),linear-gradient(135deg,#111c3b,#080d1c 65%,#20133b);border:1px solid rgba(100,244,223,.22);color:#bdefff;font:700 .85rem "Chakra Petch",sans-serif;letter-spacing:.13em}
+.story-art .glyph{display:block;font-size:2.5rem;margin-bottom:6px;filter:drop-shadow(0 0 15px #64f4df88)}
+#result-modal{position:fixed;inset:0;z-index:30;background:rgba(1,5,16,.78);backdrop-filter:blur(9px);display:flex;align-items:center;justify-content:center;padding:16px}
+#result-modal[hidden]{display:none}
+.result-panel{width:min(100%,520px);max-height:min(86vh,760px);overflow:auto;border:1px solid rgba(100,244,223,.58);border-radius:20px;padding:18px;background:radial-gradient(ellipse at 100% 0%,rgba(100,244,223,.12),transparent 50%),linear-gradient(145deg,#122443,#070d1d);box-shadow:0 0 50px #0009,0 0 28px #64f4df18;animation:modalIn .24s ease both}
+.result-panel h2{margin:7px 0;color:#f1fbff}
+.result-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:14px 0}
+.result-item{border:1px solid rgba(118,165,219,.28);border-radius:12px;padding:11px;background:rgba(2,10,25,.58)}
+.result-item b{display:block;font:700 1.2rem "Chakra Petch",sans-serif;color:#bdfcf1}
+.result-item span{font-size:.78rem;color:var(--dim)}
+.result-panel .result-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
+.story-locked{opacity:.62;filter:saturate(.55)}
+@media(prefers-reduced-motion:reduce){.crew-card,.crew-portrait:after,.owned-card,.owned-card:after,.story-chapter,.result-panel{animation:none!important}.crew-card,.owned-card{transition:none!important}}
+
+
+/* Living map pass: the chart is animated in-place without replacing its SVG or game state. */
+.map-shell{position:relative;overflow:hidden;border-radius:17px;border:1px solid rgba(100,244,223,.22);background:radial-gradient(ellipse at 50% 42%,rgba(29,83,137,.25),transparent 55%),linear-gradient(145deg,rgba(5,13,30,.96),rgba(10,14,36,.96));box-shadow:inset 0 0 34px rgba(57,164,220,.08),0 10px 30px #0004}
+.map-shell:before{content:"";position:absolute;inset:-50%;pointer-events:none;background:conic-gradient(from 0deg,transparent 0 78%,rgba(100,244,223,.055) 84%,transparent 90%);animation:orbitSpin 48s linear infinite}
+.system-map{position:relative;z-index:1;overflow:visible}.map-route{stroke-dasharray:5 8;animation:routeFlow 9s linear infinite}.map-node .orbit{transform-origin:center;animation:orbitSpin 32s linear infinite}.map-node:nth-of-type(2n) .orbit{animation-direction:reverse;animation-duration:44s}.map-node .core{filter:drop-shadow(0 0 5px currentColor)}.map-node:hover .core{r:9;filter:drop-shadow(0 0 12px #dfffff)}
+
+/* Isolated QA profile and collapsible developer console */
+#devtools-root{margin-top:14px}
+.dev-shell{border:1px solid rgba(183,140,255,.55);border-radius:15px;background:linear-gradient(145deg,rgba(24,18,48,.94),rgba(7,13,29,.97));box-shadow:inset 0 0 24px rgba(183,140,255,.06),0 8px 24px #0003;overflow:hidden}
+.dev-shell summary{cursor:pointer;list-style:none;padding:14px 16px;color:#d9c4ff;font-weight:700;letter-spacing:.06em;display:flex;justify-content:space-between;gap:12px;align-items:center}
+.dev-shell summary::-webkit-details-marker{display:none}.dev-shell summary:after{content:"＋";font-size:1.2rem}.dev-shell[open] summary:after{content:"−"}
+.dev-body{padding:0 14px 15px}.dev-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}.dev-card{border:1px solid rgba(183,140,255,.25);border-radius:11px;padding:12px;background:rgba(3,9,24,.7);min-width:0}.dev-card h3{margin:0 0 8px;color:#d9c4ff;font-size:.96rem}.dev-card p{margin:6px 0}.dev-controls{display:flex;gap:7px;flex-wrap:wrap;align-items:center}.dev-controls input,.dev-controls select{min-width:0;max-width:100%;background:#101b32;color:#f2f5ff;border:1px solid #65548b;border-radius:7px;padding:8px}.dev-controls input{width:100px}.dev-controls button,.dev-shell button{border-color:#66548d;background:#211b3b;color:#eee5ff}.dev-controls button:hover,.dev-shell button:hover{background:#40316a;border-color:#c2a2ff}.dev-warning{border-color:rgba(255,179,107,.45);background:linear-gradient(145deg,rgba(50,32,20,.85),rgba(9,15,30,.96))}.dev-warning h3{color:#ffc88b}.dev-stat{font: .8rem ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;color:#bcebe4;max-height:220px;overflow:auto}.dev-pill{font-size:.7rem;padding:4px 7px;border:1px solid #66548d;border-radius:20px;color:#cdbaff}
+@media(max-width:520px){.dev-controls input{flex:1;width:75px}.dev-body{padding:0 9px 11px}.dev-card{padding:10px}}
+
+</style>
+</head>
+<body>
+<div class="space-nebula" aria-hidden="true"></div><div class="scan-sweep" aria-hidden="true"></div>
+<main>
+<header class="brandbar"><div class="brandlock"><div class="brandmark" aria-hidden="true">✦</div><div><div class="brandname">Starward</div><div class="brandtag">Deep-space operations · Command interface</div></div></div><button id="bell" data-a="nc" aria-label="Notifications">Alerts</button></header>
+<div id="boot-status" role="status" aria-live="polite">Initializing Starward command interface…</div>
+<section class="hud" id="hud"></section>
+<section class="hud" id="nc" hidden></section>
+<section class="hud" id="ev" hidden></section>
+<nav id="nav"></nav>
+<section class="hud" id="view"></section>
+<section class="hud" id="devtools-root" aria-label="Developer tools"></section>
+<div id="toast" hidden role="status"></div>
+<div id="result-modal" hidden role="dialog" aria-modal="true" aria-labelledby="result-title"><section class="result-panel"><div class="map-tag">MISSION RESULTS · SECURE DEBRIEF</div><h2 id="result-title">Results</h2><p id="result-summary" class="dim"></p><div id="result-grid" class="result-grid"></div><div class="result-actions"><button class="go" data-a="closemodal">Continue</button></div></section></div>
+<div class="log" id="log" aria-live="polite"></div>
+</main>
+<script>
+(function starwardErrorGuard(){
+  const status = document.getElementById("boot-status");
+  const view = document.getElementById("view");
+  window.__starwardReady = false;
+  window.__starwardReportError = function(error, where) {
+    const message = error && error.message ? error.message : String(error || "Unknown error");
+    if (status) { status.hidden = false; status.textContent = "Starward startup/runtime issue (" + (where || "JavaScript") + "): " + message.slice(0, 220); }
+    if (!window.__starwardReady && view) {
+      view.innerHTML = '<h2>Command interface protected</h2><p>Starward could not finish starting. Your saved data has not been intentionally reset.</p><p class="dim">Keep this file and report the startup message shown above.</p>';
+    }
+  };
+  window.addEventListener("error", function(event) {
+    if (event.target && event.target !== window) return;
+    window.__starwardReportError(event.error || event.message, "JavaScript");
+  });
+  window.addEventListener("unhandledrejection", function(event) {
+    window.__starwardReportError(event.reason, "async");
+  });
+  if (status) { status.hidden = false; status.textContent = "Interface ready · starting simulation systems…"; }
+})();
+</script>
+<script id="starward-runtime">
+try {
+let DEV_PROFILE = new URLSearchParams(location.search).get("starwardDev") === "1";
+let KEY = DEV_PROFILE ? "starward-devtest-v1" : "starward-v2";
+/*
+STARWARD DESIGN NOTES — ITRTG-inspired principles (adapted, not copied):
+1) Workforce allocation is a meaningful bottleneck: clones should be assignable in bulk,
+   each worker should belong to at most one live project, and paused work should release workers.
+2) Idle progression should continue across sessions with a clear, bounded offline catch-up.
+3) Crew development, long-duration expeditions, resource infrastructure, research, and prestige
+   should reinforce one another instead of becoming isolated menus.
+4) A Jump should communicate its reset/persistence rules and preview its permanent reward before
+   confirmation. Keep Starward's own currencies, fiction, and balance identity.
+*/
+const CL={Miner:{p:1.6,f:1,c:"#e0a458"},Scientist:{p:.9,f:1.2,c:"#7aa2ff"},Explorer:{p:.8,f:1.3,c:"#4de3c4"},Pilot:{p:.6,f:1.6,c:"#ff7a59"},Engineer:{p:1,f:1,c:"#b78cff"}};
+const CK=Object.keys(CL);
+const PERK_PATHS={Miner:[['deep-vein','Deep-Vein Specialist','+12% dungeon resource rewards'],['anomaly-tracker','Anomaly Tracker','Improves rare point-of-interest finds']],Scientist:[['field-analyst','Field Analyst','+15% mastery and XP gains'],['hazard-theorist','Hazard Theorist','Reduces high-risk dungeon penalties']],Explorer:[['cachefinder','Cachefinder','Improves bonus-cache discovery'],['relic-hunter','Relic Hunter','+10% rewards from discovered locations']],Pilot:[['swift-navigator','Swift Navigator','Reduces dungeon duration by 5%'],['safe-passage','Safe Passage','Improves partial-success outcomes']],Engineer:[['salvage-expert','Salvage Expert','+12% dungeon resource rewards'],['team-coordinator','Team Coordinator','Improves mixed-role team synergy']]};
+const MATCH={Miner:0,Scientist:1,Explorer:2,Engineer:3,Pilot:4};
+const EVO=["Recruit","Officer","Veteran","Legend","Ascended"];
+const NAMES=["Vega","Orin","Tala","Kess","Joren","Mira","Dax","Ilya","Nova","Rho","Sable","Teo","Yara","Zed","Aya","Bram"];
+const XP=[{n:"Asteroid belt",d:30,m:2,x:15,w:"Miners"},{n:"Ion storm",d:120,m:5,x:70,w:"Scientists"},{n:"Derelict wreck",d:300,m:14,x:220,w:"Explorers"},{n:"Salvage run",d:90,m:4,x:50,w:"Engineers"},{n:"Patrol sweep",d:200,m:9,x:140,w:"Pilots"}];
+const AN=[{n:"The Sleeper",r:40},{n:"Veil Warden",r:150},{n:"Choir of Pulsars",r:500},{n:"Hollow Titan",r:1500},{n:"The First Signal",r:5000}];
+const TABS=[["bridge","Bridge"],["map","System Map"],["drones","Drones"],["crew","Crew"],["cards","Cards"],["squad","Squad"],["planets","Assets"],["research","Research"],["anc","Ancients"],["story","Story"],["jump","Jump"],["settings","Settings"],["logs","Logs"]];
+const SH=[{k:"slots",n:"Crew quarters",d:"+2 crew slots",max:4,cost:n=>3*Math.pow(2,n)},{k:"abr",n:"Auto-reactor",d:"Reactor upgrades itself when affordable",max:1,cost:()=>8},{k:"exp",n:"Dungeon assignments",d:"Unlocks crew dungeons lasting 1–12 hours",max:1,cost:()=>5},{k:"sqSlots",n:"Expedition bays",d:"+1 simultaneous expedition bay (starts with 2)",max:5,cost:n=>8*Math.pow(2,n)},{k:"sqCrew",n:"Squad berths",d:"+1 crew per expedition, up to 10",max:7,cost:n=>6*Math.pow(2,n)},{k:"col",n:"Colony license",d:"+1 colony slot",max:4,cost:n=>3*Math.pow(2,n)},{k:"all",n:"Fleet command",d:"Adds a Send all button for idle crew",max:1,cost:()=>4},{k:"auto",n:"Auto-dispatch",d:"Matching crew leave on missions by themselves",max:1,cost:()=>6},{k:"off",n:"Long-range comms",d:"+4 hours of offline earnings",max:3,cost:n=>4*Math.pow(2,n)},{k:"rank",n:"Ascension protocol",d:"Unlocks rank 5 (level 40)",max:1,cost:()=>15},{k:"rankAll",n:"Fleet ascension",d:"Unlocks Rank Up All on the Crew tab",max:1,cost:()=>20},{k:"card",n:"Wider signal",d:"Distress signals offer 4 cards",max:1,cost:()=>10},{k:"dmInvest",n:"Singularity investment",d:"+1% permanent production per purchase; steeply rising cost",max:100,cost:n=>Math.ceil(20*Math.pow(1.85,n))}];
+const C=[
+{r:0,n:"Tuned coils",d:"+2% earnings until you Jump",f:()=>S.pb+=.02},
+{r:0,n:"Salvage haul",d:"2 minutes of stardust now",f:()=>gain(ips()*120)},
+{r:0,n:"Time skip",d:"Finish all missions and your squad trip now",f:()=>{S.ex.forEach(e=>e.end=0);(S.xes||[]).forEach(x=>{if(!x.ready)x.end=0});(S.droneJobs||[]).forEach(j=>{j.end=0;j.ready=true});(S.infraJobs||[]).forEach(j=>j.end=0);(S.projects||[]).filter(p=>p.status==="active").forEach(p=>p.progress=p.work);if(S.xe&&!S.xes?.length)S.xe.end=0}},
+{r:0,n:"Flux surge",d:"x1.5 earnings for 5 minutes",f:()=>boost(1.5,300)},
+{r:0,n:"Overdrive",d:"Missions run 2x faster for 5 minutes",f:()=>speed(2,300)},{r:0,n:"Squad time chip",d:"Remove 5 minutes from active squad trips",f:()=>{(S.xes||[]).forEach(x=>{if(!x.ready)x.end=Math.max(Date.now(),x.end-300000)})}},
+{r:1,n:"Expedition time fracture",d:"Remove 10 minutes from active squad trips",f:()=>{(S.xes||[]).forEach(x=>{if(!x.ready)x.end=Math.max(Date.now(),x.end-600000)})}},
+{r:1,n:"Ancient schematic",d:"+3% earnings, kept through Jumps",f:()=>S.pk+=.03},
+{r:1,n:"Jackpot",d:"15 minutes of stardust now",f:()=>gain(ips()*900)},
+{r:1,n:"Supernova",d:"x2 earnings for 10 minutes",f:()=>boost(2,600)},
+{r:1,n:"Warp field",d:"Missions run 3x faster for 10 minutes",f:()=>speed(3,600)},{r:1,n:"Expedition extension",d:"Add 10 minutes to active squad trips",f:()=>{(S.xes||[]).forEach(x=>{x.end+=600000;x.dur+=600})}},
+{r:2,n:"Stellar bloom",d:"x3 earnings for 10 minutes",f:()=>boost(3,600)},
+{r:2,n:"Hyperdrive",d:"Missions run 5x faster for 10 minutes",f:()=>speed(5,600)},
+{r:2,n:"Mother lode",d:"1 hour of stardust now",f:()=>gain(ips()*3600)},
+{r:2,n:"Quantum lattice",d:"+5% earnings, kept through Jumps",f:()=>S.pk+=.05},
+{r:3,n:"Singularity",d:"x5 earnings for 15 minutes",f:()=>boost(5,900)},
+{r:3,n:"Dark matter shard",d:"Gain 2 dark matter",f:()=>{S.dm+=2;S.dmT+=2}},
+{r:3,n:"Time collapse",d:"4 hours of stardust now",f:()=>gain(ips()*14400)},
+{r:3,n:"Cosmic blueprint",d:"+10% earnings, kept through Jumps",f:()=>S.pk+=.1}];
+const T=[{n:"Rock",r:"Alloys",b:"mission rewards"},{n:"Ocean",r:"Food",b:"crew XP"},{n:"Ice",r:"Fuel",b:"mission speed"},{n:"Gas",r:"Energy",b:"reactor output"},{n:"Toxic",r:"Exotic matter",b:"dark matter per Jump"}];
+const ST=["Outpost","Settlement","Terraformed","Thriving"];
+const pcap=p=>[10,40,160,640][p.st]*p.sz;
+const pb=p=>.03*(p.st+1)*(.5+.5*p.pop/pcap(p));
+const PB=t=>S.planets.filter(p=>p.t===t).reduce((a,p)=>a+pb(p),0);
+const newP=()=>({t:Math.floor(Math.random()*5),sz:1+Math.floor(Math.random()*3),h:1+Math.floor(Math.random()*3)});
+const TM=[30,60,300,900,1800,3600],TL=["30s","1m","5m","15m","30m","1h"],TF=[1,1.2,2,3,4.5,7];
+const TO=s=>TL.map((l,i)=>`<option value="${i}" ${i===s?"selected":""}>${l}</option>`).join("");
+const XD=[{n:"Nearby sector",d:600,m:30,k:60},{n:"Deep space",d:1200,m:80,k:250},{n:"Galactic rim",d:1800,m:200,k:800}];
+const fresh=()=>({sd:0,run:0,dm:0,dmT:0,jumps:0,reactor:1,crew:[],anc:[],ex:[],sel:0,tab:"bridge",t:Date.now(),rs:Date.now(),up:{slots:0,auto:0,off:0,rank:0,card:0,all:0,col:0,exp:0,abr:0,sqSlots:0,sqCrew:0,dmInvest:0,rankAll:0},sq:[],xe:null,xes:[],planets:[],found:[],res:[0,0,0,0,0],credits:0,bq:1,seen:{},dprev:[],miss:[0,0,0],abr:false,feed:[],logs:[],unread:0,mod:{cool:0,eff:0},ov:0,auto:false,offer:null,pend:0,nextEv:Date.now()+150000,draft:null,pity:0,pb:0,pk:0,boost:null,speed:null,battle:null,alien:0,offlineReport:null,marketRate:5,missionPolicy:"protect",autoDur:2,dmStations:0,dmHubs:0,dmProgress:0,dungeonHours:1,clones:1000,alloys:0,researchData:0,drones:1000,droneSpecialists:0,droneJobs:[],infraJobs:[],droneAuto:false,droneRoute:0,droneSeq:1,projects:[],projectSeq:1,completedResearch:[],researchProd:1,layoutPreference:"auto",storySeen:[],crewDetails:null,expeditionsCompleted:0,resultPopup:null,saveVersion:5});
+function norm(o){const f=fresh();const r=Object.assign(f,o);r.up=Object.assign(fresh().up,o.up||{});r.up.exp=1;r.mod=Object.assign(fresh().mod,o.mod||{});r.logs=Array.isArray(o.logs)?o.logs:(Array.isArray(o.feed)?o.feed.map(x=>({...x,tab:"bridge"})):[]);r.feed=Array.isArray(o.feed)?o.feed:[];r.xes=Array.isArray(o.xes)?o.xes:(o.xe?[o.xe]:[]);if(r.xes.length&&!r.xe)r.xe=r.xes[0];r.res=Array.isArray(o.res)?o.res:[0,0,0,0,0];r.credits=Number(o.credits)||0;r.marketRate=Math.max(5,Number(o.marketRate)||5);r.saveVersion=3;r.autoDur=Number.isFinite(+r.autoDur)?Math.max(0,Math.min(5,+r.autoDur)):2;r.missionPolicy=r.missionPolicy==="free"?"free":"protect";r.xes=r.xes.filter(x=>x&&Array.isArray(x.c));r.xe=r.xes[0]||null;r.dmStations=Math.max(0,Math.min(100,Number(r.dmStations)||0));r.dmHubs=Math.max(0,Math.min(100,Number(r.dmHubs)||0));r.dmProgress=Math.max(0,Number(r.dmProgress)||0);r.dungeonHours=Math.max(1,Math.min(12,Math.floor(Number(r.dungeonHours)||1)));r.storySeen=Array.isArray(o.storySeen)?o.storySeen.filter(Number.isInteger):[];r.expeditionsCompleted=Math.max(0,Math.floor(Number(o.expeditionsCompleted)||0));r.crewDetails=Number.isInteger(o.crewDetails)?o.crewDetails:null;r.crew=Array.isArray(r.crew)?r.crew.filter(c=>c&&CL[c.cls]).map((c,idx)=>({...c,trait:c.trait||(["Adaptive","Resolute","Keen-eyed","Methodical","Unorthodox","Steadfast"][idx%6]),signature:c.signature||((PERK_PATHS[c.cls]||[])[idx%Math.max(1,(PERK_PATHS[c.cls]||[]).length)]||[])[1]||"Untrained",lvl:Math.max(1,Number(c.lvl)||1),xp:Math.max(0,Number(c.xp)||0),legacyStat:Math.max(0,Math.min(.25,Number(c.legacyStat)||0)),mastery:Math.max(0,Number(c.mastery)||0),perkLegacy:Math.max(0,Math.min(.2,Number(c.perkLegacy)||0)),perkStage:Math.max(0,Math.min(2,Number(c.perkStage)||0)),perkChoice:typeof c.perkChoice==="string"?c.perkChoice:null,perkChoices:Array.isArray(c.perkChoices)?c.perkChoices.filter(p=>(PERK_PATHS[c.cls]||[]).some(q=>q[0]===p)).slice(0,2):[]})):[];const usedNames=new Map();r.crew.forEach((c,idx)=>{const base=String(c.name||`${c.cls} ${idx+1}`),n=(usedNames.get(base)||0)+1;usedNames.set(base,n);if(n>1)c.name=`${base}-${n}`});r.clones=Math.max(1000,Math.floor(Number(o.clones)||0));r.alloys=Math.max(0,Number(o.alloys)||0);r.researchData=Math.max(0,Number(o.researchData)||0);r.projects=Array.isArray(o.projects)?o.projects.filter(x=>x&&typeof x.id!=="undefined"&&typeof x.key==="string").map(x=>({...x,workers:Array.isArray(x.workers)?x.workers.filter(n=>Number.isInteger(n)&&n>=0&&n<r.clones):[],progress:Math.max(0,Number(x.progress)||0),work:Math.max(1,Number(x.work)||1),status:["done","paused"].includes(x.status)?x.status:"active"})):[];const usedProjectWorkers=new Set();r.projects.forEach(p=>{if(p.status!=="active"){p.workers=[];return}p.workers=p.workers.filter(ci=>{if(usedProjectWorkers.has(ci))return false;usedProjectWorkers.add(ci);return true})});r.projectSeq=Math.max(1,Math.floor(Number(o.projectSeq)||1));r.completedResearch=Array.isArray(o.completedResearch)?[...new Set(o.completedResearch.filter(x=>typeof x==="string"))]:[];r.researchProd=Math.max(1,Number(o.researchProd)||1);r.drones=Math.max(1000,Math.floor(Number(o.drones)||0));r.droneSpecialists=Math.max(0,Math.min(r.drones,Math.floor(Number(o.droneSpecialists)||0)));r.layoutPreference=["auto","portrait","landscape"].includes(o.layoutPreference)?o.layoutPreference:"auto";r.droneJobs=Array.isArray(o.droneJobs)?o.droneJobs.filter(j=>j&&Number.isFinite(+j.id)&&Number.isInteger(+j.drone)&&+j.drone>=0&&+j.drone<r.drones).map(j=>({...j,id:+j.id,drone:+j.drone,drones:Array.isArray(j.drones)?[...new Set(j.drones.map(Number).filter(d=>Number.isInteger(d)&&d>=0&&d<r.drones))]:[+j.drone],count:Math.max(1,Number(j.count)|| (Array.isArray(j.drones)?j.drones.length:1)),end:Math.max(0,+j.end||0),ready:!!j.ready,claimed:!!j.claimed})):[];r.infraJobs=Array.isArray(o.infraJobs)?o.infraJobs.filter(j=>j&&["station","hub"].includes(j.kind)&&Number.isInteger(+j.drone)&&+j.drone>=0&&+j.drone<r.drones).map(j=>({...j,drone:+j.drone,drones:Array.isArray(j.drones)?j.drones.filter(d=>Number.isInteger(d)&&d>=0&&d<r.drones):[+j.drone],workerClones:Array.isArray(j.workerClones)?j.workerClones.filter(c=>Number.isInteger(c)&&c>=0&&c<r.clones):[],cloneCount:Math.max(0,Number(j.cloneCount)||0),count:Math.max(1,Number(j.count)||1),start:Math.max(0,+j.start||0),end:Math.max(0,+j.end||0),cost:Math.max(0,+j.cost||0)})):[];r.droneDispatchCount=Math.max(1,Math.min(r.drones,Math.floor(Number(o.droneDispatchCount)||1)));r.ownedCards=Array.isArray(o.ownedCards)?o.ownedCards.filter(i=>Number.isInteger(i)&&i>=0&&i<C.length):[];r.droneAuto=!!o.droneAuto;r.droneRoute=Math.max(0,Math.min(5,Math.floor(Number(o.droneRoute)||0)));r.droneSelected=Math.max(0,Math.floor(Number(o.droneSelected)||0));r.droneSeq=Math.max(1,Math.floor(Number(o.droneSeq)||1));r.saveVersion=7;return r}
+let resultPopup=null;
+let S=fresh(),io="";
+try{const r=localStorage.getItem(KEY);if(r)S=norm(JSON.parse(r))}catch(e){try{console.warn("Starward save load issue; starting with safe defaults.",e)}catch(_){} }
+const live=b=>b&&b.end>Date.now();
+const mult=()=>(1+S.dmT*.02+S.anc.length*.08+S.pb+S.pk)*(1+.01*(S.up.dmInvest||0))*(live(S.boost)?S.boost.m:1);
+const cp=c=>c.lvl*CL[c.cls].p*(1+c.evo)*(1+(c.legacyStat||0));
+const pw=c=>c.lvl*CL[c.cls].f*(1+c.evo*.8)*(1+(c.legacyStat||0));
+// Economy tuning: 70% of the previous baseline. This slows passive production and
+// income-based mission/card rewards while keeping prices and dark-matter conversion intact.
+const ECONOMY_RATE=1;
+const ips=()=>(S.reactor*0.1*Math.pow(2,Math.floor((S.reactor-1)/25))*(1+PB(3))*(1+.1*S.mod.cool)+S.crew.reduce((a,c)=>a+cp(c),0)*(1+.1*S.mod.eff))*mult()*(S.researchProd||1)*(1+.02*researchCount("dimensional_theory"));
+const WORKFORCE_UNITS_PER_DM=20;
+const workforceCost=qty=>Math.ceil(Math.max(0,Math.floor(Number(qty)||0))/WORKFORCE_UNITS_PER_DM);
+const PROJECTS=[
+ {key:"reactor_tuning",type:"research",name:"Reactor Tuning",tree:"Energy",desc:"Improve Stardust Generator output by 10%.",alloys:4,data:2,work:180,effect:"+10% Stardust production",max:5},
+ {key:"alloy_foundry",type:"construction",name:"Alloy Foundry",tree:"Engineering",desc:"Build a foundry that generates a small steady supply of Alloys.",alloys:0,data:3,work:240,effect:"Unlocks passive Alloy production",max:1},
+ {key:"signal_analysis",type:"research",name:"Signal Analysis",tree:"Research",desc:"Turn mission telemetry into more Research Data.",alloys:3,data:4,work:300,effect:"+15% Research Data from missions",max:3},
+ {key:"drone_firmware",type:"research",name:"Drone Firmware",tree:"Robotics",desc:"Unlock automated drone routes and advanced drone controls.",alloys:8,data:8,work:420,effect:"Unlocks automated drone routes",max:1},
+ {key:"logistics_mesh",type:"research",name:"Logistics Mesh",tree:"Logistics",desc:"Improve coordination of parallel workforce projects.",alloys:10,data:12,work:600,effect:"+10% clone work speed",max:3},
+ {key:"engineering_protocol",type:"research",name:"Engineering Protocols",tree:"Engineering",desc:"Coordinate station maintenance and construction crews.",alloys:14,data:10,work:720,effect:"+5% clone work speed per tier",max:3},
+ {key:"drone_efficiency",type:"research",name:"Drone Efficiency",tree:"Robotics",desc:"Reduce drone route times and improve ordinary cargo yields.",alloys:14,data:14,work:750,effect:"Faster routes and +20% ordinary drone cargo per tier",max:3},
+ {key:"dimensional_theory",type:"research",name:"Dimensional Theory",tree:"Dimensional Science",desc:"Study jump telemetry without unlocking Ancients early.",alloys:12,data:18,work:900,effect:"+2% permanent production per tier",max:3}
+];
+const researchCount=k=>(S.completedResearch||[]).filter(x=>x===k||x.startsWith(k+"#")).length;
+const cloneWorkRate=()=>(1+.1*researchCount("logistics_mesh"))*(1+.05*researchCount("engineering_protocol"));
+const projectByKey=k=>PROJECTS.find(p=>p.key===k);
+const fleet=()=>S.crew.reduce((a,c)=>a+pw(c),0);
+const cap=()=>8+2*S.up.slots;
+const squadSlots=()=>2+(S.up.sqSlots||0);
+const squadCap=()=>Math.min(10,3+(S.up.sqCrew||0));
+const maxEvo=()=>3+S.up.rank;
+const rCost=()=>Math.ceil(3*Math.pow(1.22,S.reactor-1));
+const cCost=()=>Math.ceil(80*Math.pow(2.4,S.crew.length));
+const eCost=c=>400*Math.pow(6,c.evo);
+const jf=()=>Math.min(1,(Date.now()-S.rs)/1800000);
+const jumpCost=()=>3+2*(S.jumps||0);
+const jumpMilestone=()=>S.reactor>=25*((S.jumps||0)+1)||S.anc.length>=(S.jumps||0)+1;
+const jumpReady=()=>jumpMilestone();
+const fmt=n=>{if(n<1000)return n<10?n.toFixed(1):Math.floor(n)+"";const u=["K","M","B","T","Qa","Qi"];let i=-1;while(n>=1000&&i<u.length-1){n/=1000;i++}return n.toFixed(2)+u[i]};
+function compactIds(values){const a=[...new Set((values||[]).map(Number).filter(Number.isInteger))].sort((x,y)=>x-y);if(!a.length)return "none";const ranges=[];let start=a[0],end=a[0];for(let i=1;i<a.length;i++){if(a[i]===end+1){end=a[i]}else{ranges.push([start,end]);start=end=a[i]}}ranges.push([start,end]);const label=ranges.slice(0,8).map(([x,y])=>x===y?String(x+1):`${x+1}–${y+1}`).join(", ");return ranges.length>8?`${label}, +${ranges.length-8} more ranges`:label;}
+const tf=s=>{s=Math.max(0,Math.ceil(s));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")};
+const tip=(l,t)=>`<span class="tip" tabindex="0" data-tip="${t}" title="${t}">${l}</span>`;
+const CT={Miner:"Best stardust income. Matches the Asteroid belt for +50%.",Scientist:"Strong fighter and decent income. Matches the Ion storm for +50%.",Explorer:"Balanced fighter. Matches the Derelict wreck for +50% and finds planets.",Pilot:"Weak income but the strongest fighter. Matches the Patrol sweep for +50%.",Engineer:"Steady income. Matches the Salvage run for +50% and boosts squad power."};
+let tt;document.addEventListener("click",e=>{const x=e.target.closest("[data-tip]"),el=document.getElementById("toast");if(x){el.textContent=x.dataset.tip;el.hidden=false;clearTimeout(tt);tt=setTimeout(()=>{el.hidden=true},5000)}else el.hidden=true});
+const say=(m,tab=S.tab)=>{document.getElementById("log").textContent=m;const e={t:Date.now(),m,tab};S.feed.unshift(e);S.feed.length=Math.min(S.feed.length,100);S.logs.unshift({...e});S.logs.length=Math.min(S.logs.length,1000);S.unread++};
+const rnd=a=>a[Math.floor(Math.random()*a.length)];
+function gain(x){S.sd+=x;S.run+=x}
+function boost(m,s){
+  const now=Date.now(),duration=Math.max(0,s)*1000;
+  if(!live(S.boost)){S.boost={m,end:now+duration};return}
+  const old=S.boost,oldLeft=Math.max(0,old.end-now),strong=Math.max(m,old.m);
+  // Combine equivalent boost potency, rather than granting every new card its full duration.
+  const oldPot=Math.max(0,old.m-1),newPot=Math.max(0,m-1),strongPot=Math.max(0,strong-1);
+  const weighted=strongPot>0?(oldLeft*oldPot+duration*newPot)/strongPot:Math.max(oldLeft,duration);
+  S.boost={m:strong,end:now+Math.min(weighted,3600*1000)};
+}
+function speed(f,s){const now=Date.now();S.speed=live(S.speed)?{f:Math.max(f,S.speed.f),end:S.speed.end+s*1000}:{f,end:now+s*1000}}
+function addXp(c,x){if(!c)return;const perkMult=perkXp(c);c.mastery=(c.mastery||0)+Math.max(0,x*.02*perkMult);c.xp=(Number(c.xp)||0)+x*perkMult*(1+S.dmT*.02)*(1+PB(1));while(c.xp>=c.lvl*20){c.xp-=c.lvl*20;c.lvl++}}
+function hasPerk(c,id){return !!c&&((Array.isArray(c.perkChoices)&&c.perkChoices.includes(id))||c.perkChoice===id)}
+function perkReward(c){const n=["deep-vein","salvage-expert","relic-hunter"].filter(id=>hasPerk(c,id)).length;return 1+.12*n*(1+(c?.perkLegacy||0))}
+function perkXp(c){return hasPerk(c,"field-analyst")?1+.15*(1+(c?.perkLegacy||0)):1}
+function perkDuration(c){return hasPerk(c,"swift-navigator")?1-.05*(1+(c?.perkLegacy||0)):1}
+const busy=i=>S.ex.some(e=>e.c===i)||((S.xes||[]).some(x=>x.c.includes(i)))||(!S.xes?.length&&S.xe&&S.xe.c.includes(i));
+function start(i,k,now,ti){ti=ti|0;S.ex.push({k,c:i,t:ti,start:now,end:now+TM[ti]*1000,total:TM[ti]*1000})}
+function droneCost(){return {alloys:Math.ceil(8*Math.pow(1.65,Math.max(0,S.drones-1))),data:Math.ceil(4*Math.pow(1.45,Math.max(0,S.drones-1)))}}
+function makeDroneJob(drone,node,now,count=1){const ids=Array.isArray(drone)?[...new Set(drone)]:[drone],n=ids.length,specialist=ids.some(d=>d<(S.droneSpecialists||0)),duration=(60+node*25)*(researchCount("drone_firmware")?0.9:1)/Math.min(2.2,1+.22*(n-1));return {id:S.droneSeq++,drone:ids[0],drones:ids,count:n,node,destName:MAP_NODES[node]?.n||`Sector ${node+1}`,specialist,start:now,end:now+duration*1000,ready:false,claimed:false}}
+function droneCargo(job){const n=job.node|0,count=Math.max(1,job.count||job.drones?.length||1),fleetScale=1+.35*Math.sqrt(Math.max(0,count-1)),scale=(1+n*.35)*(1+.2*researchCount("drone_efficiency"))*fleetScale;return {alloys:Math.floor((3+n*2)*scale),data:Math.floor((2+n)*scale),ordinary:Math.floor((2+n*1.5)*scale),rare:job.specialist&&n>=3?Math.max(1,Math.floor((1+Math.floor(n/3))*(1+.35*Math.sqrt(Math.max(0,count-1))))):0}}
+function advance(dt,now){
+  const sf=(live(S.speed)?S.speed.f:1)*(1+PB(2));if(sf>1){S.ex.forEach(e=>e.end-=(sf-1)*dt*1000);(S.xes||[]).forEach(x=>{if(!x.ready)x.end-=(sf-1)*dt*1000})}
+  gain(ips()*dt);
+  if((S.completedResearch||[]).includes("alloy_foundry"))S.alloys=(S.alloys||0)+dt*.025;
+  (S.projects||[]).forEach(p=>{if(p.status!=="active")return;p.workers=[...new Set(p.workers||[])].filter(i=>i>=0&&i<(S.clones||0));if(p.workers.length)p.progress=Math.min(p.work,p.progress+dt*p.workers.length*cloneWorkRate());if(p.progress>=p.work){p.status="done";p.workers=[];const d=projectByKey(p.key);if(d&&d.type==="research"){S.completedResearch=S.completedResearch||[];const n=researchCount(d.key)+1;S.completedResearch.push(d.key+"#"+n);if(d.key==="reactor_tuning")S.researchProd=1+.1*n;if(d.key==="dimensional_theory")S.pk=(S.pk||0)+.02;}else if(p.key==="alloy_foundry")S.completedResearch.push("alloy_foundry");say(`${p.name} completed. ${d?d.effect:"Construction finished."}`,"research");openResults("Technology project complete",`${p.name} has finished its clone-work timer.`,[{label:"Project",value:"Complete"},{label:"Unlock",value:d?d.effect:"Construction finished"},{label:"Workers released",value:"All assigned clones"}]);}});
+  (S.infraJobs||[]).slice().forEach(j=>{if(now>=j.end){if(j.kind==="station")S.dmStations=Math.min(100,(S.dmStations||0)+1);else S.dmHubs=Math.min(100,(S.dmHubs||0)+1);S.infraJobs=S.infraJobs.filter(x=>x!==j);say(`${j.kind==="station"?"Dark Matter Station":"Mining Hub"} construction complete. Permanent output increased.`,"drones");}});
+  // Drone jobs only become claimable when their timer ends; rewards are granted once on collection.
+  (S.droneJobs||[]).forEach(j=>{if(!j.ready&&now>=j.end){j.ready=true;say(`Drone ${j.drone+1} returned from ${j.destName}. Its cargo is ready to recover.`,"drones")}});
+  if(S.droneAuto&&researchCount("drone_firmware")>0){
+    // Catch up every completed automated route across offline time, while guarding against corrupt saves.
+    for(let di=0;di<S.drones;di++){
+      let job=(S.droneJobs||[]).find(j=>(j.drones||[j.drone]).includes(di));if((S.infraJobs||[]).some(j=>(j.drones||[j.drone]).includes(di)))continue;let loops=0;
+      if(!job){job=makeDroneJob(di,(S.droneRoute+di)%MAP_NODES.length,now-dt*1000);S.droneJobs.push(job)}
+      while(job&&job.end<=now&&loops<1000){
+        if(!job.claimed){const cargo=droneCargo(job);S.alloys+=cargo.alloys;S.researchData+=cargo.data;S.res[0]+=cargo.ordinary;if(cargo.rare)S.res[4]+=cargo.rare;S.droneRoute=(S.droneRoute+1)%MAP_NODES.length;job.claimed=true;}
+        const previousEnd=job.end;S.droneJobs=S.droneJobs.filter(j=>j.id!==job.id);job=makeDroneJob(di,(S.droneRoute+di)%MAP_NODES.length,previousEnd);S.droneJobs.push(job);loops++;
+      }
+    }
+    if(dt>10)say("Automated drone routes caught up with elapsed offline time.","drones");
+  }
+  // Dark Matter stations generate slowly; fractional progress is saved across reloads.
+  if(S.dmStations>0||S.dmHubs>0){S.dmProgress=(S.dmProgress||0)+dt*(S.dmStations/21600+S.dmHubs/43200);const earned=Math.floor(S.dmProgress);if(earned>0){S.dm+=earned;S.dmT+=earned;S.dmProgress-=earned;}}
+  S.ex=S.ex.filter(e=>{
+    if(e.end>now)return true;
+    const t=XP[e.k],c=S.crew[e.c];if(!c)return false;
+    const m=MATCH[c.cls]===e.k?1.5:1,ti=e.t|0,D=TM[ti],r=ips()*D*(t.m/t.d)*TF[ti]*m*(1+PB(0));
+    gain(r);S.alloys=(S.alloys||0)+Math.max(1,Math.floor(D/60+1));S.researchData=(S.researchData||0)+Math.max(1,Math.floor(D/90+1))*(1+.15*researchCount("signal_analysis"));addXp(c,D*(t.x/t.d)*TF[ti]*m);if(e.k===2&&Math.random()<Math.min(.5,.3*D/300)&&S.found.length<6)S.found.push(newP());
+    ret(c,t,r,m);
+    openResults("Crew mission debrief",`${c.name} completed ${t.n.toLowerCase()}.`,[{label:"Stardust",value:"+"+fmt(r)},{label:"Alloys",value:"+"+fmt(Math.max(1,Math.floor(D/60+1)))},{label:"Research Data",value:"+"+fmt(Math.max(1,Math.floor(D/90+1)))},{label:"Crew XP",value:"+"+fmt(D*(t.x/t.d)*TF[ti]*m)}]);
+    return false;
+  });
+  S.planets.forEach(p=>{const c=pcap(p);if(p.pop<c)p.pop=Math.min(c,p.pop+(.3+p.pop*.05)*dt);S.res[p.t]+=(.3+p.pop*.02)*p.sz*dt});
+  const xs=(S.xes||[]).length?S.xes:(S.xe?[S.xe]:[]);xs.forEach(x=>{if(!x.ready)beat(now,x)});for(let j=xs.length-1;j>=0;j--)if(xs[j].end<=now)finishX(xs[j]);
+  if(S.abr&&S.up.abr)for(let j=0;j<50&&S.sd>=rCost();j++){S.sd-=rCost();S.reactor++}
+  if(now>=S.nextEv){S.pend=Math.min(3,S.pend+1);S.nextEv=now+(120+Math.random()*90)*1000}
+  if(S.auto&&S.up.auto){const available=S.crew.map((c,i)=>({c,i})).filter(x=>!busy(x.i));let pilotsLeft=available.filter(x=>x.c.cls==="Pilot").length;const reserve=S.missionPolicy==="protect"?Math.max(1,Math.ceil(squadCap()/4)):0;available.forEach(({c,i})=>{if(MATCH[c.cls]===undefined)return;if(c.cls==="Pilot"){if(pilotsLeft<=reserve)return;pilotsLeft--}start(i,MATCH[c.cls],now,S.autoDur??c.dur??2)})}
+  if(S.battle&&now>=S.battle.next){const b=S.battle,a=AN[b.i],dmg=Math.max(1,fleet()*.2);b.hp=Math.max(0,b.hp-dmg);b.hits=(b.hits||0)+1;b.log.unshift(`Volley ${b.hits}: fleet dealt ${fmt(dmg)} damage.`);if(b.hp<=0){S.anc.push(b.i);S.battle=null;S.pb+=.02*(b.i+1);S.dm+=b.i+1;S.dmT+=b.i+1;gain(ips()*60*(b.i+1));say(`${a.n} has fallen. Dark matter and a permanent system bonus recovered.`,"anc")}else{b.hull=Math.max(0,b.hull-Math.max(.2,a.r*.0002));b.log.unshift(`${a.n} retaliated. Hull integrity: ${Math.round(b.hull)}%.`);if(b.hull<=0){S.battle=null;say(`Fleet withdrew from ${a.n}. Regroup before trying again.`,"anc")}b.next=now+2500;b.log=b.log.slice(0,8)}}
+  S.t=now;
+}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+const cnt=(ids,cl)=>ids.filter(i=>S.crew[i]&&S.crew[i].cls===cl).length;
+const away=Math.min(Math.max(0,(Date.now()-S.t)/1000),365*24*3600);
+if(away>5){const before=S.sd,dmBefore=S.dm,p=Math.floor(away/240);advance(away,Date.now());S.pend=Math.min(3,S.pend+p);S.offlineReport={seconds:Math.floor(away),earned:Math.max(0,S.sd-before),darkMatter:Math.max(0,S.dm-dmBefore),signals:p};say(`Welcome back. Your fleet worked ${Math.floor(away/60)} minutes while you were away.`)}
+function draw(){
+  const n=S.up.card?4:3,out=[];let rare=false;
+  for(let j=0;j<n;j++){
+    const r=rollR();
+    out.push(rnd(C.map((c,i)=>i).filter(i=>C[i].r===r&&!out.includes(i))));
+    if(r)rare=true;
+  }
+  const pp=rp();S.dpct=out.map(i=>pp[C[i].r]*100);const hit=[1,2,3].map(r=>out.some(i=>C[i].r===r));S.miss=(S.miss||[0,0,0]).map((v,k)=>hit[k]?0:v+1);S.dprev=out.map(i=>S.seen[i]|0);out.forEach(i=>{S.seen[i]=(S.seen[i]|0)+1});return out;
+}
+const stCost=p=>Math.ceil(40*Math.pow(5,p.st)*p.h);
+const setCost=()=>Math.ceil(500*Math.pow(3,S.planets.length));
+function startX(k){const xs=S.xes||(S.xes=[]);if(xs.length>=squadSlots()||!S.sq.length)return;const dest=Number.isInteger(S.navDest)?S.navDest:null;const profile=dest===null?null:DEST_PROFILES[dest];const base=XD[k],crew=[...new Set(S.sq.filter(i=>Number.isInteger(i)&&S.crew[i]))],hours=Math.max(1,Math.min(12,Number(S.dungeonHours)||1)),durationFactor=hours*6;const d=profile?{...base,n:profile.type,d:Math.round(base.d*durationFactor),m:base.m*profile.reward,k:base.k}:{...base,d:Math.round(base.d*durationFactor)};const pilotFactor=Math.max(.5,1-.2*cnt(crew,"Pilot"))*crew.reduce((f,i)=>f*perkDuration(S.crew[i]),1);const t=3600*hours*pilotFactor*(live(S.speed)?1/S.speed.f:1)*1000;const x={id:Date.now()+Math.random(),k,c:crew,end:Date.now()+t,dur:t/1000,start:Date.now(),beats:mkBeats(crew,d),nb:0,log:[],bonus:0,ready:false,dest,destName:dest===null?null:MAP_NODES[dest].n,destProfile:profile?profile.type:null,rewardMult:profile?profile.reward:1,baseDuration:base.d,dungeonHours:hours};xs.push(x);S.xe=xs[0]||null;S.sq=[];S.navDest=null;say(`Dungeon launched${x.destName?` at ${x.destName}`:""}: ${d.n} · ${hours}h assignment.`,"squad")}
+function finishX(x){if(!x||x.ready)return;const base=XD[x.k],d={...base,d:Math.round(base.d*Math.max(1,Number(x.dungeonHours)||1)*6)},ids=x.c,cr=ids.map(i=>S.crew[i]).filter(Boolean);if(!cr.length){removeX(x);return}const q=Math.min(1,cr.reduce((a,c)=>a+pw(c),0)*(1+.33*cnt(ids,"Engineer"))/d.k),qq=Math.max(.25,q),full=new Set(cr.map(c=>c.cls)).size>=3?1.25:1;const cardMultiplier=live(S.boost)?Math.max(1,S.boost.m):1,baseIncome=ips()/(live(S.boost)?S.boost.m:1);const r=baseIncome*d.d*d.m*(x.rewardMult||1)*(1+.3*cnt(ids,"Miner"))*full*(1+PB(0))*qq*(1+(x.bonus||0))*cr.reduce((m,c)=>m*perkReward(c),1)*cardMultiplier;gain(r);S.alloys=(S.alloys||0)+Math.max(2,Math.floor((x.dungeonHours||1)*4));S.researchData=(S.researchData||0)+Math.max(2,Math.floor((x.dungeonHours||1)*3))*(1+.15*researchCount("signal_analysis"));cr.forEach(c=>addXp(c,d.d/6*(1+.3*cnt(ids,"Scientist"))*qq));let msg=`Squad returned${x.destName?` from ${x.destName}`:""} after ${d.n.toLowerCase()} with ${fmt(r)} stardust${cardMultiplier>1?` (x${cardMultiplier} active earning card applied)`:""}${q<1?" (under-powered, "+Math.round(q*100)+"% payout)":""}.`;if(q>=1){S.pend=Math.min(3,S.pend+1);if(Math.random()<.25){S.dm++;S.dmT++;msg+=" Found 1 dark matter."}}if(Math.random()<.22+.12*cnt(ids,"Explorer")+.08*cr.filter(c=>hasPerk(c,"cachefinder")||hasPerk(c,"anomaly-tracker")).length){msg+=" Found a point-of-interest cache.";if(Math.random()<.25+.08*cr.filter(c=>hasPerk(c,"anomaly-tracker")).length){S.dm++;S.dmT++;msg+=" Recovered 1 Dark Matter."}}if(Math.random()<.22){S.alien=(S.alien||0)+1;msg+=" Alien glyphs recovered."}x.ready=true;x.revealed=false;x.result={r,msg,q};S.expeditionsCompleted=(S.expeditionsCompleted||0)+1;x.log.unshift("Mission complete. Awaiting debrief.");say(`${XD[x.k].n} has returned. Debrief ready for review.`,"squad")}
+function removeX(x){S.xes=(S.xes||[]).filter(y=>y!==x);S.xe=S.xes[0]||null}
+function stopX(x){if(!x||x.ready)return;const frac=Math.max(0,Math.min(1,(Date.now()-x.start)/(x.dur*1000))),factor=Math.max(.05,frac*frac),baseD=XD[x.k],d={...baseD,d:Math.round(baseD.d*Math.max(1,Number(x.dungeonHours)||1)*6)},cr=x.c.map(i=>S.crew[i]).filter(Boolean),base=ips()*d.d*d.m*factor;gain(base);cr.forEach(c=>addXp(c,d.d/6*factor));x.ready=true;x.revealed=false;x.result={r:base,msg:`Expedition aborted at ${Math.round(frac*100)}%: recovered ${fmt(base)} stardust (${Math.round(factor*100)}% salvage).`,q:factor,aborted:true};x.log.unshift("Expedition recalled. Awaiting debrief.");say("Expedition recalled. Debrief ready for review.","squad")}
+function stopMissions(){const now=Date.now();let n=0;S.ex=S.ex.filter(e=>{const c=S.crew[e.c];if(!c)return false;const frac=Math.max(0,Math.min(1,1-(e.end-now)/(e.total||TM[e.t]*1000))),factor=Math.max(.05,frac*frac),t=XP[e.k],m=MATCH[c.cls]===e.k?1.5:1,r=ips()*TM[e.t]*(t.m/t.d)*TF[e.t]*m*factor*(1+PB(0));gain(r);addXp(c,TM[e.t]*(t.x/t.d)*TF[e.t]*m*factor);say(`${c.name} recalled early: ${fmt(r)} stardust recovered (${Math.round(factor*100)}% payout).`,"crew");n++;return false});return n}
+function settle(i){const p=S.found[i];if(!p||S.planets.length>=3+S.up.col||S.sd<setCost())return;S.sd-=setCost();S.found.splice(i,1);S.planets.push({...p,st:0,pop:1})}
+let ncOpen=false;
+let mapSelected=1;
+const MAP_NODES=[{n:"HELIOS PRIME",x:210,y:143,c:"#64f4df",type:"Home system",desc:"A stable blue star anchors the explored corridor. Long-range sensors detect several viable routes.",status:"CHARTED"},{n:"VANTH",x:105,y:88,c:"#83baff",type:"Ice planet",desc:"Frozen crust, buried mineral seams, and intermittent electromagnetic storms.",status:"SCANNED"},{n:"KESTREL BELT",x:330,y:72,c:"#ffbd78",type:"Asteroid field",desc:"Dense salvage field with high mineral yield. Navigational hazards are moderate.",status:"SALVAGE"},{n:"NYX",x:345,y:208,c:"#bb9aff",type:"Rogue world",desc:"A dim violet world with an anomalous signal beneath its surface.",status:"SIGNAL"},{n:"PELAGOS",x:130,y:236,c:"#69c8ff",type:"Ocean world",desc:"Potential colony candidate. Atmospheric scans are incomplete.",status:"UNMAPPED"},{n:"THE VEIL",x:260,y:270,c:"#ff7e93",type:"Anomaly zone",desc:"Distorted sensor returns. Recommend a trained expedition before approach.",status:"DANGER"}];
+const DEST_PROFILES=[
+  {type:"Home system patrol",duration:0.72,reward:0.8,danger:"Low",brief:"Secure nearby lanes and establish a safe operational baseline."},
+  {type:"Cryo-survey",duration:0.9,reward:1.05,danger:"Moderate",brief:"Survey Vanth’s ice shelves and buried mineral seams."},
+  {type:"Salvage expedition",duration:0.82,reward:1.3,danger:"Moderate",brief:"Recover high-value material while navigating dense debris."},
+  {type:"Anomaly investigation",duration:1.18,reward:1.45,danger:"High",brief:"Investigate the signal beneath Nyx’s surface; sensor returns are unreliable."},
+  {type:"Ocean-world reconnaissance",duration:1.05,reward:1.2,danger:"Moderate",brief:"Gather atmospheric and surface data before any colonization decision."},
+  {type:"Deep anomaly expedition",duration:1.45,reward:1.85,danger:"Severe",brief:"Probe the distorted region and recover whatever survives the transit."}
+];
+function rBulk(){const q=S.bq,lim=q==="max"?500:q;let n=0,c=0;while(n<lim){const nc=Math.ceil(3*Math.pow(1.22,S.reactor-1+n));if(q==="max"&&c+nc>S.sd)break;c+=nc;n++}return n?{n,c}:{n:1,c:rCost()}}
+const eta=c=>S.sd>=c?"":" · affordable in "+tf((c-S.sd)/Math.max(ips(),.01));
+const hm=t=>new Date(t).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
+function bridge(){
+  const b=rBulk(),m=25-S.reactor%25,now=Date.now(),pc=S.crew.length>=cap(),ov=S.ov-now,mu=mult();
+  const idle=S.crew.filter((c,i)=>!busy(i)).length,out=S.ex.length;
+  const rp=S.reactor*1.2*Math.pow(2,Math.floor(S.reactor/25))*(1+PB(3))*(1+.1*S.mod.cool)*mu;
+  const cr=S.crew.reduce((a,c)=>a+cp(c),0)*(1+.1*S.mod.eff)*mu;
+  let h=`<div class="row" style="gap:6px">${[1,10,100,"max"].map(q=>`<button style="flex:1" class="${S.bq===q?"on":""}" data-a="bq" data-i="${q}">${q==="max"?"Max":"x"+q}</button>`).join("")}</div>`;
+  h+=`<div class="row"><div style="flex:1"><b>${tip("Reactor level "+S.reactor,"Each reactor level starts at 0.1 Stardust per second. Upgrades become progressively more expensive; output scales at major milestones.")}</b><div class="dim">+${b.n} level${b.n>1?"s":""}${eta(b.c)}</div><div class="bar"><i style="width:${(S.reactor%25)/25*100}%"></i></div><div class="dim">Doubles in ${m} level${m>1?"s":""}</div></div><button class="go" data-a="reactor" ${S.sd<b.c?"disabled":""}>Buy ${fmt(b.c)}</button></div>`;
+  if(S.offer)h+=`<h3>Choose a recruit</h3>`+S.offer.map((o,i)=>`<button class="card" data-a="pick" data-i="${i}"><span class="chip" style="background:${CL[o.cls].c}"></span><b>${o.name}</b> · ${o.cls}<div class="dim">${CT[o.cls]}</div></button>`).join("");
+  else h+=`<div class="row"><div><b>${tip("Recruit crew ("+S.crew.length+"/"+cap()+")","Crew earn stardust, fight, and go on missions. Buy more slots in the Void shop.")}</b><div class="dim">${pc?"Crew quarters full":S.sd<cCost()?"Affordable in "+tf((cCost()-S.sd)/Math.max(ips(),.01)):"Pick one of three candidates"}</div></div><button class="go" data-a="recruit" ${S.sd<cCost()||pc?"disabled":""}>${pc?"Full":"Hire "+fmt(cCost())}</button></div>`;
+  if(S.up.abr)h+=`<div class="row"><div><b>Auto-reactor</b><div class="dim">Upgrades whenever you can afford it</div></div><button class="${S.abr?"on":""}" data-a="abr">${S.abr?"On":"Off"}</button></div>`;
+  h+=`<div class="row"><div><b>${tip("Overcharge","Releases a burst worth 1 minute of income. 5 minute cooldown.")}</b><div class="dim">${fmt(ips()*60)} stardust</div></div><button class="go" data-a="ov" ${ov>0?"disabled":""}>${ov>0?tf(ov/1000):"Fire"}</button></div>`;
+  h+=`<h3>Reactor modules</h3>`+[["cool","Cooling coils","+10% reactor output per level"],["eff","Crew efficiency","+10% crew output per level"]].map(([k,n,d])=>{const lv=S.mod[k],c=Math.ceil(500*Math.pow(3.5,lv));return `<div class="row"><div><b>${n}</b> (${lv}/10)<div class="dim">${d} · resets on Jump</div></div><button data-a="mod" data-i="${k}" ${lv>=10||S.sd<c?"disabled":""}>${lv>=10?"Max":fmt(c)}</button></div>`}).join("");
+  h+=`<h3>Industrial resources</h3><div class="row"><div><b>Alloys</b><div class="dim">${fmt(S.alloys||0)} · construction material</div></div><div><b>Research Data</b><div class="dim">${fmt(S.researchData||0)} · technology telemetry</div></div></div><div class="row"><div class="dim">${idle} idle crew · ${out} missions out · ${S.clones||0} clones · ${S.pend} signals · ${S.planets.length} assets</div><button data-a="tab" data-i="research">Research</button></div>`;
+  h+=`<h3>Income</h3><div class="dim">Reactor ${fmt(rp)}/s · Crew ${fmt(cr)}/s</div><div class="dim">Multiplier x${mu.toFixed(2)}: dark matter +${S.dmT*2}%, ancients +${S.anc.length*25}%, cards +${Math.round((S.pb+S.pk)*100)}%${live(S.boost)?", boost x"+S.boost.m:""}</div>`;
+  h+=`<h3>Recent activity</h3>`+(S.feed.slice(0,5).map(f=>`<div class="dim">${hm(f.t)} · ${f.m}</div>`).join("")||`<p class="dim">Nothing yet.</p>`);
+  return h;
+}
+function ret(c,t,r,m){
+  const f=S.feed[0],now=Date.now(),txt=`${c.name} returned from the ${t.n.toLowerCase()} with ${fmt(r)} stardust${m>1?" (class bonus)":""}.`;
+  document.getElementById("log").textContent=txt;
+  if(f&&f.g&&now-f.t<120000){f.n++;f.s+=r;f.t=now;f.m=`${f.n} missions returned with ${fmt(f.s)} stardust.`;if(!S.unread)S.unread=1}
+  else{S.feed.unshift({t:now,m:txt,g:1,n:1,s:r});S.feed.length=Math.min(S.feed.length,30);S.unread++}
+}
+function mkBeats(ids,d){
+  const cr=ids.map(i=>S.crew[i]).filter(Boolean),nm=()=>cr.length?rnd(cr).name:"The crew";
+  const P=[[`${nm()} spotted a drifting cargo pod near the ${d.n.toLowerCase()}.`,1],["Long-range scans pick up faint signals ahead.",0],[`${nm()} patched a micro-meteor hole in the hull. Close call.`,0],["The ship coasted through a quiet stretch while the squad rested.",0],[`A rogue comet lit up the cockpit as ${nm()} steered around it.`,0],[`${nm()} logged strange readings. The scanners are still arguing.`,0],["An abandoned beacon blinked at the squad, then went dark.",0],[`${nm()} shared rations and stories from the first Jump.`,0],["Salvage drones came back with scrap worth keeping.",1],[`${nm()} traded jokes over the comms. Morale is high.`,0]];
+  const CB={Miner:["tapped a vein of glittering ore on the way.",1],Scientist:["decoded part of an old signal.",0],Explorer:["charted an unnamed moon.",0],Pilot:["threaded the ship through a debris field without a scratch.",0],Engineer:["rerouted power and shaved time off the trip.",0]};
+  cr.forEach(c=>P.push([`${c.name} ${CB[c.cls][0]}`,CB[c.cls][1]]));
+  return P.sort(()=>Math.random()-.5).slice(0,5).map((b,i)=>({p:[.12,.3,.48,.66,.84][i]+(Math.random()-.5)*.06,t:b[0]+(b[1]?" Lucky find! (+8% reward)":""),l:b[1]}));
+}
+function beat(now,x=S.xe){if(!x.beats)return;
+  const p=1-(x.end-now)/(x.dur*1000);
+  while(x.nb<x.beats.length&&p>=x.beats[x.nb].p){const b=x.beats[x.nb++];x.log.push(b.t);if(b.l)x.bonus+=.08;say(b.t)}
+}
+const RP=[.6,.28,.1,.02],RN=["Common","Rare","Epic","Legendary"],RC=["var(--dim)","#4da6ff","#b78cff","#ffb84d"];
+const RB=[0,.25,.6,1.5],fp=v=>v<10?v.toFixed(1):Math.round(v);
+function rp(){const m=S.miss||[0,0,0],p=[0,0,0,0];let s=0;for(let r=1;r<4;r++){p[r]=RP[r]*(1+RB[r]*Math.log(1+(m[r-1]|0)));s+=p[r]}if(s>.9)for(let r=1;r<4;r++)p[r]*=.9/s;p[0]=1-p[1]-p[2]-p[3];return p}
+function rollR(){
+  const m=S.miss||[0,0,0],p=rp();
+  // Soft pity improves odds continuously; hard pity prevents very long dry streaks.
+  if((m[2]|0)>=29)return 3;
+  if((m[1]|0)>=11){const high=p[2]+p[3];return Math.random()<(high?p[3]/high:.15)?3:2}
+  if((m[0]|0)>=4){const high=p[1]+p[2]+p[3],x=Math.random()*high;let a=0;for(let r=1;r<4;r++){a+=p[r];if(x<a)return r}return 1}
+  let x=Math.random(),a=0;for(let r=0;r<4;r++){a+=p[r];if(x<a)return r}return 0
+}
+function openResults(title,summary,items){resultPopup={title,summary,items};const root=document.getElementById("result-modal");if(!root)return;document.getElementById("result-title").textContent=title;document.getElementById("result-summary").textContent=summary;document.getElementById("result-grid").innerHTML=(items||[]).map(x=>`<div class="result-item"><b>${x.value}</b><span>${x.label}</span></div>`).join("");root.hidden=false}
+function closeResults(){resultPopup=null;const root=document.getElementById("result-modal");if(root)root.hidden=true}
+function act(a,i){
+  const now=Date.now();
+  if(a==="buyworkforce"){const type=String(i||"").split(":")[0],input=document.getElementById("workforce-count-"+type),qty=Math.max(1,Math.floor(Number(input?.value)||20)),cost=workforceCost(qty);if(!["clones","drones"].includes(type)){}else if(S.dm<cost)say(`Need ${cost-S.dm} more Dark Matter for ${qty.toLocaleString()} ${type}.`,type==="clones"?"research":"drones");else{S.dm-=cost;S[type]+=qty;say(`Purchased ${qty.toLocaleString()} ${type} for ${cost} Dark Matter.`,type==="clones"?"research":"drones")}}
+  else if(a==="buydrone"){const c=droneCost();if(S.alloys>=c.alloys&&S.researchData>=c.data){S.alloys-=c.alloys;S.researchData-=c.data;S.drones++;say(`Drone ${S.drones} assembled. Ready for manual dispatch.`,"drones")}}
+  else if(a==="specializedrone"){const costA=12+S.droneSpecialists*8,costD=8+S.droneSpecialists*5;if(S.droneSpecialists<S.drones&&S.alloys>=costA&&S.researchData>=costD){S.alloys-=costA;S.researchData-=costD;S.droneSpecialists++;say(`Drone ${S.droneSpecialists} upgraded for rare-deposit recovery.`,"drones")}}
+  else if(a==="dispatchdrone"){const node=+i,busySet=new Set([...(S.droneJobs||[]).flatMap(j=>Array.isArray(j.drones)?j.drones:[j.drone]),...(S.infraJobs||[]).flatMap(j=>j.drones||[j.drone])]),available=Array.from({length:S.drones},(_,d)=>d).filter(d=>!busySet.has(d)),count=Math.max(1,Math.min(available.length,Number(S.droneDispatchCount)||1));if(Number.isInteger(node)&&node>=0&&node<MAP_NODES.length&&available.length){const ids=available.slice(0,count);S.droneJobs.push(makeDroneJob(ids,node,now,count));say(`${ids.length} drone${ids.length===1?"":"s"} dispatched to ${MAP_NODES[node].n}. Cargo scales with fleet size; mission duration is reduced with diminishing returns.`,"drones")}else say("No idle drones are available for this mission.","drones")}
+  else if(a==="canceldrone"){const j=(S.droneJobs||[]).find(x=>x.id===+i&&!x.ready);if(j){S.droneJobs=S.droneJobs.filter(x=>x.id!==j.id);say(`Mission to ${j.destName} cancelled. ${j.count||j.drones?.length||1} drone(s) returned to the idle fleet; no cargo was claimed.`,"drones")}}
+  else if(a==="constructinfra"){const kind=String(i),busyDrones=new Set([...(S.droneJobs||[]).flatMap(j=>j.drones||[j.drone]),...(S.infraJobs||[]).flatMap(j=>j.drones||[j.drone])]),available=Array.from({length:S.drones},(_,d)=>d).filter(d=>!busyDrones.has(d)),busyClones=new Set([...(S.projects||[]).filter(p=>p.status==="active").flatMap(p=>p.workers||[]),...(S.infraJobs||[]).flatMap(j=>j.workerClones||[])]),availableClones=Array.from({length:S.clones},(_,c)=>c).filter(c=>!busyClones.has(c)),qtyInput=document.getElementById("infra-count-"+kind),cloneInput=document.getElementById("infra-clones-"+kind),qty=Math.max(1,Math.min(available.length,Math.floor(Number(qtyInput?.value)||1))),cloneQty=Math.max(0,Math.min(availableClones.length,Math.floor(Number(cloneInput?.value)||0))),ids=available.slice(0,qty),cloneIds=availableClones.slice(0,cloneQty),level=kind==="station"?S.dmStations:S.dmHubs,cost=kind==="station"?Math.ceil(1200*Math.pow(2.4,level)):Math.ceil(2000*Math.pow(2.8,level)),base=kind==="station"?120:180,duration=base/Math.min(4,1+.22*Math.sqrt(Math.max(0,qty-1))+.12*Math.sqrt(cloneQty));if(!["station","hub"].includes(kind)){}else if(!ids.length)say("No idle drones are available for construction.","drones");else if(S.sd<cost)say(`Need ${fmt(cost-S.sd)} more Stardust for this construction contract.`,"drones");else if(level>=100)say("This facility has reached its level cap.","drones");else{S.sd-=cost;S.infraJobs.push({id:S.droneSeq++,kind,drone:ids[0],drones:ids,count:ids.length,workerClones:cloneIds,cloneCount:cloneIds.length,start:now,end:now+duration*1000,cost});say(`${ids.length} drone${ids.length===1?"":"s"} and ${cloneIds.length} clone${cloneIds.length===1?"":"s"} assigned to ${kind==="station"?"Dark Matter Station":"Mining Hub"}. Scaled level timer: ${Math.ceil(duration)} seconds.`,"drones")}}
+  else if(a==="cancelinfra"){const j=(S.infraJobs||[]).find(x=>x.id===+i);if(j){const refund=Math.floor(j.cost*.5);S.sd+=refund;S.infraJobs=S.infraJobs.filter(x=>x!==j);say(`Construction cancelled. Drone ${j.drone+1} returned; ${fmt(refund)} Stardust refunded (50%).`,"drones")}}
+  else if(a==="maxdrones"){const busySet=new Set([...(S.droneJobs||[]).flatMap(j=>Array.isArray(j.drones)?j.drones:[j.drone]),...(S.infraJobs||[]).flatMap(j=>j.drones||[j.drone])]),idle=Array.from({length:S.drones},(_,d)=>d).filter(d=>!busySet.has(d)).length;if(idle>0){S.droneDispatchCount=idle;say(`MAX selected all ${idle.toLocaleString()} idle drones. Deploying will send that quantity to the chosen sector.`,"drones")}else{S.droneDispatchCount=1;say("No idle drones remain to select.","drones")}save();render()}
+  else if(a==="collectdrone"){const job=(S.droneJobs||[]).find(j=>j.id===+i&&j.ready&&!j.claimed);if(job){const c=droneCargo(job);job.claimed=true;S.alloys+=c.alloys;S.researchData+=c.data;S.res[0]+=c.ordinary;if(c.rare)S.res[4]+=c.rare;S.droneJobs=S.droneJobs.filter(j=>j.id!==job.id);S.droneRoute=(S.droneRoute+1)%MAP_NODES.length;openResults("Drone mission debrief",`${(job.drones||[job.drone]).length} drones returned from ${job.destName}.`,[{label:"Alloys",value:"+"+fmt(c.alloys)},{label:"Research Data",value:"+"+fmt(c.data)},{label:"Common materials",value:"+"+fmt(c.ordinary)},...(c.rare?[{label:"Exotic Matter",value:"+"+fmt(c.rare)}]:[])]) ;say(`Drone cargo recovered from ${job.destName}.`,"drones")}}
+  else if(a==="droneauto"){if(researchCount("drone_firmware")>0){S.droneAuto=!S.droneAuto;say(`Automated drone routes ${S.droneAuto?"enabled":"disabled"}.`,"drones")}else say("Complete Drone Firmware research to unlock automated routes.","research")}
+  else if(a==="buyclone"){const cost=workforceCost(1);if(S.dm>=cost){S.dm-=cost;S.clones++;say(`Clone ${S.clones} commissioned.`,"research");}}
+  else if(a==="startproject"){const d=projectByKey(String(i));if(d){const completed=researchCount(d.key),active=S.projects.some(p=>p.key===d.key&&["active","paused"].includes(p.status));if(!active&&completed<d.max&&S.alloys>=d.alloys&&S.researchData>=d.data){S.alloys-=d.alloys;S.researchData-=d.data;S.projects.push({id:S.projectSeq++,key:d.key,name:d.name,type:d.type,progress:0,work:d.work,status:"active",workers:[],started:now});say(`${d.name} started. Assign clones to begin work.`,"research");}}}
+  else if(a==="assignclone"){const [pid,ci]=String(i).split(":").map(Number),p=S.projects.find(x=>x.id===pid&&x.status==="active"),busyClone=S.projects.some(x=>x.status==="active"&&(x.workers||[]).includes(ci));if(p&&ci>=0&&ci<S.clones&&!busyClone){p.workers.push(ci);say(`Clone ${ci+1} assigned to ${p.name}.`,"research");}}
+  else if(a==="assignclones"||a==="assignmaxclones"){const pid=+i,p=S.projects.find(x=>x.id===pid&&x.status==="active"),assigned=new Set(S.projects.filter(x=>x.status==="active").flatMap(x=>x.workers||[])),available=Array.from({length:S.clones},(_,ci)=>ci).filter(ci=>!assigned.has(ci));const select=document.getElementById(`project-workers-${pid}`),requested=Math.max(1,Math.floor(Number(select?.value)||1)),count=a==="assignmaxclones"?available.length:Math.min(available.length,requested),picked=available.slice(0,count);if(p&&picked.length){p.workers=[...new Set([...(p.workers||[]),...picked])];say(`${picked.length} clone${picked.length===1?"":"s"} assigned to ${p.name}; project speed increased${picked.length<requested?` (limited by ${available.length} available)`:""}.`,"research")}else say("No unassigned clones are available. Release clones from another project first.","research")}
+  else if(a==="releaseprojectclones"){const p=S.projects.find(x=>x.id===+i&&x.status==="active");if(p){const n=(p.workers||[]).length;p.workers=[];say(`${n} clone${n===1?"":"s"} released from ${p.name}; progress preserved.`,"research")}}
+  else if(a==="unassignclone"){const [pid,ci]=String(i).split(":").map(Number),p=S.projects.find(x=>x.id===pid&&x.status==="active");if(p){p.workers=(p.workers||[]).filter(n=>n!==ci);say(`Clone ${ci+1} released; project progress is preserved.`,"research");}}
+  else if(a==="pauseproject"){const p=S.projects.find(x=>x.id===+i&&x.status==="active");if(p){p.status="paused";p.workers=[];say(`${p.name} paused. Progress is preserved; spent resources are not refunded.`,"research");}}
+  else if(a==="resumeproject"){const p=S.projects.find(x=>x.id===+i&&x.status==="paused");if(p){p.status="active";p.workers=[];say(`${p.name} resumed with its progress preserved. Assign available clones to continue work.`,"research");}}
+  if(a==="reactor"){const b=rBulk();if(S.sd>=b.c){S.sd-=b.c;S.reactor+=b.n}}
+  else if(a==="recruit"&&S.sd>=cCost()&&S.crew.length<cap()&&!S.offer){S.sd-=cCost();S.offer=[];while(S.offer.length<3){const pool=NAMES.filter(n=>!S.crew.some(c=>c.name===n)&&!S.offer.some(o=>o.name===n));const name=pool.length?rnd(pool):`${rnd(NAMES)}-${S.crew.length+S.offer.length+1}`;if(!S.offer.some(o=>o.name===name))S.offer.push({name,cls:rnd(CK),trait:rnd(["Adaptive","Resolute","Keen-eyed","Methodical","Unorthodox","Steadfast","Curious","Iron-willed"]),signature:"Untrained"})}}
+  else if(a==="pick"&&S.offer){S.crew.push({...S.offer[i],signature:(PERK_PATHS[S.offer[i].cls]||[])[0]?.[1]||"Untrained",lvl:1,xp:0,evo:0,legacyStat:0,mastery:0,perkStage:0,perkChoice:null,perkChoices:[],perkLegacy:0});S.crewDetails=S.crew.length-1;S.offer=null}
+  else if(a==="evolve"){const c=S.crew[i];if(c&&c.evo<maxEvo()&&c.lvl>=10*(c.evo+1)&&S.sd>=eCost(c)){S.sd-=eCost(c);c.evo++}}
+  else if(a==="perk"){const parts=String(i).split(":");const ci=+parts[0],path=parts[1],c=S.crew[ci],paths=c&&PERK_PATHS[c.cls];if(c&&paths&&paths.some(p=>p[0]===path)&&c.perkStage<2&&!(c.perkChoices||[]).includes(path)&&c.mastery>=100*(c.perkStage+1)){c.perkChoices=Array.isArray(c.perkChoices)?c.perkChoices:[];c.perkChoices.push(path);c.perkChoice=path;c.perkStage++;say(`${c.name} evolved the ${paths.find(p=>p[0]===path)[1]} perk.` ,"crew");}}
+  else if(a==="dmstation"){say("Assign an idle drone to build this facility in the Drones tab.","drones")}
+  else if(a==="dmhub"){say("Assign an idle drone to build this facility in the Drones tab.","drones")}
+  else if(a==="go"){if(S.crew[S.sel]&&!busy(S.sel))start(S.sel,i,now)}
+  else if(a==="send"){const c=S.crew[i];if(c&&!busy(i)&&MATCH[c.cls]!==undefined)start(i,MATCH[c.cls],now,c.dur)}
+  else if(a==="sendall"){S.crew.forEach((c,i)=>{if(MATCH[c.cls]!==undefined&&!busy(i))start(i,MATCH[c.cls],now,S.dall)})}
+  else if(a==="stopmissions"){const n=stopMissions();say(`${n} crew mission${n===1?"":"s"} recalled.`,"crew")}
+  else if(a==="stopx"){const x=S.xes[+i];if(x)stopX(x)}
+  else if(a==="stopxs"){let n=0;(S.xes||[]).slice().forEach(x=>{if(!x.ready){stopX(x);n++}});say(`${n} expedition${n===1?"":"s"} recalled. Debriefs are ready in the Squad tab.`,"squad")}
+  else if(a==="rankall"){if(S.up.rankAll){const eligible=S.crew.filter(c=>c.evo<maxEvo()&&c.lvl>=10*(c.evo+1));const total=eligible.reduce((a,c)=>a+eCost(c),0);if(eligible.length&&S.sd>=total){S.sd-=total;eligible.forEach(c=>c.evo++);say(`Ranked up ${eligible.length} crew member${eligible.length===1?"":"s"}.`,"crew")}else say(eligible.length?`Need ${fmt(total)} stardust to rank up all eligible crew.`:"No crew are ready to rank up.","crew")}}
+  else if(a==="readyx"){const x=S.xes[+i];if(x&&x.ready){const r=x.result||{};openResults("Expedition debrief",r.msg||"Expedition report reviewed.",[{label:"Stardust",value:"+"+fmt(r.r||0)},{label:"Squad",value:(x.c||[]).filter(ci=>S.crew[ci]).length+" crew"},{label:"Status",value:r.aborted?"Salvaged":"Successful"},{label:"Bonus",value:Math.round((r.q||1)*100)+"% payout"}]);say(r.msg||"Expedition report claimed.","squad");removeX(x)}}
+  else if(a==="sellres"){const ri=+i,amount=Math.floor(S.res[ri]||0);if(amount>0){const value=amount*(ri===4?3:ri===3?1.5:1);S.res[ri]-=amount;S.credits+=value;say(`Sold ${fmt(amount)} ${T[ri].r} for ${fmt(value)} credits.`,"planets")}}
+  else if(a==="buydust"){const cost=S.marketRate;if(S.dm>=cost){S.dm-=cost;gain(1);S.marketRate=Math.ceil(S.marketRate*1.22);say(`Converted ${cost} DM to 1 stardust. Next price: ${S.marketRate} DM.`,"jump")}}
+  else if(a==="glyph"){const cost=100*((S.alien||0)+1);if(S.credits>=cost){S.credits-=cost;S.alien++;S.pk+=.01;say("Alien research completed: permanent production +1%.","squad")}}
+  else if(a==="dismissoffline"){S.offlineReport=null}
+  else if(a==="auto"){S.auto=!S.auto}
+  else if(a==="fight"){const n=AN[i];if(n&&!S.anc.includes(i)&&fleet()>=n.r&&(i===0||S.anc.includes(i-1))&&!S.battle){S.battle={i:+i,hp:n.r*10,max:n.r*10,hull:100,next:now+1000,hits:0,log:[`Engaging ${n.n}.`]};say(`Engaging ${n.n}.`,"anc")}}
+  else if(a==="buy"){const h=SH.find(x=>x.k===i);if(h&&S.up[i]<h.max&&S.dm>=h.cost(S.up[i])){S.dm-=h.cost(S.up[i]);S.up[i]++}}
+  else if(a==="open"){if(S.pend>0&&!S.draft)S.draft=draw()}
+  else if(a==="cardinspect"){S.cardInspect=+i}
+  else if(a==="crewinspect"){S.crewDetails=S.crewDetails===+i?null:+i;S.tab="crew"}
+  else if(a==="storyread"){S.storySeen=S.storySeen||[];if(!S.storySeen.includes(+i))S.storySeen.push(+i);say("Chapter marked as read.","story")}
+  else if(a==="closemodal"){closeResults()}
+  else if(a==="card"&&S.draft){const cardIndex=S.draft[i],c=C[cardIndex];if(c){S.ownedCards=S.ownedCards||[];if(!S.ownedCards.includes(cardIndex))S.ownedCards.push(cardIndex);c.f();S.draft=null;S.pend--;say(`Chose ${c.n}.`)} }
+  else if(a==="jump"){if(jumpMilestone()){const elapsedSinceJump=Math.max(0,now-(S.rs||now)),jumpRewardScale=Math.min(1,elapsedSinceJump/3600000),crew=S.crew.map(c=>({...c,lvl:1,xp:0,legacyStat:Math.min(.25,(c.legacyStat||0)+.03*jumpRewardScale),perkLegacy:Math.min(.2,(c.perkLegacy||0)+.02*jumpRewardScale)}));const keep={dm:S.dm,dmT:S.dmT,jumps:S.jumps+1,anc:S.anc,up:S.up,pk:S.pk,auto:S.auto,pity:S.pity,pend:S.pend,nextEv:S.nextEv,crew,feed:S.feed,logs:S.logs,unread:S.unread,abr:S.abr,bq:S.bq,seen:S.seen,miss:S.miss,alien:S.alien,marketRate:S.marketRate,dmStations:S.dmStations,dmHubs:S.dmHubs,dmProgress:S.dmProgress,clones:S.clones,drones:S.drones,droneSpecialists:S.droneSpecialists,droneJobs:(S.droneJobs||[]).map(j=>({...j,ready:j.ready||j.end<=now})),infraJobs:S.infraJobs,droneAuto:S.droneAuto,droneRoute:S.droneRoute,droneSelected:S.droneSelected,droneDispatchCount:S.droneDispatchCount,ownedCards:S.ownedCards,droneSeq:S.droneSeq,completedResearch:S.completedResearch,projects:(S.projects||[]).map(p=>({...p,status:p.status==="done"?"done":"paused",workers:[]})),projectSeq:S.projectSeq,researchProd:S.researchProd,storySeen:S.storySeen,expeditionsCompleted:S.expeditionsCompleted,saveVersion:5};S=norm(keep);S.rs=now;S.t=now;S.sd=0;S.reactor=1;S.mod={cool:0,eff:0};S.ex=[];S.xes=[];S.xe=null;S.sq=[];S.planets=[];S.found=[];S.res=[0,0,0,0,0];S.credits=0;S.tab="bridge";say(`Rebirth complete. Dimension ${S.jumps} begins. No Dark Matter was spent; temporary dimension progress was sacrificed. Permanent crew growth, perk evolution, cards, research unlocks, workforce, and ${S.dm} Dark Matter remain.`,"jump");openResults("DIMENSION REBORN",`Dimension ${S.jumps} has begun. Your sacrifice reset temporary progress, not your legacy.`,[{label:"Dark Matter retained",value:fmt(S.dm)},{label:"Permanent crew growth",value:"Preserved"},{label:"Cards & research",value:"Preserved"},{label:"Temporary progress",value:"Reset"}])}else say(`Rebirth unavailable. Reach reactor level ${25*((S.jumps||0)+1)} or defeat ${S.jumps+1} Ancient${S.jumps?"s":""}. No Dark Matter payment is required.`,"jump")}
+  else if(a==="fullreset"){if(window.confirm("COMPLETE STARWARD RESET\n\nThis will permanently erase all Starward progress saved in this browser, including crew, resources, cards, upgrades, expeditions, and jumps. Export a save first if you may want it later.\n\nReset everything and start over?")){try{localStorage.removeItem(KEY)}catch(e){}S=fresh();S.t=now;S.rs=now;S.tab="bridge";io="";try{save()}catch(e){}say("Complete reset finished. Starward is starting from a clean save.","bridge")}}
+  else if(a==="export"){io=btoa(unescape(encodeURIComponent(JSON.stringify(S))));say("Save code ready. Copy it from the box below.")}
+  else if(a==="import"){try{S=norm(JSON.parse(decodeURIComponent(escape(atob(io.trim())))));say("Save imported.")}catch(e){say("That save code is not valid.")}}
+  else if(a==="sq"){S.sq=[...new Set(S.sq.filter(j=>Number.isInteger(j)&&S.crew[j]))];const j=S.sq.indexOf(i);if(j>=0)S.sq.splice(j,1);else if(S.sq.length<squadCap()&&!busy(i))S.sq.push(i)}
+  else if(a==="xgo"){startX(i)}
+  else if(a==="launchdest"){if(Number.isInteger(S.navDest)&&S.sq.length)startX(S.navDest%XD.length);else say("Choose at least one available crew member before launch.","squad")}
+  else if(a==="cleardest"){S.navDest=null;S.sq=[];say("Destination cleared. Select another system on the map.","squad")}
+  else if(a==="settle"){settle(i)}
+  else if(a==="stage"){const p=S.planets[i];if(p&&p.st<3){const c=stCost(p);if(S.res[p.t]>=c){S.res[p.t]-=c;p.st++}}}
+  else if(a==="bq"){S.bq=i}
+  else if(a==="abr"){S.abr=!S.abr}
+  else if(a==="mod"){const lv=S.mod[i];if(lv<10){const c=Math.ceil(500*Math.pow(3.5,lv));if(S.sd>=c){S.sd-=c;S.mod[i]++}}}
+  else if(a==="ov"&&now>=S.ov){const g=ips()*60;gain(g);S.ov=now+300000;say(`Overcharge released ${fmt(g)} stardust.`)}
+  else if(a==="nc"){ncOpen=!ncOpen}
+  else if(a==="ncclear"){S.feed=[]}
+  else if(a==="clearlogs"){S.logs=[];say("Event archive cleared.","logs")}
+  else if(a==="clearlogs"){S.logs=[];say("Event archive cleared.","logs")}
+  else if(a==="mapselect"){mapSelected=+i}
+  else if(a==="mapscan"){say("Long-range scan refreshed. Six signatures remain on the chart.","map");mapSelected=(mapSelected+1)%MAP_NODES.length}
+  else if(a==="mapdest"){const p=MAP_NODES[+i];if(p){S.navDest=+i;S.sq=[];if(S.up.exp){S.tab="squad";say(`Destination locked: ${p.n}. Select your crew and launch the expedition from Squad.`,"squad")}else{S.tab="crew";say(`Destination ${p.n} saved. Unlock Expeditions in the Void shop to deploy a crew.`,"crew")}}}
+  else if(a==="tab"){S.tab=i}
+  render();save();
+}
+function crewPortrait(c,i){const color=CL[c.cls]?.c||"#64f4df",seed=(i*37+String(c.name||"").length*13)%70;const hair=c.cls==="Pilot"?"#1d2036":c.cls==="Scientist"?"#d4e7ff":c.cls==="Miner"?"#3b2b28":c.cls==="Engineer"?"#39234c":"#132d35";return `<div class="crew-portrait" style="--crew-accent:${color}"><svg viewBox="0 0 100 126" role="img" aria-label="${c.name}, ${c.cls} portrait"><defs><linearGradient id="pbg${i}" x1="0" y1="0" x2="1" y2="1"><stop stop-color="${color}" stop-opacity=".32"/><stop offset="1" stop-color="#040916"/></linearGradient><linearGradient id="suit${i}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="${color}"/><stop offset="1" stop-color="#11182b"/></linearGradient></defs><rect width="100" height="126" fill="url(#pbg${i})"/><circle cx="50" cy="45" r="32" fill="none" stroke="${color}" stroke-opacity=".35" stroke-dasharray="3 5"/><path d="M14 126 Q17 88 37 82 L63 82 Q84 90 87 126Z" fill="url(#suit${i})" stroke="${color}" stroke-opacity=".8"/><path d="M38 79 L50 96 L62 79" fill="#d4e8f7"/><ellipse cx="50" cy="49" rx="21" ry="26" fill="#b98267"/><path d="M28 47 Q24 18 51 20 Q77 18 73 48 L67 36 Q48 32 32 41Z" fill="${hair}"/><path d="M31 48 Q28 68 40 76 L37 57Z M69 48 Q72 68 60 76 L63 57Z" fill="${hair}"/><path d="M34 48 Q41 41 47 47 M54 47 Q62 41 67 48" fill="none" stroke="#1b2336" stroke-width="3"/><path d="M44 61 Q50 65 56 61" fill="none" stroke="#6e3940" stroke-width="1.8"/><path d="M20 96 L35 88 L40 104 L28 111Z M80 96 L65 88 L60 104 L72 111Z" fill="#0b1428" stroke="${color}"/><circle cx="50" cy="100" r="5" fill="${color}"/><text x="50" y="119" font-size="8" fill="#f0fbff" text-anchor="middle" letter-spacing="1">${c.cls.toUpperCase()}</text></svg></div>`}
+
+function view(){
+  const t=S.tab,now=Date.now();
+  if(t==="bridge")return bridge();if(t==="bridge_old"){
+    const m=25-S.reactor%25;
+    let h=`<div class="row"><div><b>${tip("Reactor level "+S.reactor,"Each reactor level starts at 0.1 Stardust per second. Upgrades become progressively more expensive; output scales at major milestones.")}</b><div class="dim">Output doubles in ${m} more level${m>1?"s":""}</div></div><button class="go" data-a="reactor" ${S.sd<rCost()?"disabled":""}>Upgrade ${fmt(rCost())}</button></div>`;
+    if(S.offer)h+=`<h3>Choose a recruit</h3>`+S.offer.map((o,i)=>`<button class="card" data-a="pick" data-i="${i}"><span class="chip" style="background:${CL[o.cls].c}"></span><b>${o.name}</b> · ${o.cls}<div class="dim">${MATCH[o.cls]!==undefined?"Best on "+XP[MATCH[o.cls]].n:"Support class"}</div></button>`).join("");
+    else h+=`<div class="row"><div><b>${tip("Recruit crew ("+S.crew.length+"/"+cap()+")","Crew earn stardust, fight, and go on missions. Buy more slots in the Void shop.")}</b><div class="dim">Pick one of three candidates</div></div><button class="go" data-a="recruit" ${S.sd<cCost()||S.crew.length>=cap()?"disabled":""}>${S.crew.length>=cap()?"Full":"Hire "+fmt(cCost())}</button></div>`;
+    return h;
+  }
+  if(t==="map"){
+    const displayCrewName=j=>{const c=S.crew[j];if(!c)return "Unknown crew";const matches=S.crew.filter(z=>z.name===c.name);return matches.length>1?`${c.name} · ${c.cls} #${j+1}`:c.name};
+    const p=MAP_NODES[mapSelected]||MAP_NODES[0];
+    const grid=[];for(let x=35;x<420;x+=32)grid.push(`<line class="map-grid" x1="${x}" y1="25" x2="${x}" y2="315"/>`);for(let y=35;y<330;y+=32)grid.push(`<line class="map-grid" x1="20" y1="${y}" x2="430" y2="${y}"/>`);
+    const routes=[[1,0],[0,2],[0,3],[0,4],[3,5],[2,5]];
+    const routeSvg=routes.map(([a,b])=>`<path class="map-route" d="M ${MAP_NODES[a].x} ${MAP_NODES[a].y} Q ${(MAP_NODES[a].x+MAP_NODES[b].x)/2+((a+b)%2?18:-18)} ${(MAP_NODES[a].y+MAP_NODES[b].y)/2-20} ${MAP_NODES[b].x} ${MAP_NODES[b].y}"/>`).join("");
+    const activeAt=i=>((S.xes||[]).some(x=>!x.ready&&x.dest===i));
+    const activeRoutes=(S.xes||[]).filter(x=>!x.ready&&Number.isInteger(x.dest)).map(x=>{const n=MAP_NODES[x.dest];return n?`<path d="M 210 143 Q ${(210+n.x)/2+15} ${(143+n.y)/2-18} ${n.x} ${n.y}" fill="none" stroke="#ffb36b" stroke-width="2.5" stroke-dasharray="5 5" opacity=".95"/>`:""}).join("");
+    const activePanel=(S.xes||[]).filter(x=>!x.ready&&x.dest===mapSelected).map(x=>{const left=Math.max(0,(x.end-now)/1000),progress=Math.max(0,Math.min(100,100-left/Math.max(1,x.dur)*100)),ids=[...new Set(x.c)].filter(j=>S.crew[j]);return `<div class="expedition-card active"><div class="map-tag">ACTIVE TRANSMISSION · ${x.destProfile||XD[x.k].n}</div><div class="row"><div><b>Expedition vessel en route</b><div class="dim">${ids.length} crew assigned · <span data-countdown-end="${x.end}">${tf(left)}</span> remaining</div></div><b style="color:#ffcf8d">${Math.round(progress)}%</b></div><div class="bar" data-exp-progress="${x.id}" data-start="${x.start}" data-end="${x.end}"><i style="width:${progress}%;background:#ffb36b"></i></div><div class="crew-manifest">${ids.map(j=>`<span>${displayCrewName(j)}</span>`).join("")}</div><div class="dim">Mission profile: ${DEST_PROFILES[mapSelected].type} · ${DEST_PROFILES[mapSelected].danger} risk</div><button data-a="tab" data-i="squad" style="margin-top:10px">Open expedition control</button></div>`}).join("");
+    const nodes=MAP_NODES.map((n,i)=>`<g class="map-node ${i===mapSelected?"selected":""}" data-a="mapselect" data-i="${i}" tabindex="0" role="button" aria-label="Select ${n.n}"><circle class="orbit" cx="${n.x}" cy="${n.y}" r="${i===0?29:22}"/><circle cx="${n.x}" cy="${n.y}" r="${i===0?18:13}" fill="${n.c}" opacity=".08"/><circle cx="${n.x}" cy="${n.y}" r="${i===0?11:8}" fill="${n.c}" opacity=".18"/><circle class="core" cx="${n.x}" cy="${n.y}" r="${i===0?7:5.5}" fill="${n.c}"/><circle cx="${n.x-1.5}" cy="${n.y-1.5}" r="${i===0?2.5:1.8}" fill="#f3ffff"/><circle cx="${n.x+13}" cy="${n.y-7}" r="1.5" fill="#e9fbff" style="animation:mapStarBlink 2.7s ease-in-out infinite;animation-delay:${i*.31}s"/><circle class="orbit" cx="${n.x}" cy="${n.y}" r="${i===0?36:28}" fill="none" stroke="${n.c}" stroke-opacity=".12" stroke-dasharray="1 8"/><g class="moon-orbit" style="transform-origin:${n.x}px ${n.y}px;animation-duration:${9+i*2}s"><circle cx="${n.x+(i%2?22:-22)}" cy="${n.y-3}" r="2.2" fill="#efffff"/><circle cx="${n.x+(i%2?-22:22)}" cy="${n.y+3}" r="1.3" fill="${n.c}"/></g>${activeAt(i)?`<circle class="map-active-ring" cx="${n.x}" cy="${n.y}" r="24"/><text class="map-active-label" x="${n.x}" y="${n.y+31}" text-anchor="middle">EXPEDITION ACTIVE</text>`:""}<text x="${n.x}" y="${n.y+ (i===4?24:-13)}" text-anchor="middle">${n.n}</text></g>`).join("");
+    return `<div class="map-info"><div><div class="map-tag">Live navigation chart</div><h2 style="margin:7px 0 3px">The Helios Corridor</h2><div class="dim">6 signatures charted · planetary discovery is expedition-based</div></div><button data-a="mapscan">⟲ Scan</button></div><div class="map-shell" style="margin-top:14px"><svg class="system-map" viewBox="0 0 450 350" role="img" aria-label="Interactive map of the Helios Corridor"><defs><radialGradient id="sunGlow"><stop stop-color="#e7ffff"/><stop offset=".2" stop-color="#64f4df"/><stop offset="1" stop-color="#64f4df" stop-opacity="0"/></radialGradient></defs>${grid.join("")}<circle cx="210" cy="143" r="48" fill="url(#sunGlow)" opacity=".4"/>${routeSvg}${activeRoutes}<circle cx="210" cy="143" r="20" fill="none" stroke="rgba(100,244,223,.28)" stroke-dasharray="2 5"/><circle cx="210" cy="143" r="32" fill="none" stroke="rgba(100,244,223,.14)" stroke-dasharray="1 8"/>${nodes}<g class="map-ship"><path d="M -5 -4 L 8 0 L -5 4 L -2 0 Z" fill="#efffff" stroke="#64f4df" stroke-width="1"/><circle r="8" fill="#64f4df" opacity=".12"/></g></svg></div><section class="hud" style="margin-top:12px;margin-bottom:0"><div class="map-info"><div><div class="map-tag">${activeAt(mapSelected)?"EXPEDITION IN PROGRESS":p.status}</div><h3 style="margin-top:7px;padding:0;border:0">${p.n}</h3><div class="dim">${p.type}</div></div><div style="font-size:1.7rem;color:${p.c}">✦</div></div><p>${p.desc}</p>${activePanel}<div class="row"><div><b>Navigation confidence</b><div class="bar"><i style="width:${[100,82,73,56,38,21][mapSelected]}%"></i></div><div class="dim">${["100% · home beacon","82% · stable telemetry","73% · debris detected","56% · signal interference","38% · incomplete scan","21% · severe distortion"][mapSelected]}</div></div><button class="go" data-a="mapdest" data-i="${mapSelected}" ${activeAt(mapSelected)?"disabled":""}>${activeAt(mapSelected)?"Expedition active":"Set destination"}</button></div><p class="dim">Amber rings and dashed amber routes mark destinations with active expeditions. Select a marked system to inspect the crew manifest, mission progress, and remaining transit time.</p></section>`;
+  }
+  if(t==="crew"){
+    const top=(S.up.all?`<div class="row"><div><b>Fleet command</b><div class="dim">Send every idle crew member on their matching mission</div></div><div class="col"><select id="dall" aria-label="Mission length for all">${TO(S.dall|0)}</select><button class="go" data-a="sendall">Send all</button></div></div>`:"")+(S.up.auto?`<div class="row"><div><b>Auto-dispatch</b><div class="dim">Choose the idle pilot mission length and whether to reserve pilots for squads.</div></div><button class="${S.auto?"on":""}" data-a="auto">${S.auto?"On":"Off"}</button></div><div class="row"><div class="dim">Auto mission length</div><select id="autodur" aria-label="Auto-dispatch mission length">${TO(S.autoDur??2)}</select></div><div class="row"><div class="dim">Pilot policy</div><select id="autopolicy"><option value="protect" ${(S.missionPolicy||"protect")==="protect"?"selected":""}>Reserve one pilot for squads</option><option value="free" ${S.missionPolicy==="free"?"selected":""}>Use every idle pilot</option></select></div>`:"");
+    if(!S.crew.length)return `<p class="dim">No crew yet. Hire your first crew member on the Bridge.</p>`;
+    return top+(S.up.rankAll?`<div class="row"><div><b>Fleet ascension</b><div class="dim">Rank up every eligible crew member at once.</div></div><button class="go" data-a="rankall" ${S.crew.some(c=>c.evo<maxEvo()&&c.lvl>=10*(c.evo+1))&&S.sd>=S.crew.filter(c=>c.evo<maxEvo()&&c.lvl>=10*(c.evo+1)).reduce((a,c)=>a+eCost(c),0)?"":"disabled"}>Rank up all</button></div>`:"")+`<div class="row"><div><b>Recall all active missions</b><div class="dim">Early returns grant reduced payout based on time invested.</div></div><button data-a="stopmissions" ${S.ex.length?"":"disabled"}>Stop all missions</button></div><div class="crew-deck">`+S.crew.map((c,i)=>{const m=MATCH[c.cls],e=S.ex.find(x=>x.c===i),squad=(S.xes||[]).find(x=>x.c.includes(i)),st=e?`On ${XP[e.k].n} · ${tf((e.end-now)/1000)}`:squad?`On squad expedition · ${XD[squad.k].n}`:"Idle",can=c.evo<maxEvo()&&c.lvl>=10*(c.evo+1),nextMastery=100*((c.perkStage||0)+1),canPerk=(c.perkStage||0)<2&&(c.mastery||0)>=nextMastery,perks=(c.perkChoices||[]).map(id=>(PERK_PATHS[c.cls]||[]).find(p=>p[0]===id)).filter(Boolean);return `<article class="crew-card" style="--crew-accent:${CL[c.cls].c}">${crewPortrait(c,i)}<div><div class="map-tag">${EVO[c.evo]} · ${c.cls}</div><h3>${c.name}</h3><div class="dim">${st}</div><div class="dim">${c.trait||"Adaptive"} · Signature: ${c.signature||"Untrained"}</div><div class="dim">Level ${c.lvl} · Power ${fmt(pw(c))}</div><div class="bar xp"><i style="width:${Math.min(100,c.xp/(c.lvl*20)*100)}%;background:${CL[c.cls].c}"></i></div><div class="dim">${Math.floor(c.xp)}/${c.lvl*20} XP · Mastery ${Math.floor(c.mastery||0)}</div><div class="dim">${fmt(cp(c)*mult())} Stardust/sec</div><div class="dim">${perks.length?perks.map(p=>p[1]).join(" · "):"No evolved perk yet"}</div></div><div class="crew-controls">${m!==undefined?`<button class="go" data-a="send" data-i="${i}" ${busy(i)?"disabled":""}>${busy(i)?"Deployed":"Send on mission"}</button>`:""}${can?`<button data-a="evolve" data-i="${i}">Rank up · ${fmt(eCost(c))}</button>`:""}${canPerk?(PERK_PATHS[c.cls]||[]).filter(p=>!(c.perkChoices||[]).includes(p[0])).map(p=>`<button data-a="perk" data-i="${i}:${p[0]}">Choose ${p[1]}</button>`).join(""):`<button data-a="crewinspect" data-i="${i}">Crew dossier & perks</button>`}</div><div class="crew-perks"><b>Perk management</b><div class="dim">${perks.length?perks.map(p=>`<span class="perk-chip" style="--crew-accent:${CL[c.cls].c}">✧ ${p[1]}: ${p[2]}</span>`).join(""):`No evolved perk yet · Mastery ${Math.floor(c.mastery||0)}/${nextMastery} to next choice`}</div>${canPerk?`<div class="dim">Choose a perk path below. Selection is permanent for this crew member.</div>`:`<div class="dim">${Math.max(0,nextMastery-(c.mastery||0))} mastery to next perk milestone.</div>`}</div>${S.crewDetails===i?`<section class="crew-perks"><div class="map-tag">CREW DOSSIER · ${c.cls.toUpperCase()}</div><p><b>Trait:</b> ${c.trait||"Adaptive"}. <b>Signature specialty:</b> ${c.signature||"Untrained"}.</p><p class="dim">Perk evolution paths are permanent choices unlocked at mastery milestones. Each path has a distinct tactical purpose.</p>${(PERK_PATHS[c.cls]||[]).map(p=>`<div class="row"><div><b>${p[1]}</b><div class="dim">${p[2]}</div></div><span class="dim">${(c.perkChoices||[]).includes(p[0])?"UNLOCKED":(c.mastery||0)>=100*((c.perkStage||0)+1)&&!(c.perkChoices||[]).includes(p[0])?"AVAILABLE":"LOCKED"}</span></div>`).join("")}<button data-a="crewinspect" data-i="${i}">Close dossier</button></section>`:""}</article>`}).join("")+`</div>`;
+  }
+  if(t==="cards"){
+    const owned=[...new Set([...(S.ownedCards||[]),...(S.seenOwned||[])])];
+    const active=live(S.boost),boostName=active?`x${S.boost.m} earnings`:"No timed earning card active";
+    return `<div class="map-tag">COLLECTED SIGNAL ARCHIVE</div><h2>Card Collection</h2><p class="dim">Cards are collected from distress signals. Timed earning cards also apply their active multiplier to squad expedition rewards when the expedition completes; that multiplier is applied once to the claim.</p><section class="hud"><b>${boostName}</b>${active?`<div class="bar"><i style="width:${Math.min(100,(S.boost.end-now)/Math.max(1,S.boost.end-(S.boost.start||now-1))*100)}%"></i></div><div class="dim">${tf((S.boost.end-now)/1000)} remaining</div>`:""}</section><div class="card-collection">`+C.map((c,i)=>{const rarity=RC[c.r],isOwned=owned.includes(i);return `<button class="owned-card" data-a="cardinspect" data-i="${i}" aria-pressed="${S.cardInspect===i}" style="--rarity:${rarity};opacity:${isOwned?1:.55};text-align:left;outline:${S.cardInspect===i?"2px solid #64f4df":"none"}"><div class="map-tag" style="color:${rarity}">${RN[c.r]} · ${isOwned?"DISCOVERED":"UNDISCOVERED"}</div><div class="card-icon">${["◈","✧","⟡","✦"][c.r]||"✦"}</div><h3>${isOwned?c.n:"Unknown signal"}</h3><p class="dim">${isOwned?c.d:"Acquire this card from a distress signal to reveal its effect."}</p>${isOwned?`<div class="dim">${c.r>=1?"Rare+ card":"Common card"}</div>`:""}<div class="dim" style="margin-top:10px">Tap to inspect ↗</div></button>`}).join("")+`</div>${C[S.cardInspect]&&owned.includes(S.cardInspect)?`<section class="hud"><div class="map-tag">CARD INSPECTOR</div><h3>${C[S.cardInspect].n}</h3><p>${C[S.cardInspect].d}</p><div class="dim">Rarity: ${RN[C[S.cardInspect].r]} · This effect triggers when selected from a distress signal; timed effects apply while active.</div></section>`:""}<p class="dim">Owned card history is tracked from this build forward. Cards previously collected before the collection archive existed may not be reconstructible from the old save, but active boosts and permanent bonuses remain intact.</p>`;
+  }
+  if(t==="squad"){
+    const xs=S.xes||[],dest=Number.isInteger(S.navDest)?S.navDest:null,profile=dest===null?null:DEST_PROFILES[dest],node=dest===null?null:MAP_NODES[dest];
+    const displayCrewName=j=>{const c=S.crew[j];if(!c)return "Unknown crew";const matches=S.crew.filter(z=>z.name===c.name);return matches.length>1?`${c.name} · ${c.cls} #${j+1}`:c.name};
+    let h=`<p class="dim">Expedition bays ${xs.length}/${squadSlots()} · up to ${squadCap()} crew per team. Choose a destination on the System Map, assemble a team here, then launch a dedicated expedition.</p>`;
+    if(node&&profile){const base=XD[dest%XD.length],mins=Math.round((S.dungeonHours||1)*60*(1-.2*cnt(S.sq,"Pilot")));h+=`<section class="hud" style="margin:12px 0;border-color:${node.c}"><div class="map-tag">DESTINATION LOCKED · ${profile.danger} RISK</div><h2 style="margin:8px 0 4px">${node.n}</h2><div class="dim">${profile.type} · estimated transit ${tf(mins*60)}</div><p>${profile.brief}</p><div class="row"><div><b>Mission reward index</b><div class="dim">${profile.reward.toFixed(2)}× baseline · crew bonuses apply</div></div><button data-a="cleardest">Clear destination</button></div></section>`}
+    if(xs.some(x=>!x.ready))h+=`<div class="row"><div><b>Recall all active expeditions</b><div class="dim">Each expedition gives reduced salvage based on progress and leaves a debrief to review.</div></div><button data-a="stopxs">Recall all</button></div>`;
+    h+=xs.map((x,i)=>{const l=(x.end-now)/1000,uniqueCrew=[...new Set(x.c)].filter(j=>S.crew[j]),crewNames=uniqueCrew.map(displayCrewName).join(", "),progress=Math.max(0,Math.min(100,100-l/Math.max(1,x.dur)*100)),status=x.ready?`<div class="dim">Report ready${x.revealed&&x.result?" · "+x.result.msg:" · tap Ready to reveal the expedition results"}</div>`:`<div class="bar" data-exp-progress="${x.id}" data-start="${x.start}" data-end="${x.end}" style="height:9px;margin:10px 0"><i style="width:${progress}%;background:linear-gradient(90deg,#64f4df,#ffb36b)"></i></div><div class="dim">${Math.round(progress)}% complete · <span data-countdown-end="${x.end}">${tf(l)}</span> remaining${x.bonus?" · luck +"+Math.round(x.bonus*100)+"% reward":""}</div>`,button=x.ready?`<button class="go" data-a="readyx" data-i="${i}">Ready · review</button>`:`<button data-a="stopx" data-i="${i}">Recall</button>`,logs=(x.log||[]).slice().reverse().map(m=>`<div class="dim" style="padding:4px 0">${m}</div>`).join("");return `<section class="expedition-card ${x.ready?"":"active"}"><div class="map-tag">${x.ready?"MISSION REPORT READY":"LIVE EXPEDITION TRACKING"}</div><div class="row"><div style="flex:1"><b>${x.destName?x.destName+" · ":""}${x.destProfile||XD[x.k].n}</b><div class="dim">${uniqueCrew.length} assigned crew · ${new Set(uniqueCrew.map(j=>S.crew[j]?.cls).filter(Boolean)).size} roles represented</div>${status}</div>${button}</div><div class="crew-manifest">${uniqueCrew.map(j=>`<span>${displayCrewName(j)}</span>`).join("")}</div></section><h3>Ship log</h3>${logs}`}).join("");
+    if(xs.length>=squadSlots())return h+`<p class="dim">All expedition bays are occupied. Review a ready report or wait for a squad to return.</p>`;
+    const ids=S.sq,pwr=ids.reduce((a,i)=>a+(S.crew[i]?pw(S.crew[i]):0),0)*(1+.33*cnt(ids,"Engineer")),available=S.crew.filter((c,i)=>!busy(i)||ids.includes(i)).length;
+    h+=`<h3>Dungeon assignment</h3><div class="row"><div><b>Duration</b><div class="dim">Longer dungeons yield larger total rewards. Crew skills and perks affect the result.</div></div><select id="dungeonhours" aria-label="Dungeon duration" style="max-width:130px">${Array.from({length:12},(_,j)=>`<option value="${j+1}" ${(j+1)===S.dungeonHours?"selected":""}>${j+1} hour${j?"s":""}</option>`).join("")}</select></div><h3>Assemble crew</h3><p class="dim">Select up to ${squadCap()} idle crew. Miners improve salvage, Scientists improve XP, Explorers improve discoveries, Pilots shorten transit, and Engineers increase squad power. Three or more distinct roles earn a synergy bonus.</p>`+(S.crew.length?S.crew.map((c,i)=>`<button class="card ${S.sq.includes(i)?"r1":""}" data-a="sq" data-i="${i}" ${busy(i)&&!S.sq.includes(i)?"disabled":""}><span class="chip" style="background:${CL[c.cls].c}"></span><b>${c.name}</b> · ${c.cls} · power ${fmt(pw(c))} · Lv ${c.lvl}${busy(i)?" · deployed":""}</button>`).join(""):`<p class="dim">Hire crew first.</p>`)+`<div class="row"><div><b>Selected team: ${ids.length}/${squadCap()}</b><div class="dim">Squad power ${fmt(pwr)} · ${new Set(ids.map(i=>S.crew[i]?.cls).filter(Boolean)).size} distinct roles</div></div></div>`;
+    if(node&&profile){const k=dest%XD.length,base=XD[k],mins=Math.round((S.dungeonHours||1)*60*(1-.2*cnt(ids,"Pilot"))),enough=ids.length>0;h+=`<section class="hud" style="margin:12px 0"><div class="map-tag">READY CHECK</div><h3 style="margin-top:8px">Deploy to ${node.n}</h3><div class="dim">${profile.type} · ${profile.danger} risk · ${tf(mins*60)} estimated transit · ${profile.reward.toFixed(2)}× reward index</div><p>${profile.brief}</p><div class="dim">Team synergy ${new Set(ids.map(i=>S.crew[i]?.cls).filter(Boolean)).size>=3?"active (+25% payout)":"not active — select 3 distinct roles for +25% payout"}. Pilot bonus: ${Math.round(cnt(ids,"Pilot")*20)}% faster transit.</div><button class="go" data-a="launchdest" ${enough?"":"disabled"}>Launch Expedition to ${node.n}</button><p class="dim">Launching commits the selected crew until the expedition returns or is recalled. Mission progress and debriefs remain available here.</p></section>`}
+    else {h+=`<p class="dim">No destination selected. Open System Map and tap Set destination to begin a destination-based expedition.</p>`+XD.map((d,k)=>`<div class="row"><div><b>${d.n}</b><div class="dim">${tf(d.d)} · ${d.m}× baseline reward · power target ${d.k}</div></div><button class="go" data-a="xgo" data-i="${k}" ${ids.length?"":"disabled"}>Launch</button></div>`).join("")}
+    h+=`<h3>Alien-language research</h3><div class="dim">Glyphs recovered: ${S.alien||0}. Research costs ${100*((S.alien||0)+1)} credits and grants +1% permanent production.</div><button data-a="glyph" ${S.credits>=100*((S.alien||0)+1)?"":"disabled"}>Decode glyphs</button>`;return h;
+  }
+  if(t==="planets"){
+    const infraSummary=`<section class="hud asset-dashboard"><div class="map-tag">ASSETS & INFRASTRUCTURE</div><h2 style="margin:8px 0">Operations overview</h2><div class="dim">Production, workforce, and development status</div><div class="row"><div><b>Alloy Foundry</b><div class="dim">${researchCount("alloy_foundry")?"Operational · generating Alloys":"Not constructed · Research tab"}</div></div><span class="dim">${researchCount("alloy_foundry")?"ONLINE":"OFFLINE"}</span></div><div class="row"><div><b>Drone fleet</b><div class="dim">${S.drones} drones · ${S.droneSpecialists} specialists · ${(S.droneJobs||[]).length} jobs</div></div><button data-a="tab" data-i="drones">Drone control</button></div><div class="row"><div><b>Research workforce</b><div class="dim">${S.clones} clones · ${S.completedResearch.filter(x=>!x.includes("#")?true:false).length} permanent unlock markers</div></div><button data-a="tab" data-i="research">Research directorate</button></div></section>`;
+    if(!S.planets.length&&S.jumps<2&&S.anc.length<2)return infraSummary+`<section class="expedition-card"><div class="map-tag">PLANETARY SYSTEMS LOCKED</div><h2>Worlds beyond the veil</h2><p>Planetary infrastructure unlocks after two interdimensional jumps or two Ancient victories.</p><div class="bar"><i style="width:${Math.min(100,Math.max(S.jumps/2,S.anc.length/2)*100)}%"></i></div><div class="dim">Progress: ${S.jumps}/2 jumps · ${S.anc.length}/2 Ancient victories</div></section><section class="expedition-card"><b>Available now</b><p class="dim">Manage your workforce, drone fleet, research projects, and resource stockpiles while planetary settlement remains locked.</p><div class="row"><button data-a="tab" data-i="research">Open Research</button><button data-a="tab" data-i="drones">Open Drones</button></div><div class="row"><button data-a="tab" data-i="jump">Dark Matter infrastructure</button><button data-a="tab" data-i="map">System Map</button></div></section>`;
+    const slots=3+S.up.col,rs=T.map((x,i)=>`${x.r} ${fmt(S.res[i])}`).join(" · ");
+    const f=S.found.map((p,i)=>`<div class="row"><div><b>${T[p.t].n} world</b><div class="dim">Size ${p.sz} · ${tip("hostility "+p.h,"Higher hostility makes each development stage cost more.")} · ${T[p.t].r}, boosts ${T[p.t].b}</div></div><button class="go" data-a="settle" data-i="${i}" ${S.sd<setCost()||S.planets.length>=slots?"disabled":""}>Send colonist ${fmt(setCost())}</button></div>`).join("");
+    const pl=S.planets.map((p,i)=>`<div class="row"><div style="flex:1"><b>${T[p.t].n} ${i+1}</b> · ${ST[p.st]}<div class="dim">${tip("Pop "+fmt(p.pop)+"/"+fmt(pcap(p)),"Population grows over time up to a cap that rises with each stage. More people means a bigger bonus.")} · +${(pb(p)*100).toFixed(1)}% ${T[p.t].b}</div><div class="bar"><i style="width:${p.pop/pcap(p)*100}%"></i></div></div><button data-a="stage" data-i="${i}" ${p.st>=3||S.res[p.t]<stCost(p)?"disabled":""}>${p.st>=3?"Thriving":"Develop "+fmt(stCost(p))+" "+T[p.t].r}</button></div>`).join("");
+    return infraSummary+`<p class="dim">${tip("Colonies","Settled planets. Each makes one resource and a permanent bonus.")} ${S.planets.length}/${slots}. They survive Jumps. Discovery rules: crew expeditions can uncover finite points of interest and derelict wrecks; Explorers improve cache discovery. Planetary settlement unlocks after 2 Jumps or 2 Ancient victories, then discovered worlds appear below for settlement.</p><p class="dim">${rs}</p>`+(pl||`<p class="dim">No colonies yet.</p>`)+`<h3>Resource market</h3><p class="dim">Sell planetary resources for credits. Credits fund alien research and survive Jumps.</p><div class="dim">Credits: ${fmt(S.credits||0)}</div>`+T.map((x,i)=>`<div class="row"><div><b>${x.r}</b><div class="dim">Stock: ${fmt(S.res[i]||0)} · rate ${i===4?3:i===3?1.5:1} credits each</div></div><button data-a="sellres" data-i="${i}" ${(S.res[i]||0)>=1?"":"disabled"}>Sell all</button></div>`).join("")+`<h3>Discovered</h3>`+(f||`<p class="dim">Nothing found yet.</p>`);
+  }
+  if(t==="drones"){
+    const cost=droneCost(),busy=new Set([...(S.droneJobs||[]).flatMap(j=>Array.isArray(j.drones)?j.drones:[j.drone]),...(S.infraJobs||[]).flatMap(j=>j.drones||[j.drone])]);
+    const jobs=(S.droneJobs||[]).map(j=>{const c=droneCargo(j),left=Math.max(0,(j.end-now)/1000),pct=j.ready?100:Math.max(0,Math.min(100,100-left/Math.max(1,(j.end-j.start)/1000)*100));return `<section class="expedition-card ${j.ready?"":"active"}"><div class="map-tag">${j.ready?"CARGO READY":"DRONE IN FIELD"} · ${j.specialist?"SPECIALIST":"GENERAL PURPOSE"}</div><div class="row"><div style="flex:1"><b>${(j.drones||[j.drone]).length} drone${(j.drones||[j.drone]).length===1?"":"s"} · ${j.destName}</b><div class="dim">Fleet IDs ${compactIds(j.drones||[j.drone])} · ${(j.drones||[j.drone]).length.toLocaleString()} assigned · ${j.ready?"Returned · collect cargo once":`Returning in <span data-countdown-end="${j.end}">${tf(left)}</span>`}</div><div class="bar" data-drone-progress="${j.id}" data-start="${j.start}" data-end="${j.end}"><i style="width:${pct}%;background:#64f4df"></i></div><div class="dim">Expected: ${c.alloys} Alloys · ${c.data} Research Data · ${c.ordinary} ordinary materials${c.rare?` · ${c.rare} rare Exotic Matter`:""}</div></div>${j.ready?`<button class="go" data-a="collectdrone" data-i="${j.id}">Collect cargo</button>`:`<div class="col"><span class="dim">Working</span><button data-a="canceldrone" data-i="${j.id}">Cancel mission</button></div>`}</div></section>`}).join("");
+    const availableCount=S.drones-busy.size,chosen=Math.max(1,Math.min(availableCount||1,S.droneDispatchCount||1));
+    const infra=(S.infraJobs||[]).map(j=>`<section class="expedition-card active"><div class="row"><div style="flex:1"><b>${j.kind==="station"?"Dark Matter Station":"Mining Hub"} construction</b><div class="dim">${(j.drones||[j.drone]).length} drones + ${(j.workerClones||[]).length} clones assigned · <span data-countdown-end="${j.end}">${tf(Math.max(0,(j.end-now)/1000))}</span> remaining · <span data-infra-label="${j.id}">${Math.round(Math.max(0,Math.min(1,1-(j.end-now)/Math.max(1,j.end-(j.start||now))))*100)}</span>% complete</div><div class="bar" data-infra-progress="${j.id}" data-start="${j.start||now}" data-end="${j.end}"><i style="width:${Math.round(Math.max(0,Math.min(1,1-(j.end-now)/Math.max(1,j.end-(j.start||now))))*100)}%"></i></div></div><button data-a="cancelinfra" data-i="${j.id}">Cancel · 50% refund</button></div></section>`).join("");
+    const nodes=MAP_NODES.map((n,ni)=>{const dur=Math.round((60+ni*25)*(researchCount("drone_firmware")?.9:1)/Math.min(2.2,1+.22*(chosen-1)));return `<section class="expedition-card"><div class="drone-dispatch"><div><b>${n.n}</b><div class="dim">${n.type} · ${ni<2?"Safer, smaller haul":ni<4?"Balanced materials":"Riskier, larger haul"}</div><div class="dim">${dur}s estimated · <b>${chosen.toLocaleString()} / ${Math.max(0,availableCount).toLocaleString()} idle drones selected</b></div></div><input type="number" aria-label="Number of drones for ${n.n}" data-dronecount min="1" max="${Math.max(1,availableCount)}" step="1" value="${chosen}" ${availableCount<1?"disabled":""} inputmode="numeric" style="width:104px;max-width:30vw"><button data-a="maxdrones" data-i="${availableCount}" title="Select all currently idle drones" ${availableCount<1?"disabled":""}>MAX · ${Math.max(0,availableCount).toLocaleString()}</button><button class="go" data-a="dispatchdrone" data-i="${ni}" ${availableCount<1?"disabled":""}>Deploy ${chosen}</button></div></section>`}).join("");
+    return `<div class="map-tag">AUTONOMOUS RESOURCE OPERATIONS</div><h2>Drone Control</h2><p class="dim">You begin with 1,000 drones. Drones are automated workers, separate from the 1,000-clone research workforce and named crew. Dispatch manually at first; each drone can run one route at a time. Cargo is only added when you collect a completed return, preventing duplicate rewards.</p><div class="row"><div><b>Fleet</b><div class="dim">${S.drones.toLocaleString()} drones · ${S.droneSpecialists} specialists · ${busy.size} deployed · ${S.drones-busy.size} idle</div><div class="dim">Bulk purchase: 1 DM buys 20 drones. Cost rounds up; requested units are delivered in full.</div></div><div class="col"><div class="row"><input id="workforce-count-drones" type="number" min="1" step="1" value="500" aria-label="Drone purchase quantity" style="width:110px"><button data-a="buyworkforce" data-i="drones">Buy drones</button></div><div class="dim" id="workforce-cost-drones">500 drones · 25 DM</div><button data-a="specializedrone" ${S.droneSpecialists<S.drones&&S.alloys>=12+S.droneSpecialists*8&&S.researchData>=8+S.droneSpecialists*5?"":"disabled"}>Specialize next drone · ${12+S.droneSpecialists*8} Alloys + ${8+S.droneSpecialists*5} Data</button></div></div><div class="row"><div><b>Automated routes</b><div class="dim">${researchCount("drone_firmware")?"Drone Firmware researched":"Locked behind Drone Firmware research"}</div></div><button class="${S.droneAuto?"on":""}" data-a="droneauto" ${researchCount("drone_firmware")?"":"disabled"}>${S.droneAuto?"Automation on":"Enable automation"}</button></div><h3>Permanent infrastructure construction</h3><p class="dim">Assign multiple drones and clones to construct or upgrade a facility. More workers shorten its level timer with diminishing returns; assigned clones are reserved until completion. The Stardust cost is paid when work begins.</p><div class="row"><div><b>Dark Matter Station · Lv ${S.dmStations}</b><div class="dim">Cost ${fmt(Math.ceil(1200*Math.pow(2.4,S.dmStations)))} Stardust · +1 level when built · assign multiple drones to accelerate timer</div><div class="row"><label>Drones <input id="infra-count-station" type="number" min="1" max="${Math.max(1,S.drones-busy.size)}" value="10" style="width:82px" aria-label="Drones assigned to Dark Matter Station"></label><label>Clones <input id="infra-clones-station" type="number" min="0" max="${S.clones}" value="100" style="width:82px" aria-label="Clones assigned to Dark Matter Station"></label></div></div><button class="go" data-a="constructinfra" data-i="station" ${(S.drones-busy.size)>0&&S.sd>=Math.ceil(1200*Math.pow(2.4,S.dmStations))&&S.dmStations<100?"":"disabled"}>Assign drones · scaled timer</button></div><div class="row"><div><b>Mining Hub · Lv ${S.dmHubs}</b><div class="dim">Cost ${fmt(Math.ceil(2000*Math.pow(2.8,S.dmHubs)))} Stardust · +1 level when built · multiple drones accelerate the timer</div><div class="row"><label>Drones <input id="infra-count-hub" type="number" min="1" max="${Math.max(1,S.drones-busy.size)}" value="10" style="width:82px" aria-label="Drones assigned to Mining Hub"></label><label>Clones <input id="infra-clones-hub" type="number" min="0" max="${S.clones}" value="100" style="width:82px" aria-label="Clones assigned to Mining Hub"></label></div></div><button class="go" data-a="constructinfra" data-i="hub" ${(S.drones-busy.size)>0&&S.sd>=Math.ceil(2000*Math.pow(2.8,S.dmHubs))&&S.dmHubs<100?"":"disabled"}>Assign drones · scaled timer</button></div>${infra}<h3>Active drone missions</h3>${jobs||`<p class="dim">No drones deployed. Choose a fleet size, then deploy it to a sector. MAX selects every idle drone.</p>`}<h3>Dispatch to a sector</h3>${nodes}<p class="dim">Specialists recover bonus Exotic Matter on deeper sectors (Nyx, Pelagos, and The Veil) and can still join ordinary missions. Each specialization upgrades the next drone in the fleet. Fleet scaling uses diminishing returns; mission cancellation returns the drones without paying cargo.</p>`;
+  }
+  if(t==="research"){
+    const active=S.projects.filter(p=>p.status==="active"),paused=S.projects.filter(p=>p.status==="paused"),done=S.projects.filter(p=>p.status==="done"),assigned=new Set([...active.flatMap(p=>p.workers||[]),...(S.infraJobs||[]).flatMap(j=>j.workerClones||[])]);
+    const card=p=>{const pct=Math.min(100,Math.floor(p.progress/p.work*100)),workers=p.workers||[];return `<section class="expedition-card ${p.status==="done"?"":"active"}" style="margin:10px 0"><div class="map-tag">${p.type==="research"?"RESEARCH":"CONSTRUCTION"} · ${p.status.toUpperCase()}</div><div class="row"><div style="flex:1"><b>${p.name}</b><div class="dim" data-research-label="${p.id}" data-work="${p.work}">${fmt(p.progress)} / ${fmt(p.work)} work · ${pct}%</div><div class="bar" data-research-bar="${p.id}" data-work="${p.work}"><i style="width:${pct}%"></i></div><div class="dim">${workers.length} clone${workers.length===1?"":"s"} assigned · ${workers.length?"working":"paused until staffed"}</div></div>${p.status==="active"?`<button data-a="pauseproject" data-i="${p.id}">Pause</button>`:p.status==="paused"?`<button data-a="resumeproject" data-i="${p.id}">Resume</button>`:`<span class="dim">Complete</span>`}</div>${p.status!=="done"?`<div class="col" style="margin-top:8px"><div class="dim">Available clones: ${S.clones-assigned.size} · assign more clones to increase work speed.</div><div class="research-assign"><input type="number" inputmode="numeric" min="1" max="${Math.max(1,S.clones-assigned.size)}" step="1" value="100" aria-label="Number of clones to assign to ${p.name}" id="project-workers-${p.id}" ${S.clones-assigned.size<=0?"disabled":""}><button data-a="assignclones" data-i="${p.id}" ${S.clones-assigned.size>0?"":"disabled"}>Assign quantity</button><button data-a="assignmaxclones" data-i="${p.id}" ${S.clones-assigned.size>0?"":"disabled"}>MAX (${S.clones-assigned.size.toLocaleString()})</button><button data-a="releaseprojectclones" data-i="${p.id}" ${workers.length>0?"":"disabled"}>Release all</button></div><div class="dim">Currently assigned: ${workers.length.toLocaleString()} clone${workers.length===1?"":"s"} (individual clone IDs hidden)</div></div>`:""}</section>`};
+    const catalog=PROJECTS.map(d=>{const n=researchCount(d.key),inProgress=S.projects.some(p=>p.key===d.key&&["active","paused"].includes(p.status)),ok=S.alloys>=d.alloys&&S.researchData>=d.data;return `<div class="row"><div style="flex:1"><b>${d.name}</b><div class="dim">${d.tree} · ${d.desc}</div><div class="dim">${d.alloys} Alloys + ${d.data} Research Data · ${d.work} clone-work · ${d.effect} · ${n}/${d.max}</div></div><button class="go" data-a="startproject" data-i="${d.key}" ${n>=d.max||inProgress||!ok?"disabled":""}>${n>=d.max?"Complete":inProgress?"In progress":ok?"Start project":"Need resources"}</button></div>`}).join("");
+    return `<div class="map-tag">WORKFORCE & TECHNOLOGY</div><h2>Research Directorate</h2><p class="dim">Clones are a separate workforce for research and construction, never named crew. Start with 1,000 clones. Each clone can work on one active project at a time. Pausing a project releases its workers, and resuming it preserves progress but requires staffing again. Bulk assignment uses a quantity field and MAX rather than listing every clone.</p><div class="row"><div><b>Clone workforce</b><div class="dim">${S.clones.toLocaleString()} clones · ${(S.clones-assigned.size).toLocaleString()} unassigned · ${cloneWorkRate().toFixed(2)} work/sec per clone</div><div class="dim">Bulk purchase: 1 DM buys 20 clones. Cost rounds up; requested units are delivered in full.</div></div><div class="col"><div class="row"><input id="workforce-count-clones" type="number" min="1" step="1" value="500" aria-label="Clone purchase quantity" style="width:110px"><button data-a="buyworkforce" data-i="clones">Buy clones</button></div><div class="dim" id="workforce-cost-clones">500 clones · 25 DM</div></div></div><div class="row"><div><b>Stockpile</b><div class="dim">${fmt(S.alloys||0)} Alloys · ${fmt(S.researchData||0)} Research Data</div></div><button data-a="tab" data-i="map">System Map</button></div><h3>Active projects</h3>${active.map(card).join("")||`<p class="dim">No active projects. Start a project below and assign clones to begin work.</p>`}${paused.length?`<h3>Paused projects</h3>${paused.map(card).join("")}`:""}${done.length?`<h3>Completed projects</h3>${done.map(card).join("")}`:""}<h3>Research & construction catalog</h3>${catalog}<p class="dim">Drone Firmware unlocks automated routes. Drones remain separate from clone research and named crew. Automated routes cycle through sectors; completed cargo must still be collected manually to prevent duplicate payouts.</p>`;
+  }
+  if(t==="story"){
+    const chapters=[
+      {title:"Prologue · The First Signal",tag:"FIRST CONTACT",glyph:"✦",req:"Available from the beginning",unlock:true,desc:"A signal arrives from beyond the mapped corridor. The archive is waiting for your own opening chapter.",sections:["STORY TEXT PLACEHOLDER — replace this section with your own opening narrative.","IMAGE SLOT 01 — add your prologue illustration here."]},
+      {title:"Chapter I · The Helios Corridor",tag:"EXPLORATION",glyph:"☼",req:"Unlock your first crew member",unlock:S.crew.length>=1,desc:"The corridor opens as the command crew begins to chart nearby systems.",sections:["STORY TEXT PLACEHOLDER — introduce the first major event.","IMAGE SLOT 02 — crew or star-system illustration."]},
+      {title:"Chapter II · A Fleet Awakens",tag:"FLEET FORMATION",glyph:"⟡",req:"Own at least 3 crew members",unlock:S.crew.length>=3,desc:"More specialists bring new possibilities, new risks, and new voices to the mission.",sections:["STORY TEXT PLACEHOLDER — add your fleet chapter.","IMAGE SLOT 03 — fleet or character scene."]},
+      {title:"Chapter III · Beyond the Veil",tag:"FIRST EXPEDITION",glyph:"◉",req:"Complete an expedition",unlock:(S.expeditionsCompleted||0)>0,desc:"The map is no longer a chart. It is a door, and something on the other side has noticed you.",sections:["STORY TEXT PLACEHOLDER — reveal an anomaly or discovery.","IMAGE SLOT 04 — anomaly / alien-world illustration."]},
+      {title:"Chapter IV · The First Rebirth",tag:"DIMENSIONAL LEGACY",glyph:"⟳",req:"Complete your first Rebirth",unlock:S.jumps>=1,desc:"The dimension falls away. What remains is the part of you the universe could not erase.",sections:["STORY TEXT PLACEHOLDER — describe the first dimensional reset.","IMAGE SLOT 05 — rebirth / dimensional transition illustration."]},
+      {title:"Chapter V · The Ancient Question",tag:"ENDGAME THREAD",glyph:"◇",req:"Defeat an Ancient or reach 2 Rebirths",unlock:S.anc.length>0||S.jumps>=2,desc:"An older intelligence stirs beneath the signal. The next answer may change the purpose of the journey.",sections:["STORY TEXT PLACEHOLDER — write the next reveal.","IMAGE SLOT 06 — Ancient / cosmic-scale illustration."]}
+    ];
+    const unlocked=chapters.filter(c=>c.unlock).length;
+    return `<div class="map-tag">NARRATIVE ARCHIVE · ${unlocked}/${chapters.length} CHAPTERS OPEN</div><h2>Story & Chronicles</h2><p class="dim">A chapter-based narrative archive. Chapters unlock as you play, like a story-led tutorial. The text below is intentionally placeholder content so you can replace it with your own canon; each chapter has clearly marked image slots.</p><div class="bar"><i style="width:${unlocked/chapters.length*100}%"></i></div>`+chapters.map((c,i)=>`<article class="story-chapter ${c.unlock?"unlocked":"story-locked"}"><div class="map-tag">${c.tag} · ${c.unlock?"UNLOCKED":"LOCKED"}</div><h3 style="margin-top:8px;padding:0;border:0">${c.unlock?c.title:"??? · Classified chapter"}</h3><div class="story-art"><div><span class="glyph">${c.unlock?c.glyph:"▧"}</span>${c.unlock?`IMAGE SLOT ${String(i+1).padStart(2,"0")} · YOUR ARTWORK HERE`:"CHAPTER ART SEALED"}</div></div>${c.unlock?`<p>${c.desc}</p>`:`<p class="dim">Unlock condition: ${c.req}</p>`}${c.unlock?`<div class="story-sections">${c.sections.map((sec,j)=>`<section class="expedition-card"><div class="map-tag">${j===0?"NARRATIVE SECTION":"ART / SCENE SLOT"}</div><p>${sec}</p></section>`).join("")}<button data-a="storyread" data-i="${i}">${(S.storySeen||[]).includes(i)?"Revisit chapter":"Mark chapter read"}</button></div>`:`<div class="dim">${c.req}</div>`}</article>`).join("")+`<p class="dim">Authoring note: replace the chapter placeholders and image slots in the <code>chapters</code> array inside the Story view with your own writing and artwork references.</p>`;
+  }
+  if(t==="settings")return `<div class="map-tag">COMMAND PREFERENCES</div><h2>Settings & Save Data</h2><p class="dim">Save key remains <code>starward-v2</code>. Existing crew, resources, cards, and expeditions are preserved while the save gains the new workforce fields.</p><h3>Display orientation</h3><p class="dim">Choose a preferred layout without locking or forcing your device to rotate. The game continues adapting to your actual screen size.</p><div class="row"><label for="layout-preference">Preferred layout</label><select id="layout-preference"><option value="auto" ${S.layoutPreference==="auto"?"selected":""}>Automatic</option><option value="portrait" ${S.layoutPreference==="portrait"?"selected":""}>Portrait layout</option><option value="landscape" ${S.layoutPreference==="landscape"?"selected":""}>Landscape layout</option></select></div><h3>Save backup</h3><div class="row"><div><b>Export / Import</b><div class="dim">Export a backup before major updates or a reset.</div></div><div class="col"><button data-a="export">Export</button><button data-a="import">Import</button></div></div><textarea id="io" rows="3" aria-label="Save code">${io}</textarea><h3 style="color:var(--warn)">Complete browser reset</h3><p class="dim">Erase Starward progress saved in this browser. This cannot be undone; export a backup first if you may want it later.</p><button data-a="fullreset" style="border-color:var(--warn);color:var(--warn)">Reset all Starward progress</button>`;
+  if(t==="anc")return `<p class="dim">Ancients require sufficient fleet power and trained crew. Each volley deals damage; the Ancient retaliates against hull integrity. Victory grants dark matter, a production bonus and a burst of stardust.</p><div class="dim">Fleet power: <b class="num">${fmt(fleet())}</b></div>`+(S.battle?`<h3>Battle: ${AN[S.battle.i].n}</h3><div class="bar"><i style="width:${Math.max(0,S.battle.hp/S.battle.max*100)}%"></i></div><div class="dim">HP ${fmt(S.battle.hp)} / ${fmt(S.battle.max)} · Hull ${Math.round(S.battle.hull)} / 100</div>${(S.battle.log||[]).map(x=>`<div class="dim">${x}</div>`).join("")}`:"")+AN.map((n,i)=>{const d=S.anc.includes(i),o=i===0||S.anc.includes(i-1),req=i===0?1:i===1?2:Math.min(5,i+1),classes=Object.keys(CL).filter(k=>S.crew.some(c=>c.cls===k&&c.lvl>=Math.max(5,n.r/40))).length;return `<div class="row"><div style="flex:1"><b>${n.n}</b><div class="dim">${d?"Defeated":!o?"Locked":`Requires ${fmt(n.r)} power · ${req} trained crew classes · ${classes}/${req} present`}</div></div><button class="go" data-a="fight" data-i="${i}" ${!d&&o&&fleet()>=n.r&&classes>=req&&!S.battle?"":"disabled"}>${d?"Defeated":S.battle&&S.battle.i===i?"In combat":"Engage"}</button></div>`}).join("");
+  if(t==="logs"){const logs=S.logs||[],filter=S.logFilter||"all",tabs=["all",...TABS.map(x=>x[0])];return `<p class="dim">Event archive · ${logs.length}/1000 entries. It is stored in your local save; no separate database is needed. Export a backup for a second copy.</p><div class="row"><select id="logfilter" aria-label="Filter event log">${tabs.map(k=>`<option value="${k}" ${k===filter?"selected":""}>${k==="all"?"All tabs":k[0].toUpperCase()+k.slice(1)}</option>`).join("")}</select><button data-a="clearlogs">Clear archive</button></div>`+logs.filter(x=>filter==="all"||x.tab===filter).slice(0,200).map(x=>`<div class="row"><div class="dim" style="min-width:70px">${new Date(x.t).toLocaleString()}</div><div style="flex:1"><span class="dim">${x.tab||"bridge"}</span><div>${x.m}</div></div></div>`).join("")||`<p class="dim">No matching events yet.</p>`}
+  const milestone=jumpMilestone(),jumpScale=Math.min(1,Math.max(0,(Date.now()-(S.rs||Date.now()))/3600000));
+  return `<p><b>Interdimensional rebirth</b> begins a fresh dimension. Field levels, ordinary resources, planets and dimension-specific assignments reset. Named crew, clone workforce, completed research, project progress, permanent stat growth, perk evolutions, owned card unlocks and Void-shop upgrades persist. In-progress clone projects pause and can resume after the Jump.</p>
+  <p class="dim">Jump milestone: ${milestone?"achieved":`reach reactor level ${25*(S.jumps+1)} or defeat ${S.jumps+1} Ancient${S.jumps?"s":""}`} · Rebirth cost: temporary dimension progress · No Dark Matter payment · Jumps completed: ${S.jumps}</p>
+  <div class="jump-preview"><b>Permanent crew-growth preview</b><div class="dim">Time in this dimension: ${tf((Date.now()-(S.rs||Date.now()))/1000)} · Reward scale: ${Math.round(jumpScale*100)}%</div><div class="dim">If you Jump now, each crew member gains up to +${(3*jumpScale).toFixed(2)} percentage points of permanent field growth and +${(2*jumpScale).toFixed(2)} points of permanent perk legacy, subject to their caps. One hour in the dimension reaches the current full scale.</div><div class="dim">Retained: crew identities/perks, cards, completed research, workforce, Dark Matter balance unchanged, and Void upgrades. Reset: crew field levels/XP, reactor, ordinary Stardust and dimension-specific module levels.</div></div>
+  <button class="go" data-a="jump" ${jumpReady()?"":"disabled"}>${!milestone?"Milestone required":"Begin Rebirth · enter next dimension"}</button>
+  <h3>Dark Matter infrastructure</h3><p class="dim">Infrastructure construction is assigned to idle drones in the Drones tab, not purchased here. Station level: ${S.dmStations} + mining hub level: ${S.dmHubs} · combined production: ${(S.dmStations/6+S.dmHubs/12).toFixed(2)} DM/hour · stored fractional progress: ${Math.round((S.dmProgress||0)*100)}%</p><div class="row"><div><b>Dark Matter station</b><div class="dim">Cost ${fmt(Math.ceil(1200*Math.pow(2.4,S.dmStations)))} stardust · each level adds a slow passive source</div></div><button data-a="tab" data-i="drones">Assign construction drones</button></div>
+  <div class="row"><div><b>Mining hub</b><div class="dim">Level ${S.dmHubs} · cost ${fmt(Math.ceil(2000*Math.pow(2.8,S.dmHubs)))} stardust · slower, steady Dark Matter extraction</div></div><button data-a="tab" data-i="drones">Assign construction drones</button></div>
+  <h3>Void shop · ${S.dm} dark matter</h3><p class="dim">Lifetime Dark Matter (${S.dmT}) gives +2% earnings each. Rebirth never spends your Dark Matter balance.</p>`+SH.map(h=>{const n=S.up[h.k],mx=n>=h.max;return `<div class="row"><div><b>${h.n}</b> (${n}/${h.max})<div class="dim">${h.d}</div></div><button class="go" data-a="buy" data-i="${h.k}" ${mx||S.dm<h.cost(n)?"disabled":""}>${mx?"Owned":h.cost(n)+" DM"}</button></div>`}).join("")+`<h3>Dark matter exchange</h3><p class="dim">Convert dark matter to stardust at an increasingly steep price. Current price: ${S.marketRate} DM for 1 stardust.</p><button data-a="buydust" ${S.dm>=S.marketRate?"":"disabled"}>Buy 1 stardust · ${S.marketRate} DM</button><p class="dim">Manage collected card effects in the dedicated Cards tab.</p><h3>Save backup</h3><div class="row"><button data-a="export">Export</button><button data-a="import">Import</button></div><textarea id="io" rows="3" aria-label="Save code">${io}</textarea><h3 style="color:var(--warn)">Complete browser reset</h3><p class="dim">Erase Starward progress saved in this browser and start a brand-new game. This cannot be undone. It does not clear other websites or your browser history.</p><button data-a="fullreset" style="border-color:var(--warn);color:var(--warn)">Reset all Starward progress</button>`;
+}
+function devProfileUrl(enabled){
+  const u=new URL(location.href);
+  if(enabled)u.searchParams.set("starwardDev","1");else u.searchParams.delete("starwardDev");
+  return u.href;
+}
+function renderDevTools(){
+  const root=document.getElementById("devtools-root");if(!root)return;
+  const wasOpen=!!root.querySelector("details")?.open;
+  if(!DEV_PROFILE){
+    root.innerHTML=`<div class="dev-shell dev-warning"><div class="dev-body" style="padding-top:14px"><h3>Developer Tools · isolated test profile</h3><p class="dim">Switch this running game to an isolated QA save with accelerated testing controls. Your normal <code>starward-v2</code> progress will remain untouched; no new tab or navigation is needed.</p><button type="button" data-dev="openprofile">Open Developer Test Profile</button></div></div>`;
+    return;
+  }
+  const counts={crew:S.crew.length,crewRoles:CK.map(k=>`${k}: ${S.crew.filter(c=>c.cls===k).length}`).join(" · "),cards:(S.ownedCards||[]).length,projects:(S.projects||[]).length,activeProjects:(S.projects||[]).filter(p=>p.status==="active").length,missions:S.ex.length,expeditions:(S.xes||[]).length,droneJobs:(S.droneJobs||[]).length,infraJobs:(S.infraJobs||[]).length,research:(S.completedResearch||[]).length,ancients:(S.anc||[]).length,tab:S.tab};
+  root.innerHTML=`<details class="dev-shell"><summary>DEVELOPER TOOLS <span class="dev-pill">QA PROFILE · SEPARATE SAVE</span></summary><div class="dev-body">
+    <p class="dim">Changes here affect only <code>starward-devtest-v1</code>. The normal game save remains isolated. Use these controls to test progression, live timers, purchases, and UI states quickly.</p>
+    <div class="dev-grid">
+      <section class="dev-card"><h3>Resource editor</h3><div class="dev-controls"><select id="dev-resource"><option value="sd">Stardust</option><option value="dm">Dark Matter</option><option value="alloys">Alloys</option><option value="researchData">Research Data</option><option value="credits">Credits</option><option value="res0">Rock Materials</option><option value="res1">Food</option><option value="res2">Fuel</option><option value="res3">Energy</option><option value="res4">Exotic Matter</option></select><input id="dev-amount" type="number" value="100000" step="any" aria-label="Resource amount"></div><div class="dev-controls" style="margin-top:8px"><button data-dev="resourceadd">Add</button><button data-dev="resourceset">Set</button><button data-dev="resourcestack">Add 1M to all</button></div><div class="dev-controls" style="margin-top:8px"><button data-dev="presetmid">Midgame preset</button><button data-dev="presetend">Endgame preset</button></div></section>
+      <section class="dev-card"><h3>Crew generator</h3><p class="dim">Generate test crew directly into the roster, without recruitment cost or offer popups.</p><div class="dev-controls"><select id="dev-role">${CK.map(k=>`<option value="${k}">${k}</option>`).join("")}</select><input id="dev-crew-count" type="number" min="1" max="100" value="1" aria-label="Crew quantity"><button data-dev="addcrew">Generate crew</button></div><div class="dev-controls" style="margin-top:8px"><button data-dev="crewlevel">Set all crew to level 40</button><button data-dev="clearcrew">Clear crew</button></div></section>
+      <section class="dev-card"><h3>Fleet and facilities</h3><div class="dev-controls"><label for="dev-clones">Clones</label><input id="dev-clones" type="number" min="1000" value="${S.clones}"><button data-dev="setclones">Set</button></div><div class="dev-controls" style="margin-top:8px"><label for="dev-drones">Drones</label><input id="dev-drones" type="number" min="1000" value="${S.drones}"><button data-dev="setdrones">Set</button></div><div class="dev-controls" style="margin-top:8px"><button data-dev="unlockall">Unlock all systems</button><button data-dev="maxupgrades">Max upgrades</button></div></section>
+      <section class="dev-card"><h3>Timers and progress</h3><div class="dev-controls"><button data-dev="sampletimers">Create sample timers</button><button data-dev="finishall">Finish active timers</button><button data-dev="time" data-seconds="60">+1 minute</button><button data-dev="time" data-seconds="3600">+1 hour</button><button data-dev="time" data-seconds="86400">+24 hours</button></div><div class="dev-controls" style="margin-top:8px"><button data-dev="completeprojects">Complete all research / construction</button><button data-dev="grantcards">Grant every card</button></div></section>
+      <section class="dev-card"><h3>Save and diagnostics</h3><div class="dev-controls"><button data-dev="refresh">Refresh interface</button><button data-dev="diagnostics">Refresh diagnostics</button><button data-dev="resettest">Reset test profile</button><button data-dev="normalprofile">Return to normal game</button></div><p class="dim">Current test-state snapshot:</p><div id="dev-diagnostics" class="dev-stat">${JSON.stringify(counts,null,2)}</div></section>
+    </div></div></details>`;
+  const details=root.querySelector("details");if(details)details.open=wasOpen;
+}
+function devCrew(role){
+  const n=S.crew.length+1,base=rnd(NAMES),used=new Set(S.crew.map(c=>c.name));let name=base,k=1;while(used.has(name))name=`${base}-${++k}`;
+  const paths=PERK_PATHS[role]||[];
+  S.crew.push({name,cls:role,trait:rnd(["Adaptive","Resolute","Keen-eyed","Methodical","Unorthodox","Steadfast","Curious","Iron-willed"]),signature:paths[0]?.[1]||"Untrained",lvl:1,xp:0,evo:0,legacyStat:0,mastery:0,perkStage:0,perkChoice:null,perkChoices:[],perkLegacy:0});
+  S.crewDetails=S.crew.length-1;
+}
+function switchDevProfile(toTest){
+  // Persist the currently active profile before changing the key.
+  try{save()}catch(e){}
+  DEV_PROFILE=!!toTest;
+  KEY=DEV_PROFILE?"starward-devtest-v1":"starward-v2";
+  let next=fresh();
+  try{const raw=localStorage.getItem(KEY);if(raw)next=norm(JSON.parse(raw));}
+  catch(e){console.warn("Starward profile load issue; using safe defaults.",e)}
+  S=next;
+  const now=Date.now();S.t=Number(S.t)||now;S.rs=Number(S.rs)||now;last=now;lastBridgePurchaseState=null;resultPopup=null;
+  const toast=document.getElementById("toast");
+  if(toast){toast.textContent=DEV_PROFILE?"Developer test profile active. Normal progress remains in starward-v2.":"Normal game profile restored.";toast.hidden=false;}
+  render();save();renderDevDiagnostics();
+}
+function devAction(action,button){
+  const num=(id,fallback=0)=>{const el=document.getElementById(id),v=Number(el?.value);return Number.isFinite(v)?v:fallback};
+  const resource=document.getElementById("dev-resource")?.value,amount=num("dev-amount",100000),now=Date.now();
+  if(action==="openprofile"){
+    switchDevProfile(true);
+    return;
+  }
+  if(action==="normalprofile"){
+    switchDevProfile(false);
+    return;
+  }
+  if(!DEV_PROFILE)return;
+  if(action==="resourceadd"||action==="resourceset"){
+    const value=Math.max(0,amount),set=action==="resourceset";
+    if(resource==="res0"||resource==="res1"||resource==="res2"||resource==="res3"||resource==="res4"){const ix=+resource.slice(3);S.res[ix]=set?value:S.res[ix]+value}
+    else S[resource]=set?value:Math.max(0,Number(S[resource]||0)+value);
+  }else if(action==="resourcestack"){S.sd+=1000000;S.dm+=1000;S.dmT=Math.max(S.dmT,S.dm);S.alloys+=10000;S.researchData+=10000;S.credits+=100000;S.res=S.res.map(v=>v+10000)}
+  else if(action==="presetmid"){S.sd=1e7;S.dm=250;S.dmT=Math.max(S.dmT,250);S.alloys=1000;S.researchData=1000;S.credits=10000;S.res=S.res.map(()=>1000);S.reactor=Math.max(S.reactor,20)}
+  else if(action==="presetend"){S.sd=1e15;S.dm=100000;S.dmT=Math.max(S.dmT,100000);S.alloys=1e6;S.researchData=1e6;S.credits=1e7;S.res=S.res.map(()=>1e6);S.reactor=100;S.jumps=Math.max(S.jumps,3)}
+  else if(action==="addcrew"){const role=document.getElementById("dev-role")?.value||"Miner",qty=Math.max(1,Math.min(100,Math.floor(num("dev-crew-count",1))));for(let n=0;n<qty;n++)devCrew(role)}
+  else if(action==="crewlevel"){S.crew.forEach(c=>{c.lvl=40;c.xp=0;c.mastery=Math.max(1000,c.mastery||0);c.evo=Math.min(maxEvo(),Math.max(c.evo||0,3))})}
+  else if(action==="clearcrew"){S.crew=[];S.ex=[];S.xes=[];S.xe=null;S.sq=[];S.crewDetails=null}
+  else if(action==="setclones"){S.clones=Math.max(1000,Math.floor(num("dev-clones",1000)));S.projects.forEach(p=>p.workers=(p.workers||[]).filter(i=>i<S.clones))}
+  else if(action==="setdrones"){S.drones=Math.max(1000,Math.floor(num("dev-drones",1000)));S.droneSpecialists=Math.min(S.droneSpecialists,S.drones);S.droneJobs=[];S.infraJobs=[]}
+  else if(action==="unlockall"){
+    Object.keys(S.up).forEach(k=>{const h=SH.find(x=>x.k===k);S.up[k]=h?h.max:1});S.up.exp=1;S.anc=[...AN.keys()];S.ownedCards=C.map((_,i)=>i);S.completedResearch=[];PROJECTS.forEach(p=>{for(let i=0;i<p.max;i++)S.completedResearch.push(i?p.key+"#"+i:p.key)});S.projects=PROJECTS.map(p=>({id:S.projectSeq++,key:p.key,name:p.name,type:p.type,progress:p.work,work:p.work,status:"done",workers:[]}));S.storySeen=Array.from({length:30},(_,i)=>i);S.pend=Math.max(S.pend,1);S.dm=Math.max(S.dm,100000);S.dmT=Math.max(S.dmT,S.dm);S.sd=Math.max(S.sd,1e12);S.alloys=Math.max(S.alloys,1e6);S.researchData=Math.max(S.researchData,1e6);S.credits=Math.max(S.credits,1e6);S.reactor=Math.max(S.reactor,100);S.mod={cool:10,eff:10};S.jumps=Math.max(S.jumps,3);
+  }else if(action==="maxupgrades"){Object.keys(S.up).forEach(k=>{const h=SH.find(x=>x.k===k);S.up[k]=h?h.max:1});S.mod={cool:10,eff:10};S.dm=Math.max(S.dm,1e7);S.sd=Math.max(S.sd,1e15);S.reactor=Math.max(S.reactor,100)}
+  else if(action==="sampletimers"){
+    while(S.crew.length<2)devCrew(S.crew.length===0?"Miner":"Explorer");
+    if(!S.ex.length&&!busy(0))start(0,0,now,0);
+    if(!(S.xes||[]).length){S.up.exp=1;S.sq=[1];S.navDest=0;startX(0)}
+    if(!(S.droneJobs||[]).length&&S.drones>0)S.droneJobs.push(makeDroneJob([0],0,now,1));
+    if(!(S.projects||[]).some(p=>p.status==="active")){const d=PROJECTS.find(p=>p.key==="reactor_tuning");if(d){S.projects.push({id:S.projectSeq++,key:d.key,name:d.name,type:d.type,progress:0,work:d.work,status:"active",workers:[],started:now});}}
+  }else if(action==="finishall"){
+    S.ex.forEach(x=>x.end=now);(S.xes||[]).forEach(x=>{x.end=now;x.ready=false});if(S.xe)S.xe.end=now;(S.droneJobs||[]).forEach(x=>{x.end=now;x.ready=true});(S.infraJobs||[]).forEach(x=>x.end=now);(S.projects||[]).filter(x=>x.status==="active").forEach(x=>x.progress=x.work);advance(1,now+1);
+  }else if(action==="time"){const seconds=Math.max(0,Number(button?.dataset.seconds)||0);advance(seconds,now+seconds*1000);last=now+seconds*1000}
+  else if(action==="completeprojects"){PROJECTS.forEach(p=>{let done=researchCount(p.key);while(done<p.max){S.completedResearch.push(done?p.key+"#"+done:p.key);done++}});S.projects.forEach(p=>{p.progress=p.work;p.status="done";p.workers=[]});S.researchProd=Math.max(S.researchProd,2)}
+  else if(action==="grantcards"){S.ownedCards=C.map((_,i)=>i)}
+  else if(action==="refresh"){save();render();return}
+  else if(action==="diagnostics"){renderDevDiagnostics();return}
+  else if(action==="resettest"){
+    if(!confirm("Reset only the isolated Developer Test Profile? Your normal Starward save will not be touched."))return;
+    try{localStorage.removeItem(KEY)}catch(e){}S=fresh();S.t=now;S.rs=now;S.tab="bridge";last=now;
+  }
+  save();render();renderDevDiagnostics();
+}
+function renderDevDiagnostics(){
+  const el=document.getElementById("dev-diagnostics");if(!el)return;
+  const summary={profile:DEV_PROFILE?"isolated test save":"normal save",saveKey:KEY,stardust:S.sd,darkMatter:S.dm,alloys:S.alloys,researchData:S.researchData,credits:S.credits,reactor:S.reactor,clones:S.clones,drones:S.drones,crew:S.crew.length,crewByRole:Object.fromEntries(CK.map(k=>[k,S.crew.filter(c=>c.cls===k).length])),cards:(S.ownedCards||[]).length,research:(S.completedResearch||[]).length,activeProjects:(S.projects||[]).filter(p=>p.status==="active").length,crewMissions:S.ex.length,expeditions:(S.xes||[]).length,droneJobs:(S.droneJobs||[]).length,constructionJobs:(S.infraJobs||[]).length,ancients:(S.anc||[]).length,activeTab:S.tab,simulationTimestamp:S.t};el.textContent=JSON.stringify(summary,null,2);
+}
+
+function renderUnsafe(){
+  const now=Date.now();document.body.classList.remove("layout-auto","layout-portrait","layout-landscape");document.body.classList.add("layout-"+(S.layoutPreference||"auto"));
+  let h=`<div class="dim">${tip("Stardust","Main currency. Your reactor and crew earn it every second. Spend it on upgrades, hires and colonists.")}</div><div class="big num">${fmt(S.sd)}</div><div class="dim">${tip(fmt(ips())+" per second","Total stardust income: reactor plus crew, times your bonus multiplier.")} · ${tip("x"+mult().toFixed(2),"Bonus multiplier from lifetime dark matter, ancients, card bonuses and active boosts.")}</div><div style="margin-top:8px"><b class="num" style="color:var(--warn);font-size:1.2rem">${S.dm}</b> ${tip("dark matter","God Power currency. Stations generate it slowly; exploration can find rare caches. Jumps require a milestone; rebirth sacrifices temporary dimension progress, not Dark Matter.")}</div>`;
+  if(live(S.boost))h+=`<div class="dim">x${S.boost.m} earnings · ${tf((S.boost.end-now)/1000)} left</div>`;
+  if(live(S.speed))h+=`<div class="dim">Missions ${S.speed.f}x faster · ${tf((S.speed.end-now)/1000)} left</div>`;
+  if(S.pend>0&&!S.draft)h+=`<p style="margin:12px 0 0"><button class="go" data-a="open">Respond to distress signal (${S.pend})</button></p>`;if(S.offlineReport){const o=S.offlineReport;h+=`<div class="row"><div style="flex:1"><b>While you were away</b><div class="dim">${Math.floor(o.seconds/60)} minutes elapsed · +${fmt(o.earned)} stardust · +${o.darkMatter||0} Dark Matter · ${o.signals} distress signals</div></div><button data-a="dismissoffline">OK</button></div>`}
+  document.getElementById("hud").innerHTML=h;
+  const ev=document.getElementById("ev");
+  ev.hidden=!S.draft;
+  if(S.draft)ev.innerHTML=`<b>Distress signal</b><div class="dim">Choose one reward</div>`+S.draft.map((c,i)=>{const r=C[c].r,pv=(S.dprev||[])[i]|0;return `<button class="card" style="border:2px solid ${RC[r]};${r>1?"box-shadow:0 0 14px "+RC[r]+";":""}" data-a="card" data-i="${i}"><b style="color:${RC[r]}">${RN[r]}</b> <span class="dim">${fp((S.dpct||[])[i]??RP[r]*100)}% chance · ${pv?"seen "+pv+"x":"new"}</span><div><b>${C[c].n}</b></div><div class="dim">${C[c].d}</div></button>`}).join("");
+  if(ncOpen)S.unread=0;
+  document.getElementById("bell").textContent="Alerts"+(S.unread?` (${Math.min(S.unread,99)})`:"");
+  const nc=document.getElementById("nc");nc.hidden=!ncOpen;
+  if(ncOpen)nc.innerHTML=`<b>Notifications</b> <button data-a="ncclear">Clear</button>`+(S.feed.length?S.feed.map(f=>`<div class="row"><div class="dim">${hm(f.t)}</div><div style="flex:1">${f.m}</div></div>`).join(""):`<p class="dim">No notifications yet.</p>`);
+  document.getElementById("nav").innerHTML=TABS.filter(([k])=>k!=="squad"||S.up.exp).map(([k,l])=>`<button class="${S.tab===k?"on":""}" data-a="tab" data-i="${k}">${l}</button>`).join("");
+  document.getElementById("view").innerHTML=view();renderDevTools();if(resultPopup){const root=document.getElementById("result-modal");if(root){document.getElementById("result-title").textContent=resultPopup.title;document.getElementById("result-summary").textContent=resultPopup.summary;document.getElementById("result-grid").innerHTML=(resultPopup.items||[]).map(x=>`<div class="result-item"><b>${x.value}</b><span>${x.label}</span></div>`).join("");root.hidden=false}}
+}
+function render(){try{renderUnsafe();window.__starwardReady=true;const bs=document.getElementById("boot-status");if(bs&&bs.textContent.startsWith("Interface ready"))bs.hidden=true;}catch(error){if(window.__starwardReportError)window.__starwardReportError(error,"render");}}
+document.addEventListener("click",e=>{try{const db=e.target.closest("button[data-dev]");if(db){if(!db.disabled)devAction(db.dataset.dev,db);return}const b=e.target.closest("button[data-a], .map-node[data-a]");if(!b||b.disabled)return;const i=b.dataset.i;act(b.dataset.a,i===undefined||i===""||isNaN(i)?i:+i)}catch(error){if(window.__starwardReportError)window.__starwardReportError(error,"action");}});
+document.addEventListener("keydown",e=>{try{if(e.key==="Escape"&&resultPopup){closeResults();return}if((e.key==="Enter"||e.key===" ")&&e.target.matches(".map-node")){e.preventDefault();mapSelected=+(e.target.dataset.i||0);render()}}catch(error){if(window.__starwardReportError)window.__starwardReportError(error,"keyboard action");}});
+document.addEventListener("change",e=>{const g=e.target;if(g.id==="layout-preference"){S.layoutPreference=["auto","portrait","landscape"].includes(g.value)?g.value:"auto";save();render()}else if(g.id==="sel"){S.sel=+g.value;render()}else if(g.id==="dall"){S.dall=+g.value;save();g.blur()}else if(g.dataset.dc!==undefined){S.crew[+g.dataset.dc].dur=+g.value;save();g.blur()}else if(g.id==="logfilter"){S.logFilter=g.value;render()}else if(g.id==="autodur"){S.autoDur=+g.value;save()}else if(g.id==="autopolicy"){S.missionPolicy=g.value;save()}else if(g.id==="dungeonhours"){S.dungeonHours=Math.max(1,Math.min(12,+g.value||1));save();render()}else if(g.hasAttribute("data-dronecount")){const busySet=new Set([...(S.droneJobs||[]).flatMap(j=>Array.isArray(j.drones)?j.drones:[j.drone]),...(S.infraJobs||[]).flatMap(j=>j.drones||[j.drone])]),idle=Array.from({length:S.drones},(_,d)=>d).filter(d=>!busySet.has(d)).length,requested=Math.floor(Number(g.value)||1);S.droneDispatchCount=idle>0?Math.max(1,Math.min(idle,requested)):1;save();render()}else if(g.id.startsWith("dronepick-")){S.droneSelected=+g.value;save()}});
+document.addEventListener("input",e=>{if(e.target.id==="io")io=e.target.value;if(e.target.id==="workforce-count-clones"||e.target.id==="workforce-count-drones")refreshHudOnly()});
+function refreshLiveTimers(){
+  const now=Date.now();
+  document.querySelectorAll("[data-countdown-end]").forEach(el=>{
+    const end=Number(el.dataset.countdownEnd);
+    if(Number.isFinite(end)) el.textContent=tf(Math.max(0,(end-now)/1000));
+  });
+  document.querySelectorAll("[data-drone-progress],[data-exp-progress],[data-infra-progress]").forEach(el=>{
+    const start=Number(el.dataset.start),end=Number(el.dataset.end);
+    if(!Number.isFinite(start)||!Number.isFinite(end))return;
+    const pct=Math.max(0,Math.min(100,((now-start)/Math.max(1,end-start))*100));
+    const bar=el.querySelector("i");if(bar)bar.style.width=pct+"%";
+    if(el.dataset.infraProgress!==undefined){const label=document.querySelector(`[data-infra-label="${el.dataset.infraProgress}"]`);if(label)label.textContent=String(Math.floor(pct));}
+  });
+  document.querySelectorAll("[data-live-elapsed-start]").forEach(el=>{
+    const start=Number(el.dataset.liveElapsedStart);
+    if(Number.isFinite(start))el.textContent=tf(Math.max(0,(now-start)/1000));
+  });
+}
+function bridgePurchaseState(){
+  // Track the *displayed purchase options*, not only the enabled/disabled state.
+  // In Max mode the affordable level count can change while the reactor button
+  // remains enabled, so include the calculated quantity and total cost too.
+  const bulk=rBulk(),crewFull=S.crew.length>=cap(),recruitCost=cCost();
+  const reactorAffordable=S.sd>=bulk.c;
+  const recruitAffordable=S.sd>=recruitCost&&!crewFull&&!S.offer;
+  const modules=["cool","eff"].map(k=>S.mod[k]>=10||S.sd>=Math.ceil(500*Math.pow(3.5,S.mod[k])));
+  return [S.bq,S.reactor,bulk.n,bulk.c,Math.floor(S.sd),reactorAffordable,
+    recruitCost,recruitAffordable,S.crew.length,cap(),!!S.offer,
+    S.mod.cool,S.mod.eff,...modules,S.up.abr>0].join("|");
+}
+function refreshHudOnly(){const now=Date.now(),h=document.getElementById("hud");refreshLiveTimers();if(!h)return;const sdEl=h.querySelector(".big.num");if(sdEl)sdEl.textContent=fmt(S.sd);if(sdEl&&sdEl.nextElementSibling)sdEl.nextElementSibling.innerHTML=`${fmt(ips())} Stardust/sec · x${mult().toFixed(2)} total multiplier`;const dmEl=h.querySelector("b.num");if(dmEl)dmEl.textContent=fmt(S.dm);document.querySelectorAll("[data-drone-progress],[data-exp-progress]").forEach(el=>{const st=+el.dataset.start,en=+el.dataset.end,p=Math.max(0,Math.min(100,(now-st)/Math.max(1,en-st)*100)),bar=el.querySelector("i");if(bar)bar.style.width=p+"%"});document.querySelectorAll("[data-countdown-end]").forEach(el=>el.textContent=tf(Math.max(0,(+el.dataset.countdownEnd-now)/1000)));document.querySelectorAll("[data-research-bar]").forEach(el=>{const id=+el.dataset.researchBar,p=S.projects.find(x=>x.id===id),bar=el.querySelector("i");if(!p)return;const pct=Math.max(0,Math.min(100,p.progress/Math.max(1,p.work)*100));if(bar)bar.style.width=pct+"%";const label=document.querySelector(`[data-research-label="${id}"]`);if(label)label.textContent=`${fmt(p.progress)} / ${fmt(p.work)} work · ${Math.floor(pct)}%`;});document.querySelectorAll("#workforce-count-clones,#workforce-count-drones").forEach(input=>{const type=input.id.endsWith("clones")?"clones":"drones",qty=Math.max(1,Math.floor(Number(input.value)||1)),cost=workforceCost(qty),label=document.getElementById("workforce-cost-"+type);if(label)label.textContent=`${qty.toLocaleString()} ${type} · ${cost.toLocaleString()} DM${S.dm<cost?" (insufficient DM)":""}`;});}
+let last=Date.now();
+let lastBridgePurchaseState=null;
+setInterval(()=>{try{const n=Date.now(),beforeDrone=(S.droneJobs||[]).filter(j=>j.ready).map(j=>j.id).join(","),beforeInfra=(S.infraJobs||[]).map(j=>j.id).join(","),beforeX=(S.xes||[]).filter(x=>x.ready).map(x=>x.id).join(","),beforeProjects=(S.projects||[]).map(p=>p.id+":"+p.status).join(","),beforeCrew=S.ex.length;advance(Math.max(0,Math.min(5,(n-last)/1000)),n);last=n;refreshHudOnly();const purchaseState=bridgePurchaseState();if(lastBridgePurchaseState!==null&&purchaseState!==lastBridgePurchaseState&&S.tab==="bridge"){render();}lastBridgePurchaseState=purchaseState;const readyDrone=(S.droneJobs||[]).filter(j=>j.ready).map(j=>j.id).join(","),readyX=(S.xes||[]).filter(x=>x.ready).map(x=>x.id).join(","),infraNow=(S.infraJobs||[]).map(j=>j.id).join(","),projectsNow=(S.projects||[]).map(p=>p.id+":"+p.status).join(",");if(beforeDrone!==readyDrone||beforeInfra!==infraNow||beforeX!==readyX||beforeProjects!==projectsNow||S.ex.length!==beforeCrew){render();save()} }catch(error){if(window.__starwardReportError)window.__starwardReportError(error,"simulation tick");}},1000);
+setInterval(()=>{try{save()}catch(error){if(window.__starwardReportError)window.__starwardReportError(error,"save");}},5000);
+// Display clock is deliberately separate from simulation/save ticks: a render or simulation hiccup must not freeze visible countdowns.
+setInterval(()=>{try{refreshLiveTimers()}catch(error){if(window.__starwardReportError)window.__starwardReportError(error,"live timer display");}},250);
+render();
+} catch (error) {
+  if (window.__starwardReportError) window.__starwardReportError(error, "startup");
+  else {
+    const status = document.getElementById("boot-status");
+    const view = document.getElementById("view");
+    if (status) { status.hidden = false; status.textContent = "Starward startup error: " + (error && error.message ? error.message : String(error)); }
+    if (view) view.innerHTML = '<h2>Command interface protected</h2><p>Starward could not finish starting. Your saved data has not been intentionally reset.</p><p class="dim">Keep this file and report the startup message shown above.</p>';
+  }
+}
+</script>
+
+</body>
+</html>

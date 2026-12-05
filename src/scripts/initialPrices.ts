@@ -1,0 +1,127 @@
+/**
+ * Centralized starter resources, frame pacing, ship bays, payroll, fleet, and dynamic economy constants.
+ */
+export const INITIAL_PRICES = {
+  // Performance Target (30fps cap for smooth Android audio & visuals)
+  targetFps: 30,
+
+  // Starter Economy (1 permanent Captain + up to 2 Officers + 4 Enlisted Crew base caps)
+  starterCredits: 220,
+  starterData: 20,
+  starterDarkMatter: 0,
+  starterCrewCount: 1,
+  starterProbes: 2,
+  starterMaxOfficersBase: 2,
+  starterMaxCrewBase: 4,
+  starterCargoCapacity: 26,
+  starterHullHp: 110,
+
+  // Personnel Hiring & Recurring Credit Payroll
+  officerHireBaseCredits: 120,
+  officerHireStepCredits: 95,
+  crewHireBaseCredits: 60,
+  crewHireStepCredits: 48,
+  crewRefreshDataCost: 10,
+  crewBaseXpNext: 30,
+  payrollIntervalSec: 45,
+
+  // Rolling Card Risk Floor (risk never drops to 0%)
+  minFloorRiskPct: 12,
+
+  // Dynamic Economy & Hoarding Monopolies
+  economy: {
+    marketTickSec: 20,
+    monopolyStockThreshold: 10,
+    maxScarcityMult: 2.35,
+  },
+
+  // Midgame Autonomous Fleet Deployment
+  fleet: {
+    firstShipCredits: 420,
+    extraShipScaleCr: 1.85,
+    firstShipFerronium: 3,
+    firstShipData: 18,
+    orderCycleSec: 26,
+  },
+
+  // Passive Helios Drive & Warp Capacitor
+  baseCreditsPerSec: 2.2,
+  driveLevelOutputMult: 1.3,
+  warpChargePerSecBase: 2.8,
+  warpChargePerCapLevel: 0.55,
+  warpPulseMinCharge: 50,
+
+  // Radar Scan
+  radarCooldownBaseSec: 9,
+  radarCooldownScannerReductionSec: 1.0,
+  radarCooldownVoidReductionSec: 0.8,
+  radarScanBonusDataBase: 5,
+  radarScanBonusCreditSecMult: 6,
+
+  // Modular Ship Bay Upgrades (Mk.1 -> Mk.N)
+  shipBays: {
+    drive: { baseCr: 65, scaleCr: 1.55, baseData: 0, scaleData: 1 },
+    cargo: { baseCr: 60, scaleCr: 1.52, baseData: 4, scaleData: 1.35 },
+    mining: { baseCr: 75, scaleCr: 1.58, baseData: 6, scaleData: 1.38 },
+    scanner: { baseCr: 70, scaleCr: 1.58, baseData: 8, scaleData: 1.42 },
+    capacitor: { baseCr: 68, scaleCr: 1.56, baseData: 6, scaleData: 1.38 },
+    hardpoint: { baseCr: 85, scaleCr: 1.62, baseData: 8, scaleData: 1.42 },
+    quarters: { baseCr: 95, scaleCr: 1.68, baseData: 10, scaleData: 1.45 },
+    officers: { baseCr: 135, scaleCr: 1.75, baseData: 14, scaleData: 1.5 },
+  },
+
+  hullTierUpgrade: {
+    baseCr: 320,
+    scaleCr: 2.35,
+    baseData: 25,
+    scaleData: 1.9,
+    ferroniumReqBase: 3,
+    hpGainPerTier: 70,
+  },
+
+  // Permanent Void Perks (Dark Matter)
+  voidPerks: {
+    warpDrive: { baseDm: 2, scaleDm: 1.65 },
+    deepSensors: { baseDm: 3, scaleDm: 1.65 },
+    probeBay: { baseDm: 4, scaleDm: 1.65 },
+    crewQuarters: { baseDm: 3, scaleDm: 1.65 },
+  },
+
+  // Orbital Space Stations (Claimable + Mk.1 -> Mk.4)
+  station: {
+    maxLevel: 4,
+    claimCredits: 140,
+    claimData: 12,
+    claimFerronium: 2,
+    upgradeBaseCr: 120,
+    upgradeScaleCr: 1.85,
+    upgradeBaseData: 14,
+    upgradeScaleData: 1.65,
+    dockCooldownSec: 20,
+    dockWarpChargeGain: 24,
+    systemYieldPerLevel: 0.2,
+    passiveCreditsPerSecPerRank: 1.8,
+  },
+
+  // Planet Habitable Outposts
+  outpost: {
+    settleCredits: 135,
+    settleRations: 2,
+    settleWater: 2,
+    passiveCreditsPerSec: 1.4,
+    passiveDataPerMin: 3.5,
+  },
+
+  // In-System Points of Interest & Belts
+  systemPoi: {
+    planetScanSec: 9,
+    baseVisitSec: 8,
+    asteroidMineSec: 9,
+    depositCollectSec: 5,
+    encounterSec: 10,
+    persistentCooldownSec: 22,
+    baseDataYield: 5,
+    depositCrSecMult: 12,
+    depositDataYield: 6,
+  },
+} as const;

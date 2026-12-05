@@ -1,0 +1,51 @@
+I have 4 drones and only one can be deployed at a time. Please correct that make it so that the drones i have available can be selected or added manually to increase drone missions results accordingly. Balance it please. 
+
+If i deploy, i should be able to cancel, add that feature please. 
+
+Specialized drone are vague for now + with my 4 drones, sending 3 drones leaves one ( specialized ) drone and it can do nothing but wait because buttons for missions in other sectors are greyed out. 
+
+Instead of listing every options for every drone i own, copy the idling to rule the gods game mechanic where you can select the number of drones to deploy with a max button always available. Making the game landscape only would be even better. 
+
+----_
+
+In system maps, the animation i asked for are quite sparse. And the screen keeps flickering like it is updating, please make it disappear and i'd like the game to run on seconds not ticks. 
+
+Refrsh should be smoother please. 
+
+I have to press twice for ready review. Once to make it say what happened after my expedition and another to make it disappear. Not good. 
+
+Crews are not cards because you seem to not get it. I want crews to have image of themselves, show up as actual cards and not just Like this. I added the images so you can see for yourself. 
+
+-------_
+
+System maps lacks what im looking for. Lacks of animation. It seems yiu are holding back on me. 
+
+
+------_
+
+
+I like the fact that the research requires DM and is still out of reach as the game starts. 
+
+----_-
+
+Jumping costs nothing. It actually awards things based on calculations we devised in our early chats. Jumping reqards less if it is under 1h, after 1h full reqards are given according to what we devised in our previous conversations.
+
+----_
+
+When a earning card is active, like a 3x reward, does it add to the calculatonsions when i click ready reciew after a squad expedition ?
+
+__---
+
+Mining hub and Dark matter station are in jump tab as upgrades but they should be options to upgrade output permanently... These facilities construction  should be handled by drones and not just be bought in DM jump tab
+
+--_--_
+
+Cards still show up in Jump tab but onrequested a different tab for it entirely. And the cards should show up as interactive cards not just boxes like it does now. Please. 
+
+-$--$__
+
+Clone purchasing and assigning is quite obscure for now. I wanted a system just like itrtg idling to rule the gods for selecting clones and assign them to work. And the more clones, the faster the work, we agreed on that earlier. 
+
+-_-_
+
+It is atill not clear how planets are discovered. My gameooks great but so many things are left unwork. Before we move forward we need to fix what we have now. 
