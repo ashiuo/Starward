@@ -1302,6 +1302,27 @@ function detachCrewFromActivePosts(state: GameState, crewId: string): void {
       }
     }
   }
+  for (const sectorDelta of Object.values(state.sectorsByDepth || {})) {
+    if (!sectorDelta) continue;
+    for (const nodeDelta of Object.values(sectorDelta.nodeDeltas || {})) {
+      for (const poiDelta of Object.values(nodeDelta.poiDeltas || {})) {
+        if (poiDelta.stationCrewId === crewId) {
+          delete poiDelta.stationCrewId;
+        }
+        if (poiDelta.outpostCrewId === crewId) {
+          delete poiDelta.outpostCrewId;
+        }
+      }
+      for (const extraPoi of nodeDelta.extraRandomPois || []) {
+        if (extraPoi.station && extraPoi.station.assignedCrewId === crewId) {
+          extraPoi.station.assignedCrewId = null;
+        }
+        if (extraPoi.hub && extraPoi.hub.outpostCrewId === crewId) {
+          extraPoi.hub.outpostCrewId = null;
+        }
+      }
+    }
+  }
   for (const ship of state.fleet) {
     if (ship.commanderId === crewId) {
       ship.commanderId = null;
@@ -1343,7 +1364,7 @@ export function assignFleetCommander(
     return { toast: `${vessel.name} running on autopilot.`, sound: 'click' };
   }
 
-  // Clear any active-sector station/outpost or other fleet references to this crew member
+  // Clear any station/outpost (active or stored sectors) or other fleet references to this crew member
   detachCrewFromActivePosts(state, crew.id);
 
   crew.assignment = { kind: 'fleet', fleetId: vessel.id, label: vessel.name };
@@ -1907,7 +1928,7 @@ export function dismissCrewMember(state: GameState, crewId: string, now = Date.n
     return { toast: 'Wait until this explorer returns from mission before dismissing.', sound: 'warn' };
   }
 
-  // Detach strictly matching references across active sector and fleet
+  // Detach strictly matching references across active sector, stored sectors, and fleet
   detachCrewFromActivePosts(state, target.id);
 
   const idx = state.crew.findIndex((c) => c.id === crewId);

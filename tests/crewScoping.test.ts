@@ -8,11 +8,13 @@ import {
   assignCrewToFacility,
   assignFleetCommander,
   dismissCrewMember,
+  executeSectorJump,
   launchProbeMission,
   quickCollectSmallPoi,
   resolveAnomalyChoice,
   resolveCardTactic,
   runRadarScan,
+  visitUnlockedSector,
 } from '../src/scripts/engine';
 import { createFreshState } from '../src/scripts/state';
 import { aggregateShipTraitEffects } from '../src/scripts/traits';
@@ -614,3 +616,134 @@ test('dismissCrewMember clears matching references and never clobbers another cr
   dismissCrewMember(state, alice.id, NOW);
   assert.equal(vessel.commanderId, null);
 });
+
+test('cross-sector reassignment and dismissal clear stored sectorsByDepth references without disturbing unrelated crew', () => {
+  const { state, stationNodeId, stationPoi, hubNodeId, hubPoi } = createBaselineState();
+  const alice = makeCrew({ id: 'alice', name: 'Alice', assignment: { kind: 'ship' } });
+  const bob = makeCrew({ id: 'bob', name: 'Bob', assignment: { kind: 'ship' } });
+  const bystander = makeCrew({ id: 'bystander', name: 'Bystander', assignment: { kind: 'ship' } });
+  const staleCrossSector = makeCrew({
+    id: 'stale-cross',
+    name: 'StaleCross',
+    // Stale record pointing at Bystander's Sector 1 outpost
+    assignment: { kind: 'outpost', depth: 1, nodeId: hubNodeId, poiId: hubPoi.id, label: hubPoi.name },
+  });
+  state.crew.push(alice, bob, bystander, staleCrossSector);
+
+  // Assign Alice to Sector 1 station, Bob to ship (later dismissed from Sector 1 outpost), and Bystander to Sector 1 outpost
+  assignCrewToFacility(state, alice.id, {
+    kind: 'station',
+    depth: 1,
+    nodeId: stationNodeId,
+    poiId: stationPoi.id,
+    label: stationPoi.name,
+  });
+  assignCrewToFacility(state, bystander.id, {
+    kind: 'outpost',
+    depth: 1,
+    nodeId: hubNodeId,
+    poiId: hubPoi.id,
+    label: hubPoi.name,
+  });
+  assert.equal(stationPoi.station!.assignedCrewId, alice.id);
+  assert.equal(hubPoi.hub!.outpostCrewId, bystander.id);
+
+  // Chart two outer Sector 1 systems so executeSectorJump unlocks and enters Sector 2
+  const outerNodes = state.sector.nodes.filter((n) => n.id !== 0);
+  outerNodes[0].revealed = true;
+  outerNodes[0].charted = true;
+  outerNodes[1].revealed = true;
+  outerNodes[1].charted = true;
+
+  executeSectorJump(state, NOW + 10_000);
+  assert.equal(state.sector.depth, 2);
+
+  // Find a Sector 2 station and claim it so we can reassign Alice there
+  let s2StationNodeId = -1;
+  let s2StationPoi: SystemPoi | undefined;
+  for (const node of state.sector.nodes) {
+    const st = node.system.pois.find((p) => p.kind === 'base' && p.station);
+    if (st?.station) {
+      st.station.claimed = true;
+      s2StationNodeId = node.id;
+      s2StationPoi = st;
+      break;
+    }
+  }
+  assert.ok(s2StationPoi && s2StationPoi.station, 'expected a station POI in Sector 2');
+
+  // Reassign Alice from Sector 1 station to Sector 2 station while in Sector 2
+  assignCrewToFacility(
+    state,
+    alice.id,
+    {
+      kind: 'station',
+      depth: 2,
+      nodeId: s2StationNodeId,
+      poiId: s2StationPoi.id,
+      label: s2StationPoi.name,
+    },
+    NOW + 20_000,
+  );
+  assert.equal(alice.assignment.kind, 'station');
+  assert.equal(s2StationPoi.station.assignedCrewId, alice.id);
+
+  // Also test stale/mismatched cross-sector cleanup: reassigning/dismissing staleCrossSector in Sector 2
+  // must NOT disturb Bystander's outpost reference stored in Sector 1
+  assignCrewToFacility(state, staleCrossSector.id, { kind: 'ship' }, NOW + 21_000);
+  dismissCrewMember(state, staleCrossSector.id, NOW + 22_000);
+
+  // Return to Sector 1 and verify Alice's old station no longer references Alice, while Bystander remains intact
+  visitUnlockedSector(state, 1, NOW + 30_000);
+  assert.equal(state.sector.depth, 1);
+
+  const reloadedStationPoi = state.sector.nodes
+    .find((n) => n.id === stationNodeId)
+    ?.system.pois.find((p) => p.id === stationPoi.id);
+  const reloadedHubPoi = state.sector.nodes
+    .find((n) => n.id === hubNodeId)
+    ?.system.pois.find((p) => p.id === hubPoi.id);
+
+  assert.ok(reloadedStationPoi?.station);
+  assert.ok(reloadedHubPoi?.hub);
+  assert.equal(reloadedStationPoi.station.assignedCrewId, null, 'reassigned Sector 1 station should clear Alice');
+  assert.equal(reloadedHubPoi.hub.outpostCrewId, bystander.id, 'unrelated Sector 1 outpost assignment must stay intact');
+
+  // Repeat cross-sector scenario for dismissal:
+  // Put Bob on the Sector 1 station, return to Sector 2, dismiss Bob, then return to Sector 1
+  assignCrewToFacility(
+    state,
+    bob.id,
+    {
+      kind: 'station',
+      depth: 1,
+      nodeId: stationNodeId,
+      poiId: stationPoi.id,
+      label: stationPoi.name,
+    },
+    NOW + 40_000,
+  );
+  assert.equal(reloadedStationPoi.station.assignedCrewId, bob.id);
+
+  visitUnlockedSector(state, 2, NOW + 50_000);
+  assert.equal(state.sector.depth, 2);
+
+  dismissCrewMember(state, bob.id, NOW + 60_000);
+  assert.equal(state.crew.some((c) => c.id === bob.id), false);
+
+  visitUnlockedSector(state, 1, NOW + 70_000);
+  assert.equal(state.sector.depth, 1);
+
+  const reloadedStationAfterDismiss = state.sector.nodes
+    .find((n) => n.id === stationNodeId)
+    ?.system.pois.find((p) => p.id === stationPoi.id);
+  const reloadedHubAfterDismiss = state.sector.nodes
+    .find((n) => n.id === hubNodeId)
+    ?.system.pois.find((p) => p.id === hubPoi.id);
+
+  assert.ok(reloadedStationAfterDismiss?.station);
+  assert.ok(reloadedHubAfterDismiss?.hub);
+  assert.equal(reloadedStationAfterDismiss.station.assignedCrewId, null, 'dismissed Bob must be cleared from Sector 1 station');
+  assert.equal(reloadedHubAfterDismiss.hub.outpostCrewId, bystander.id, 'unrelated Bystander assignment must remain intact after dismissal');
+});
+
