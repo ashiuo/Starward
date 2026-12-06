@@ -2,6 +2,8 @@ import { getShipSkillPools } from '../scripts/cards';
 import {
   FACTIONS_CATALOG,
   getDynamicMarketPrice,
+  getTradeFeeRate,
+  quoteTrade,
   getPoiFaction,
   getTotalHoardedQty,
   isMarketCornered,
@@ -444,11 +446,13 @@ function renderSystemPoiPopup(
       inner = `
         ${renderTradeSlider(tradeSliderQty, 'Batch Size')}
         <div class="dim" style="margin-bottom:8px">
-          Cargo: <b class="num">${usedCargoWeight(state)}/${maxCargoCapacity(state)}t</b> (${cargoLeft}t free) · Tap <b>▶</b> for scarcity &amp; hoard intel
+          Cargo: <b class="num">${usedCargoWeight(state)}/${maxCargoCapacity(state)}t</b> (${cargoLeft}t free) · Trade fee <b class="num">${(getTradeFeeRate(poi) * 100).toFixed(0)}%</b> · Tap <b>▶</b> for scarcity &amp; hoard intel
         </div>
         ${GOODS_LIST.map((g) => {
           const buyQ = getDynamicMarketPrice(g.id, hub.market, hub.faction, 'buy', state, skills.trade);
           const sellQ = getDynamicMarketPrice(g.id, hub.market, hub.faction, 'sell', state, skills.trade);
+          const buyListed = quoteTrade(g.id, poi, 'buy', state, skills.trade, 1).firstUnit;
+          const sellListed = quoteTrade(g.id, poi, 'sell', state, skills.trade, 1).firstUnit;
           const have = state.cargo[g.id] || 0;
           const reqInputsStarved = hub.market.consumes.filter((req) => (hub.market.stock[req] ?? 0) < 1).length;
           const chainBadge = hub.market.produces.includes(g.id)
@@ -462,11 +466,11 @@ function renderSystemPoiPopup(
                 <b><span class="good-dot" style="background:${g.color}"></span>${escapeHtml(g.name)}</b>
                 <span class="dim num"> · Stock ${buyQ.stock} · Hold ${have}</span>
                 <div class="dim" style="font-size:0.78rem">
-                  ${chainBadge}${sellQ.monopolyCornered ? ' · <b style="color:var(--warn)">MONOPOLY</b>' : ''} · Buy ${buyQ.price} CR · Sell ${sellQ.price} CR
+                  ${chainBadge}${sellQ.monopolyCornered ? ' · <b style="color:var(--warn)">MONOPOLY</b>' : ''} · Buy ${buyListed} CR · Sell ${sellListed} CR
                 </div>
               </div>
               <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;justify-content:flex-end">
-                <button type="button" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="buy-good" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="${tradeSliderQty}" ${buyQ.stock > 0 && state.credits >= buyQ.price && cargoLeft >= g.weight ? '' : 'disabled'}>Buy ${tradeSliderQty}</button>
+                <button type="button" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="buy-good" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="${tradeSliderQty}" ${buyQ.stock > 0 && state.credits >= buyListed && cargoLeft >= g.weight ? '' : 'disabled'}>Buy ${tradeSliderQty}</button>
                 <button type="button" class="${have > 0 && (hub.demand.includes(g.id) || sellQ.monopolyCornered) ? 'primary' : ''}" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="sell-good" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="${tradeSliderQty}" ${have > 0 ? '' : 'disabled'}>Sell ${tradeSliderQty}</button>
                 <button type="button" style="min-height:32px;padding:3px 8px;font-size:0.78rem" data-action="sell-good" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="999" ${have > 0 ? '' : 'disabled'}>All</button>
                 ${arrowBtn(`good:${g.id}`, detailId)}
@@ -1190,7 +1194,7 @@ function renderShipPopup(
       const nextCost = shipBayCost(found.key, state.ship);
       drawerHtml = `
         <div class="popup-kicker">Module Blueprint</div>
-        <h3>${found.name} (Mk.${found.lv})</h3>
+        <h3>${escapeHtml(found.name)} (Mk.${found.lv})</h3>
         <p class="dim">${found.deepDetail}</p>
         <div class="stat-tile"><span>Next Upgrade Cost</span><b>${formatNum(nextCost.credits)} CR${nextCost.data > 0 ? ` + ${nextCost.data} Data` : ''}</b></div>
         <div class="stat-tile" style="margin-top:8px"><span>Fleet Hangar Cap</span><b>${maxFleetSlots(state)} Vessels Unlocked</b></div>
@@ -1207,7 +1211,7 @@ function renderShipPopup(
       return `
         <div class="row-item" style="${highlight}">
           <div>
-            <b>${b.name}</b> <span class="badge-count">Mk.${b.lv}</span>
+            <b>${escapeHtml(b.name)}</b> <span class="badge-count">Mk.${b.lv}</span>
             <div class="dim">${b.desc}</div>
           </div>
           <div style="display:flex;gap:6px;align-items:center">
@@ -1236,7 +1240,7 @@ function renderShipPopup(
       return `
         <div class="row-item">
           <div>
-            <b>${p.name}</b> <span class="badge-count">Rank ${lv}</span>
+            <b>${escapeHtml(p.name)}</b> <span class="badge-count">Rank ${lv}</span>
             <div class="dim">${p.desc}</div>
           </div>
           <button type="button" class="${canBuy ? 'void-btn' : ''}" data-action="upgrade-void" data-key="${p.key}" ${canBuy ? '' : 'disabled'}>${dmCost} DM</button>
