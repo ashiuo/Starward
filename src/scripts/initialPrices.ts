@@ -33,6 +33,14 @@ export const INITIAL_PRICES = {
     marketTickSec: 20,
     monopolyStockThreshold: 10,
     maxScarcityMult: 2.35,
+    // Trading fee charged on every buy and sell (fraction of the trade value).
+    tradeFeeRate: 0.05,
+    // Fee multiplier at stations the player owns (0.4 = 60% discount => 2% fee).
+    ownedStationFeeMult: 0.4,
+    // Anti-flip rule: a unit can never be sold for more than this fraction of what
+    // the same unit costs to buy back at the same market, so buying and selling
+    // in place always loses money.
+    sellToBuyCeiling: 0.9,
   },
 
   // Midgame Autonomous Fleet Deployment

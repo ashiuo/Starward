@@ -310,3 +310,102 @@ export function getNodeEconomyHeat(node: SectorNode): {
     hotSummary: 'BALANCED',
   };
 }
+
+// ============================================================================
+// TRADE QUOTES: per-unit price ladder, anti-flip ceiling and trading fees
+// ============================================================================
+
+/** Fee rate for trading at a POI. Stations the player has claimed get a discount. */
+export function getTradeFeeRate(poi: SystemPoi): number {
+  const base = INITIAL_PRICES.economy.tradeFeeRate;
+  return poi.station?.claimed ? base * INITIAL_PRICES.economy.ownedStationFeeMult : base;
+}
+
+function marketAtStock(market: MarketState, goodId: GoodId, level: number): MarketState {
+  return { ...market, stock: { ...market.stock, [goodId]: level } };
+}
+
+/**
+ * Price of ONE unit at a given integer stock level, before fees.
+ * buy: price of the unit that takes stock from `level` to `level - 1`.
+ * sell: price of the unit that takes stock from `level` to `level + 1`, never
+ * above the ceiling fraction of the buy price for that same unit.
+ */
+export function getUnitPriceAtStock(
+  goodId: GoodId,
+  market: MarketState,
+  faction: FactionId,
+  side: 'buy' | 'sell',
+  state: GameState,
+  tradePool: number,
+  level: number,
+): number {
+  if (side === 'buy') {
+    return getDynamicMarketPrice(goodId, marketAtStock(market, goodId, level), faction, 'buy', state, tradePool).price;
+  }
+  const sellQ = getDynamicMarketPrice(goodId, marketAtStock(market, goodId, level), faction, 'sell', state, tradePool);
+  const buyBack = getDynamicMarketPrice(
+    goodId,
+    marketAtStock(market, goodId, level + 1),
+    faction,
+    'buy',
+    state,
+    tradePool,
+  ).price;
+  // The monopoly surge is a deliberate reward for cornering a market, so it raises the ceiling too.
+  const surge = sellQ.monopolyCornered ? 1.32 : 1;
+  const ceiling = Math.floor(buyBack * INITIAL_PRICES.economy.sellToBuyCeiling * surge);
+  return Math.max(1, Math.min(sellQ.price, ceiling));
+}
+
+export interface TradeQuote {
+  /** Units that can actually be traded (buys are limited by stock). */
+  qty: number;
+  /** Sum of unit prices before the fee. */
+  gross: number;
+  /** Fee in credits. */
+  fee: number;
+  /** Credits paid by the player (buy) or received by the player (sell), fee included. */
+  total: number;
+  /** Fee rate applied. */
+  feeRate: number;
+  /** Price of the first unit, fee included. */
+  firstUnit: number;
+}
+
+/** Quote a whole order. Each unit is priced at the stock level it would be traded at. */
+export function quoteTrade(
+  goodId: GoodId,
+  poi: SystemPoi,
+  side: 'buy' | 'sell',
+  state: GameState,
+  tradePool: number,
+  qty: number,
+): TradeQuote {
+  const market = poi.hub?.market || poi.station?.market;
+  const feeRate = getTradeFeeRate(poi);
+  if (!market || qty <= 0) return { qty: 0, gross: 0, fee: 0, total: 0, feeRate, firstUnit: 0 };
+
+  const faction = getPoiFaction(poi);
+  const stockFloor = Math.floor(market.stock[goodId] ?? 0);
+  const units = side === 'buy' ? Math.min(Math.floor(qty), stockFloor) : Math.floor(qty);
+
+  let gross = 0;
+  let firstGross = 0;
+  for (let i = 0; i < units; i++) {
+    const level = side === 'buy' ? stockFloor - i : stockFloor + i;
+    const unit = getUnitPriceAtStock(goodId, market, faction, side, state, tradePool, level);
+    if (i === 0) firstGross = unit;
+    gross += unit;
+  }
+  if (units <= 0) {
+    // Still show a first-unit price so the UI has something to display.
+    const level = stockFloor;
+    firstGross = getUnitPriceAtStock(goodId, market, faction, side, state, tradePool, level);
+  }
+
+  const total = side === 'buy' ? Math.ceil(gross * (1 + feeRate)) : Math.floor(gross * (1 - feeRate));
+  const firstUnit =
+    side === 'buy' ? Math.ceil(firstGross * (1 + feeRate)) : Math.floor(firstGross * (1 - feeRate));
+  return { qty: units, gross, fee: Math.abs(total - gross), total, feeRate, firstUnit };
+}

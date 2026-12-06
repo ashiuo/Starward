@@ -2,6 +2,7 @@ import { createCardSession, generateSingleCard, getShipSkillPools } from './card
 import {
   FACTIONS_CATALOG,
   getDynamicMarketPrice,
+  quoteTrade,
   getPoiFaction,
   tickSectorMarkets,
 } from './economy';
@@ -882,7 +883,9 @@ export function buyHubGood(
     return { toast: 'Cargo Hold full! Upgrade Cargo Bay, deposit to Station Warehouse, or sell goods.', sound: 'warn' };
   }
 
-  const totalCost = quote.price * buyQty;
+  // Each unit is priced at its own stock level (big orders push the price up), plus a trading fee.
+  const order = quoteTrade(goodId, poi, 'buy', state, skills.trade, buyQty);
+  const totalCost = order.total;
   if (state.credits < totalCost) {
     return { toast: `Need ${formatNum(totalCost)} CR to buy ${buyQty}x ${def.name}.`, sound: 'warn' };
   }
@@ -899,8 +902,9 @@ export function buyHubGood(
     shiftReputation(state, faction, 1);
   }
 
-  addFeed(state, `Bought ${buyQty}x ${def.name} at ${poi.name} for ${formatNum(totalCost)} CR.`, now);
-  return { toast: `Bought ${buyQty}x ${def.name} (-${formatNum(totalCost)} CR).`, sound: 'click' };
+  const feeTag = order.fee > 0 ? ` incl. ${formatNum(order.fee)} fee` : '';
+  addFeed(state, `Bought ${buyQty}x ${def.name} at ${poi.name} for ${formatNum(totalCost)} CR${feeTag}.`, now);
+  return { toast: `Bought ${buyQty}x ${def.name} (-${formatNum(totalCost)} CR${feeTag}).`, sound: 'click' };
 }
 
 export function sellHubGood(
@@ -923,7 +927,9 @@ export function sellHubGood(
   const faction = getPoiFaction(poi);
   const skills = getShipSkillPools(state);
   const quote = getDynamicMarketPrice(goodId, market, faction, 'sell', state, skills.trade);
-  const payout = quote.price * sellQty;
+  // Per-unit ladder (selling lowers the price), capped below the local buy price, minus the trading fee.
+  const order = quoteTrade(goodId, poi, 'sell', state, skills.trade, sellQty);
+  const payout = order.total;
   state.cargo[goodId] = have - sellQty;
   if (state.cargo[goodId] === 0) delete state.cargo[goodId];
   market.stock[goodId] = Number(((market.stock[goodId] ?? 0) + sellQty).toFixed(2));
@@ -939,9 +945,10 @@ export function sellHubGood(
 
   const def = getGoodDef(goodId);
   const monoTag = quote.monopolyCornered ? ' [MONOPOLY SURGE!]' : '';
-  addFeed(state, `Sold ${sellQty}x ${def.name} at ${poi.name} for +${formatNum(payout)} CR${monoTag}.`, now);
+  const feeTag = order.fee > 0 ? ` after ${formatNum(order.fee)} fee` : '';
+  addFeed(state, `Sold ${sellQty}x ${def.name} at ${poi.name} for +${formatNum(payout)} CR${feeTag}${monoTag}.`, now);
   return {
-    toast: `Sold ${sellQty}x ${def.name} (+${formatNum(payout)} CR)${monoTag}!`,
+    toast: `Sold ${sellQty}x ${def.name} (+${formatNum(payout)} CR${feeTag})${monoTag}!`,
     sound: 'success',
     floatText: `+${formatNum(payout)} CR`,
   };
