@@ -3,6 +3,7 @@ import { advanceSimulation, applyOfflineProgress } from './scripts/engine';
 import { getUnacknowledgedCriticalEvents } from './scripts/events';
 import { fx } from './scripts/fx';
 import { initAndLoadActiveState } from './scripts/storage';
+import { OrientationController } from './ui/orientation';
 import { StarwardShell } from './ui/shell';
 
 function renderBootStorageError(root: HTMLElement, err: unknown, onRetry: () => void): void {
@@ -10,7 +11,7 @@ function renderBootStorageError(root: HTMLElement, err: unknown, onRetry: () => 
   root.innerHTML = '';
 
   const wrap = document.createElement('div');
-  wrap.className = 'popup-backdrop';
+  wrap.className = 'overlay-backdrop';
 
   const panel = document.createElement('section');
   panel.className = 'popup-panel narrow';
@@ -51,9 +52,26 @@ function renderBootStorageError(root: HTMLElement, err: unknown, onRetry: () => 
   root.append(wrap);
 }
 
+let activeOrientationCtrl: OrientationController | null = null;
+let intervalsStarted = false;
+
 async function bootstrap(): Promise<void> {
   const root = document.getElementById('app');
+  const gateEl = document.getElementById('orientation-gate');
   if (!root) return;
+
+  let shellRef: StarwardShell | null = null;
+
+  if (gateEl && !activeOrientationCtrl) {
+    activeOrientationCtrl = new OrientationController({
+      appRoot: root,
+      gateEl,
+      onRestoredLandscape: () => {
+        shellRef?.recalculateViewport();
+      },
+    });
+    activeOrientationCtrl.mount();
+  }
 
   fx.init();
 
@@ -71,6 +89,7 @@ async function bootstrap(): Promise<void> {
   applyOfflineProgress(state, state.lastTick || now, now);
   const startupOutcomes = advanceSimulation(state, now);
   const shell = new StarwardShell(state);
+  shellRef = shell;
   shell.mount(root);
   if (startupOutcomes.length > 0) {
     shell.applyOutcomes(startupOutcomes);
@@ -82,27 +101,30 @@ async function bootstrap(): Promise<void> {
   }
   await shell.persistState(now);
 
-  window.setInterval(() => {
-    const t = Date.now();
-    const outcomes = advanceSimulation(shell.getState(), t);
-    if (outcomes.length > 0) {
-      shell.applyOutcomes(outcomes);
-    } else {
-      shell.updateLiveTimers(t);
-    }
-  }, 1000);
+  if (!intervalsStarted) {
+    intervalsStarted = true;
+    window.setInterval(() => {
+      const t = Date.now();
+      const outcomes = advanceSimulation(shell.getState(), t);
+      if (outcomes.length > 0) {
+        shell.applyOutcomes(outcomes);
+      } else {
+        shell.updateLiveTimers(t);
+      }
+    }, 1000);
 
-  window.setInterval(() => {
-    shell.updateLiveTimers(Date.now());
-  }, 133);
+    window.setInterval(() => {
+      shell.updateLiveTimers(Date.now());
+    }, 133);
 
-  window.setInterval(() => {
-    void shell.persistState();
-  }, 5000);
+    window.setInterval(() => {
+      void shell.persistState();
+    }, 5000);
 
-  window.addEventListener('pagehide', () => {
-    void shell.persistState();
-  });
+    window.addEventListener('pagehide', () => {
+      void shell.persistState();
+    });
+  }
 }
 
 void bootstrap();

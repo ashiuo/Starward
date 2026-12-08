@@ -1,50 +1,35 @@
 import { formatStarwardClock } from '../scripts/calendar';
-import { activeProbeCount } from '../scripts/engine';
 import { getUnacknowledgedCriticalEvents, getUnacknowledgedImportantEvents } from '../scripts/events';
 import { evaluatePowerNetwork, isModulePowered } from '../scripts/power';
 import {
-  countEnlistedCrew,
-  countOfficers,
   formatDuration,
   formatNum,
   getScannerRangeLy,
-  maxActiveProbes,
-  maxCargoCapacity,
-  maxCrewSlots,
-  maxFleetSlots,
-  maxOfficerSlots,
   passiveCreditsPerSec,
-  passiveDataPerMin,
   radarCooldownSec,
-  sectorJumpDarkMatterPreview,
-  totalPayrollCost,
-  usedCargoWeight,
 } from '../scripts/state';
 import type { GameState, SimSpeed } from '../scripts/types';
+import type { PrimaryInterfaceState } from './uiState';
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] || ch));
 }
 
-export function renderHudBar(state: GameState, activeSystemNodeId: number | null): string {
+export function renderHudBar(
+  state: GameState,
+  activeSystemNodeId: number | null,
+  activeInterface: PrimaryInterfaceState = { kind: 'none' },
+): string {
   const ips = passiveCreditsPerSec(state);
-  const dataMin = passiveDataPerMin(state);
   const curNode = state.sector.nodes.find((n) => n.id === state.currentNodeId) || state.sector.nodes[0];
   const activeSystemNode = activeSystemNodeId !== null ? state.sector.nodes.find((n) => n.id === activeSystemNodeId) : null;
-  const cargoUsed = usedCargoWeight(state);
-  const cargoMax = maxCargoCapacity(state);
-  const officers = countOfficers(state);
-  const enlisted = countEnlistedCrew(state);
-  const offCap = maxOfficerSlots(state);
-  const crewCap = maxCrewSlots(state);
-  const wage = totalPayrollCost(state);
-  const fleetCap = maxFleetSlots(state);
-  const hullNames = ['Corvette', 'Frigate', 'Cruiser'];
-  const hullLabel = hullNames[Math.min(hullNames.length - 1, state.ship.hullTier - 1)];
 
   const powerSnap = evaluatePowerNetwork(state);
   const critCount = getUnacknowledgedCriticalEvents(state).length;
   const impCount = getUnacknowledgedImportantEvents(state).length;
+  const activeQueueCount =
+    state.activities.filter((a) => a.status === 'active' || a.status === 'scheduled').length +
+    state.missions.length;
 
   const speeds: Array<{ s: SimSpeed; lbl: string }> = [
     { s: 0, lbl: '||' },
@@ -61,67 +46,64 @@ export function renderHudBar(state: GameState, activeSystemNodeId: number | null
         ? 'var(--warn)'
         : 'var(--accent)';
 
-  const locationLabel = activeSystemNode
-    ? `${state.sector.name} / ${activeSystemNode.name}`
-    : `${state.sector.name} · @ ${curNode?.name || 'Anchor'}`;
+  const locationShort = activeSystemNode
+    ? `S${state.sector.depth} / ${activeSystemNode.name}`
+    : `S${state.sector.depth} · ${curNode?.name || 'Anchor'}`;
+
+  const menuOpen = activeInterface.kind === 'navMenu';
 
   return `
-    <div class="brand-cluster">
-      <div class="brand-emblem" aria-hidden="true">✦</div>
-      <div>
-        <div class="brand-title">Starward</div>
-        <div class="brand-sub">S${state.sector.depth} · ${escapeHtml(locationLabel)}</div>
-      </div>
+    <div class="hud-left">
+      <button type="button" class="hud-loc-btn" data-action="open-popup" data-popup="jump" title="Sector Navigator &amp; Active Location">
+        <span class="hud-emblem" aria-hidden="true">✦</span>
+        <span class="hud-loc-text">
+          <span class="hud-brand-word">STARWARD</span>
+          <span class="hud-loc-sub">${escapeHtml(locationShort)}</span>
+        </span>
+      </button>
     </div>
 
-    <div class="clock-speed-cluster" aria-label="Starward Calendar & Simulation Speed">
-      <button type="button" class="clock-btn ${state.calendar.pausedByCriticalEvent ? 'danger' : ''}" data-action="open-popup" data-popup="calendar" title="Open Starward Calendar & Scheduled Activity Queue">
-        <span class="num" data-bind="sim-clock">${escapeHtml(formatStarwardClock(state.calendar.simTimeMs))}</span>
-      </button>
-      <div class="speed-group" role="group" aria-label="Simulation Speed">
-        ${speeds
-          .map(
-            (sp) => `<button type="button" class="speed-btn ${!state.calendar.pausedByCriticalEvent && state.calendar.speed === sp.s ? 'active' : ''}" data-action="set-speed" data-speed="${sp.s}">${sp.lbl}</button>`,
-          )
-          .join('')}
+    <div class="hud-telemetry" aria-label="Essential Ship Telemetry">
+      <div class="hud-stat">
+        <span class="hud-stat-label">CR</span>
+        <span class="hud-stat-val sd num" data-bind="cr">${formatNum(state.credits)}</span>
+        <span class="hud-stat-rate num" data-bind="ips">+${formatNum(ips)}/s</span>
       </div>
+
+      <button type="button" class="hud-stat-btn" data-action="open-popup" data-popup="ship" data-tab="facilities" title="Ship Hull &amp; Warp Readiness">
+        <span class="hud-stat-label">HULL·WRP</span>
+        <span class="hud-stat-val num" data-bind="hull-warp">${Math.round(state.ship.hullHp)}/${state.ship.hullMax} · ${Math.floor(state.warpCharge)}%</span>
+      </button>
+
+      <button type="button" class="hud-stat-btn" data-action="open-popup" data-popup="ship" data-tab="power" title="Ship Power Network">
+        <span class="hud-stat-label">PWR</span>
+        <span class="hud-stat-val num" style="color:${powerColor}" data-bind="power-readout">${powerSnap.deliveredMw}/${powerSnap.reactorEffectiveMw} MW · ${Math.round(powerSnap.reserveCurrent)}s</span>
+      </button>
     </div>
 
-    <div class="resource-strip" aria-label="Ship Telemetry">
-      <div class="res-metric">
-        <span class="res-label">Credits</span>
-        <span class="res-val sd num" data-bind="cr">${formatNum(state.credits)}</span>
-        <span class="res-sub num" data-bind="ips">+${formatNum(ips)}/s${wage > 0 ? ` · -${wage}` : ''}</span>
+    <div class="hud-right">
+      <div class="hud-time-cluster" aria-label="Starward Time &amp; Speed">
+        <button type="button" class="hud-clock-btn ${state.calendar.pausedByCriticalEvent ? 'danger' : ''}" data-action="open-popup" data-popup="calendar" title="Starward Calendar &amp; Queue">
+          <span class="num" data-bind="sim-clock">${escapeHtml(formatStarwardClock(state.calendar.simTimeMs))}</span>
+        </button>
+        <div class="speed-group" role="group" aria-label="Simulation Speed">
+          ${speeds
+            .map(
+              (sp) => `<button type="button" class="speed-btn ${!state.calendar.pausedByCriticalEvent && state.calendar.speed === sp.s ? 'active' : ''}" data-action="set-speed" data-speed="${sp.s}">${sp.lbl}</button>`,
+            )
+            .join('')}
+        </div>
       </div>
-      <div class="res-metric">
-        <span class="res-label">Data · DM</span>
-        <span class="res-val num"><span data-bind="data">${formatNum(state.data)}</span> · <span class="dm" data-bind="dm">${formatNum(state.darkMatter)}</span></span>
-        <span class="res-sub num">${dataMin > 0 ? `+${dataMin}/m · ` : ''}${maxActiveProbes(state) - activeProbeCount(state)}/${maxActiveProbes(state)} Prb</span>
-      </div>
-      <button type="button" class="power-metric-btn" data-action="open-popup" data-popup="ship" data-tab="power" title="Inspect Unified Ship Power Network & Load Shedding">
-        <span class="res-label">Power Grid</span>
-        <span class="res-val num" style="color:${powerColor}" data-bind="power-readout">${powerSnap.deliveredMw}/${powerSnap.reactorEffectiveMw} MW · ${Math.round(powerSnap.reserveCurrent)}s</span>
-        <span class="res-sub num">${powerSnap.bottleneck === 'none' ? 'Nominal' : powerSnap.bottleneck.replace('_', ' ')}</span>
-      </button>
-      <div class="res-metric">
-        <span class="res-label">${hullLabel} T${state.ship.hullTier}</span>
-        <span class="res-val num" data-bind="hull-warp">${Math.round(state.ship.hullHp)}/${state.ship.hullMax} · ${Math.floor(state.warpCharge)}%</span>
-        <span class="res-sub num" data-bind="cargo-badge">${cargoUsed}/${cargoMax}t · F ${state.fleet.length}/${fleetCap}</span>
-      </div>
-    </div>
 
-    <div class="hud-actions">
-      <button type="button" class="${critCount > 0 ? 'danger crit-pulse' : ''}" data-action="open-popup" data-popup="${critCount > 0 ? 'criticalAlerts' : 'events'}" title="Alerts & Event History">
-        Alerts${critCount > 0 ? ` <span class="badge-count" style="background:rgba(255,122,122,0.28);color:#ffd2d2">${critCount}!</span>` : impCount > 0 ? ` <span class="badge-count">${impCount}</span>` : ''}
+      <button type="button" class="hud-alert-btn ${critCount > 0 ? 'danger crit-pulse' : impCount > 0 ? 'warn-btn' : ''}" data-action="open-popup" data-popup="${critCount > 0 ? 'criticalAlerts' : 'events'}" title="Alerts &amp; Telemetry Log">
+        <span>Alerts</span>
+        ${critCount > 0 ? `<span class="hud-count crit">${critCount}!</span>` : impCount > 0 ? `<span class="hud-count">${impCount}</span>` : ''}
       </button>
-      <button type="button" data-action="open-popup" data-popup="crew">
-        Crew <span class="badge-count">1+${officers}/${offCap}+${enlisted}/${crewCap}</span>
+
+      <button type="button" class="hud-menu-btn ${menuOpen ? 'active' : 'primary'}" data-action="toggle-nav-menu" aria-expanded="${menuOpen ? 'true' : 'false'}" title="Open Ship, Exploration &amp; Operations Menu">
+        <span>${menuOpen ? 'Close' : 'Menu'}</span>
+        ${!menuOpen && activeQueueCount > 0 ? `<span class="hud-count on-primary">${activeQueueCount}</span>` : ''}
       </button>
-      <button type="button" data-action="open-popup" data-popup="fleet">
-        Fleet <span class="badge-count">${state.fleet.length}/${fleetCap}</span>
-      </button>
-      <button type="button" data-action="open-popup" data-popup="factions">Rep</button>
-      <button type="button" class="muted-btn" data-action="open-popup" data-popup="prototypeNote" title="Prototype Reconciliation & Assumptions Notes">?</button>
     </div>
   `;
 }
@@ -131,10 +113,8 @@ export function renderImportantBanner(state: GameState): string {
   if (critCount > 0) {
     return `
       <div class="important-banner crit">
-        <span><b>CRITICAL INTERRUPT (${critCount}):</b> Simulation auto-paused pending review.</span>
-        <div style="display:flex;gap:6px">
-          <button type="button" class="danger" style="min-height:28px;padding:2px 10px;font-size:0.78rem" data-action="open-popup" data-popup="criticalAlerts">Review &amp; Resume</button>
-        </div>
+        <span><b>CRITICAL (${critCount}):</b> Sim auto-paused pending review.</span>
+        <button type="button" class="danger banner-btn" data-action="open-popup" data-popup="criticalAlerts">Review &amp; Resume</button>
       </div>
     `;
   }
@@ -143,57 +123,92 @@ export function renderImportantBanner(state: GameState): string {
   return `
     <div class="important-banner">
       <span><b>${escapeHtml(imp.title)}:</b> ${escapeHtml(imp.detail)}</span>
-      <div style="display:flex;gap:6px">
-        <button type="button" style="min-height:26px;padding:2px 9px;font-size:0.76rem" data-action="open-popup" data-popup="events">History</button>
-        <button type="button" style="min-height:26px;padding:2px 9px;font-size:0.76rem" data-action="ack-critical" data-id="${escapeHtml(imp.id)}">Dismiss</button>
+      <div class="banner-actions">
+        <button type="button" class="banner-btn" data-action="open-popup" data-popup="events">History</button>
+        <button type="button" class="banner-btn" data-action="ack-critical" data-id="${escapeHtml(imp.id)}">Dismiss</button>
       </div>
     </div>
   `;
 }
 
-export function renderCommandDock(state: GameState, activeSystemNodeId: number | null, now = Date.now()): string {
+export function renderMapEdgeControls(
+  state: GameState,
+  activeSystemNodeId: number | null,
+  heatOverlay: boolean,
+  zoom: number,
+  now = Date.now(),
+): string {
+  const curNode = state.sector.nodes.find((n) => n.id === state.currentNodeId) || state.sector.nodes[0];
   const cdMs = radarCooldownSec(state) * 1000;
   const remSec = Math.max(0, Math.ceil((state.lastScanTime + cdMs - now) / 1000));
   const scannerPowered = isModulePowered(state, 'scanner');
   const scanReady = scannerPowered && remSec <= 0;
   const warpReady = state.warpCharge >= 50;
-  const jumpInfo = sectorJumpDarkMatterPreview(state);
-  const canJump = jumpInfo.chartedCount >= 2;
-  const latestFeed = state.feed[0]?.text ?? 'Select any star system to explore.';
   const scanLabel = activeSystemNodeId !== null ? 'System Sweep' : 'Radar Scan';
   const passivePct = Math.round((state.passiveScanProgress || 0) * 100);
   const scanRangeLy = getScannerRangeLy(state);
-  const activeActCount = state.activities.filter((a) => a.status === 'active' || a.status === 'scheduled').length;
 
-  const cardBtn =
+  const navEdgeBtn =
     activeSystemNodeId !== null
-      ? `<button type="button" data-action="start-sweep-cards" data-node="${activeSystemNodeId}">Patrol Cards</button>`
-      : '';
+      ? `<button type="button" class="map-edge-btn accent-outline" data-action="exit-system">← Sector Map</button>
+         <button type="button" class="map-edge-btn" data-action="start-sweep-cards" data-node="${activeSystemNodeId}">Patrol Cards</button>`
+      : curNode.entered
+        ? `<button type="button" class="map-edge-btn accent-outline" data-action="enter-system" data-node="${curNode.id}">Enter ${escapeHtml(curNode.name)}</button>`
+        : '';
+
+  const sectorMissions =
+    activeSystemNodeId === null
+      ? state.missions.filter((m) => m.scope === 'sector')
+      : state.missions.filter((m) => m.scope === 'system' && m.nodeId === activeSystemNodeId);
+
+  const flightChips = [
+    ...sectorMissions.slice(0, 3).map((m) => {
+      const rem = Math.max(0, (m.endTime - now) / 1000);
+      return activeSystemNodeId === null
+        ? `<button type="button" class="map-flight-chip" data-action="select-node" data-node="${m.nodeId}">
+             <span>${escapeHtml(m.label)}</span>
+             <b class="num" data-mission-timer="${escapeHtml(m.id)}" data-end="${m.endTime}">${formatDuration(rem)}</b>
+           </button>`
+        : `<button type="button" class="map-flight-chip" data-action="select-poi" data-node="${m.nodeId}" data-poi="${escapeHtml(m.poiId || '')}">
+             <span>${escapeHtml(m.label)}</span>
+             <b class="num" data-mission-timer="${escapeHtml(m.id)}" data-end="${m.endTime}">${formatDuration(rem)}</b>
+           </button>`;
+    }),
+    ...(activeSystemNodeId === null
+      ? state.fleet.slice(0, 2).map((f) => {
+          const rem = f.active ? Math.max(0, (f.cycleEnd - now) / 1000) : 0;
+          return `<button type="button" class="map-flight-chip fleet" data-action="open-popup" data-popup="fleet">
+            <span>${escapeHtml(f.name)} [${f.order}]</span>
+            <b class="num" ${f.active ? `data-mission-timer="${escapeHtml(f.id)}" data-end="${f.cycleEnd}"` : ''}>${f.active ? formatDuration(rem) : 'DOCKED'}</b>
+          </button>`;
+        })
+      : []),
+  ].join('');
 
   return `
-    <div class="dock-status">
-      <span class="num" style="color:${scannerPowered ? 'var(--accent)' : 'var(--warn)'};margin-right:8px" data-bind="passive-scan">
-        ${scannerPowered ? `Passive Scan ${passivePct}% (${scanRangeLy} LY)` : 'Scanner Unpowered'}
-      </span>
-      <span class="dim" data-bind="feed">${escapeHtml(latestFeed)}</span>
+    <div class="map-bottom-left">
+      ${flightChips ? `<div class="map-flights-row">${flightChips}</div>` : ''}
+      <div class="map-action-strip" aria-label="Tactical Map Controls">
+        ${navEdgeBtn}
+        <button type="button" class="map-edge-btn ${scanReady ? 'primary' : ''}" data-action="radar-scan" data-bind="scan-btn" data-system-label="${scanLabel}" ${scanReady ? '' : 'disabled'}>
+          ${!scannerPowered ? `${scanLabel} (No Pwr)` : remSec <= 0 ? scanLabel : `${scanLabel} (${formatDuration(remSec)})`}
+        </button>
+        <button type="button" class="map-edge-btn ${warpReady ? 'void-btn' : ''}" data-action="warp-pulse" data-bind="warp-btn" ${warpReady ? '' : 'disabled'}>
+          Warp (${Math.floor(state.warpCharge)}%)
+        </button>
+        <button type="button" class="map-edge-btn ${heatOverlay ? 'warn-active' : ''}" data-action="toggle-heat" title="Toggle Market Heat Overlay">
+          ${heatOverlay ? 'Heat On' : 'Heat'}
+        </button>
+        <span class="map-passive-readout num" style="color:${scannerPowered ? 'var(--dim)' : 'var(--warn)'}" data-bind="passive-scan">
+          ${scannerPowered ? `Auto ${passivePct}% · ${scanRangeLy} LY` : 'Scanner Off'}
+        </span>
+      </div>
     </div>
-    <div class="dock-actions">
-      <button type="button" class="${scanReady ? 'primary' : ''}" data-action="radar-scan" data-bind="scan-btn" data-system-label="${scanLabel}" ${scanReady ? '' : 'disabled'}>
-        ${!scannerPowered ? `${scanLabel} (No Pwr)` : remSec <= 0 ? scanLabel : `${scanLabel} (${formatDuration(remSec)})`}
-      </button>
-      ${cardBtn}
-      <button type="button" class="${warpReady ? 'void-btn' : ''}" data-action="warp-pulse" data-bind="warp-btn" ${warpReady ? '' : 'disabled'}>
-        Warp (${Math.floor(state.warpCharge)}%)
-      </button>
-      <button type="button" data-action="open-popup" data-popup="cargo">Cargo &amp; Transfers</button>
-      <button type="button" data-action="open-popup" data-popup="ship" data-tab="power">Ship &amp; Power</button>
-      <button type="button" data-action="open-popup" data-popup="calendar">
-        Queue${activeActCount > 0 ? ` <span class="badge-count">${activeActCount}</span>` : ''}
-      </button>
-      <button type="button" class="${canJump ? 'primary' : ''}" data-action="open-popup" data-popup="jump">
-        Sectors (S${state.sector.depth}/${state.unlockedSectorDepth})
-      </button>
-      <button type="button" data-action="open-popup" data-popup="codex">Codex</button>
+
+    <div class="map-zoom-controls" aria-label="Map zoom controls">
+      <button type="button" data-action="zoom-out" title="Zoom Out">−</button>
+      <button type="button" data-action="zoom-reset" title="Reset Camera" data-bind="zoom-level">${zoom.toFixed(1)}×</button>
+      <button type="button" data-action="zoom-in" title="Zoom In">+</button>
     </div>
   `;
 }

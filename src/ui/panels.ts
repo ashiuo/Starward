@@ -67,6 +67,22 @@ export interface EventFilterState {
   cycle: number | 'all';
 }
 
+export function renderOverlayControls(
+  backLabel?: string | null,
+  closeLabel = 'Close',
+  allowClose = true,
+  closeAction = 'close-overlay',
+): string {
+  const backBtn = backLabel
+    ? `<button type="button" class="overlay-back-btn" data-action="overlay-back">← ${escapeHtml(backLabel)}</button>`
+    : '';
+  const closeBtn = allowClose
+    ? `<button type="button" class="popup-close" data-action="${escapeHtml(closeAction)}">${escapeHtml(closeLabel)}</button>`
+    : '';
+  if (!backBtn && !closeBtn) return '';
+  return `<div class="overlay-head-controls">${backBtn}${closeBtn}</div>`;
+}
+
 export function renderContextDrawerHtml(
   state: GameState,
   selection: ContextSelection,
@@ -94,7 +110,7 @@ export function renderContextDrawerHtml(
           <div class="popup-kicker" style="color:var(--purple)">Outer Sector Beacon</div>
           <h3>${escapeHtml(marker.name)}</h3>
         </div>
-        <button type="button" class="drawer-close" data-action="close-drawer">✕</button>
+        <button type="button" class="drawer-close" data-action="close-overlay" aria-label="Close inspector">✕</button>
       </div>
       <div class="stat-grid" style="grid-template-columns:1fr 1fr">
         <div class="stat-tile"><span>Destination</span><b>Sector ${marker.targetDepth}</b></div>
@@ -158,7 +174,7 @@ export function renderContextDrawerHtml(
           <div class="popup-kicker">${escapeHtml(node.biome)} · ${node.entered ? configLabel : 'Unentered Signal'}</div>
           <h3>${escapeHtml(node.name)}</h3>
         </div>
-        <button type="button" class="drawer-close" data-action="close-drawer">✕</button>
+        <button type="button" class="drawer-close" data-action="close-overlay" aria-label="Close inspector">✕</button>
       </div>
       <div class="stat-grid" style="grid-template-columns:1fr 1fr">
         <div class="stat-tile"><span>Distance</span><b class="num">${isHere ? '0.0 LY (Here)' : `${distLy} LY`}</b></div>
@@ -181,12 +197,12 @@ export function renderContextDrawerHtml(
         </button>
         ${
           stationPoi && isHere
-            ? `<button type="button" data-action="open-popup" data-popup="cargo" data-target="station:${state.sector.depth}:${node.id}:${escapeHtml(stationPoi.id)}">
+            ? `<button type="button" data-action="open-popup" data-popup="cargo" data-target="station:${state.sector.depth}:${node.id}:${escapeHtml(stationPoi.id)}" data-push-back="true">
                  Transfer Station Storage
                </button>`
             : ''
         }
-        <button type="button" data-action="inspect-node" data-node="${node.id}">Full Ops &amp; Probes</button>
+        <button type="button" data-action="inspect-node" data-node="${node.id}" data-push-back="true">Full Ops &amp; Probes</button>
       </div>
       <div class="dim" style="font-size:0.75rem;margin-top:8px">
         Scanner range: <b class="num">${scanRangeLy} LY</b> · Power: <b class="num">${getScannerPower(state)}</b>
@@ -223,7 +239,7 @@ export function renderContextDrawerHtml(
             <div class="popup-kicker">${poi.kind === 'moon' ? `Moon of ${escapeHtml(parentPlanet?.name || node.name)}` : 'Planetary Body'}</div>
             <h3>${escapeHtml(poi.name)}</h3>
           </div>
-          <button type="button" class="drawer-close" data-action="close-drawer">✕</button>
+          <button type="button" class="drawer-close" data-action="close-overlay" aria-label="Close inspector">✕</button>
         </div>
         <div class="stat-grid" style="grid-template-columns:1fr 1fr">
           <div class="stat-tile"><span>Survey State</span><b style="color:${poi.explored ? 'var(--accent)' : 'var(--warn)'}">${exploredLabel}</b></div>
@@ -237,7 +253,7 @@ export function renderContextDrawerHtml(
           </button>
           ${
             hub
-              ? `<button type="button" data-action="inspect-poi" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}">Open Hub Market &amp; Contracts</button>`
+              ? `<button type="button" data-action="inspect-poi" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" data-push-back="true">Open Hub Market &amp; Contracts</button>`
               : ''
           }
           ${
@@ -249,7 +265,7 @@ export function renderContextDrawerHtml(
           }
           ${
             outpostView
-              ? `<button type="button" data-action="open-popup" data-popup="cargo" data-target="${escapeHtml(outpostView.key)}">
+              ? `<button type="button" data-action="open-popup" data-popup="cargo" data-target="${escapeHtml(outpostView.key)}" data-push-back="true">
                    Outpost Storage (${outpostView.usedCapacity}/${outpostView.maxCapacity}u)
                  </button>
                  <button type="button" data-action="start-activity" data-recipe="outpost_cargo_module" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" data-offset="0">
@@ -275,7 +291,7 @@ export function renderContextDrawerHtml(
             <div class="popup-kicker">${escapeHtml(st.specialty)} Station · Mk.${st.level}</div>
             <h3>${escapeHtml(poi.name)}</h3>
           </div>
-          <button type="button" class="drawer-close" data-action="close-drawer">✕</button>
+          <button type="button" class="drawer-close" data-action="close-overlay" aria-label="Close inspector">✕</button>
         </div>
         <div class="cap-strip">
           ${caps.map((c) => `<span class="cap-tag">${escapeHtml(CAPABILITY_LABELS[c])}</span>`).join('')}
@@ -289,10 +305,10 @@ export function renderContextDrawerHtml(
           <button type="button" class="primary" data-action="dock-station" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" ${!isHere || dockRem > 0 ? 'disabled' : ''}>
             ${dockRem > 0 ? `Dock Cooldown (${dockRem}s)` : 'Dock & Recharge'}
           </button>
-          <button type="button" data-action="open-popup" data-popup="cargo" data-target="station:${state.sector.depth}:${node.id}:${escapeHtml(poi.id)}" ${isHere ? '' : 'disabled'}>
+          <button type="button" data-action="open-popup" data-popup="cargo" data-target="station:${state.sector.depth}:${node.id}:${escapeHtml(poi.id)}" data-push-back="true" ${isHere ? '' : 'disabled'}>
             Transfer Ship ↔ Station Storage
           </button>
-          <button type="button" data-action="inspect-poi" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}">
+          <button type="button" data-action="inspect-poi" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" data-push-back="true">
             Full Station Console (Refinery &amp; Contracts)
           </button>
         </div>
@@ -321,7 +337,7 @@ export function renderContextDrawerHtml(
           <div class="popup-kicker">${escapeHtml(node.name)} · ${escapeHtml(poi.subtitle)}</div>
           <h3>${escapeHtml(poi.name)}</h3>
         </div>
-        <button type="button" class="drawer-close" data-action="close-drawer">✕</button>
+        <button type="button" class="drawer-close" data-action="close-overlay" aria-label="Close inspector">✕</button>
       </div>
       <p class="dim" style="font-size:0.82rem">${escapeHtml(poi.description)}</p>
       <div class="drawer-actions">
@@ -332,7 +348,7 @@ export function renderContextDrawerHtml(
               ? `<button type="button" class="primary" data-action="start-mining-cards" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}">Launch Rolling Mining Run</button>`
               : `<button type="button" class="primary" data-action="start-encounter-cards" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}">Open Encounter Deck</button>`
         }
-        <button type="button" data-action="inspect-poi" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}">Open Detailed Operations</button>
+        <button type="button" data-action="inspect-poi" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" data-push-back="true">Open Detailed Operations</button>
       </div>
     `;
   }
@@ -476,6 +492,7 @@ export function renderCargoTransfersPopupHtml(
   state: GameState,
   targetKeyParam: string | undefined,
   qty: number,
+  backLabel?: string | null,
 ): { html: string; narrow: boolean; hasDrawer: boolean } {
   const allViews = listAllLocationInventories(state);
   const shipView = allViews.find((v) => v.kind === 'ship')!;
@@ -558,7 +575,7 @@ export function renderCargoTransfersPopupHtml(
           <div class="popup-kicker">Physical Location-Bound Inventories</div>
           <h2>Cargo Hold &amp; Zero-Time Transfers</h2>
         </div>
-        <button type="button" class="popup-close" data-action="close-popup">Close</button>
+        ${renderOverlayControls(backLabel, 'Close')}
       </div>
 
       <div class="stat-grid" style="margin-top:0">
@@ -603,7 +620,7 @@ export function renderCargoTransfersPopupHtml(
   };
 }
 
-export function renderCalendarPopupHtml(state: GameState): { html: string; narrow: boolean; hasDrawer: boolean } {
+export function renderCalendarPopupHtml(state: GameState, backLabel?: string | null): { html: string; narrow: boolean; hasDrawer: boolean } {
   const parts = getStarwardDateParts(state.calendar.simTimeMs);
   const speeds: Array<{ s: SimSpeed; lbl: string }> = [
     { s: 0, lbl: 'Pause ||' },
@@ -644,7 +661,7 @@ export function renderCalendarPopupHtml(state: GameState): { html: string; narro
           <div class="popup-kicker">Starward Galactic Calendar · Offline Cap 24h (1× Sim)</div>
           <h2 class="num">${formatStarwardClock(state.calendar.simTimeMs)}</h2>
         </div>
-        <button type="button" class="popup-close" data-action="close-popup">Close</button>
+        ${renderOverlayControls(backLabel, 'Close')}
       </div>
 
       <div class="stat-grid">
@@ -756,12 +773,12 @@ export function renderCriticalAlertsPopupHtml(state: GameState): { html: string;
           <div class="popup-kicker" style="color:var(--danger)">Emergency Interrupt · Simulation Paused</div>
           <h2>Critical Alerts (${crits.length})</h2>
         </div>
-        ${crits.length === 0 ? `<button type="button" class="popup-close" data-action="close-popup">Close</button>` : ''}
+        ${crits.length === 0 ? renderOverlayControls(null, 'Close') : ''}
       </div>
       ${
         crits.length === 0
           ? `<p class="dim">All critical alerts are cleared.</p>
-             <div style="display:flex;justify-content:flex-end"><button type="button" class="primary" data-action="close-popup">Resume</button></div>`
+             <div style="display:flex;justify-content:flex-end"><button type="button" class="primary" data-action="close-overlay">Resume</button></div>`
           : `
             <p class="dim">Simulation time is paused until you review and acknowledge these urgent alerts:</p>
             ${crits
@@ -781,7 +798,7 @@ export function renderCriticalAlertsPopupHtml(state: GameState): { html: string;
               )
               .join('')}
             <div style="display:flex;justify-content:space-between;gap:8px;margin-top:12px">
-              <button type="button" data-action="open-popup" data-popup="ship">Inspect Power</button>
+              <button type="button" data-action="open-popup" data-popup="ship" data-tab="power" data-push-back="true">Inspect Power</button>
               <button type="button" class="primary" data-action="ack-critical" data-id="all">Acknowledge All &amp; Resume Sim</button>
             </div>
           `
@@ -793,6 +810,7 @@ export function renderCriticalAlertsPopupHtml(state: GameState): { html: string;
 export function renderEventsHistoryPopupHtml(
   state: GameState,
   filters: EventFilterState,
+  backLabel?: string | null,
 ): { html: string; narrow: boolean; hasDrawer: boolean } {
   const filtered = filterEvents(
     state.events,
@@ -811,7 +829,7 @@ export function renderEventsHistoryPopupHtml(
           <div class="popup-kicker">Chronological Ship Telemetry</div>
           <h2>Event &amp; Alert History (${filtered.length})</h2>
         </div>
-        <button type="button" class="popup-close" data-action="close-popup">Close</button>
+        ${renderOverlayControls(backLabel, 'Close')}
       </div>
 
       <div class="row-item" style="padding:4px 0 10px">
@@ -933,7 +951,7 @@ export function renderOfflineSummaryPopupHtml(state: GameState): { html: string;
   };
 }
 
-export function renderPrototypeNotePopupHtml(): { html: string; narrow: boolean; hasDrawer: boolean } {
+export function renderPrototypeNotePopupHtml(backLabel?: string | null): { html: string; narrow: boolean; hasDrawer: boolean } {
   return {
     narrow: false,
     hasDrawer: false,
@@ -943,7 +961,7 @@ export function renderPrototypeNotePopupHtml(): { html: string; narrow: boolean;
           <div class="popup-kicker">Architecture &amp; Reconciliation Reference</div>
           <h2>Starward Full Prototype Notes</h2>
         </div>
-        <button type="button" class="popup-close" data-action="close-popup">Close</button>
+        ${renderOverlayControls(backLabel, 'Close')}
       </div>
       <div class="entity-card" style="margin-bottom:10px">
         <b>Active Prototype Loops (Implemented &amp; Testable)</b>

@@ -1,11 +1,11 @@
 const DEFAULT_BASE_W = 900;
 const DEFAULT_BASE_H = 520;
-const MIN_ZOOM = 1;
+const MIN_ZOOM = 0.85;
 const MAX_ZOOM = 4.5;
 
 /**
  * Vector SVG camera controller supporting Android 2-finger pinch-to-zoom,
- * 1-finger panning, desktop wheel zoom, and crisp LOD scaling without zooming the page.
+ * smooth 1-finger panning with bounded slack, wheel zoom, and orientation-safe resize syncing.
  */
 export class MapViewportController {
   private zoom = 1;
@@ -13,10 +13,12 @@ export class MapViewportController {
   private cy = DEFAULT_BASE_H / 2;
 
   private pointers = new Map<number, { x: number; y: number }>();
+  private pointerStart = new Map<number, { x: number; y: number }>();
   private lastPinchDist = 0;
   private dragMoved = false;
   private suppressClickUntil = 0;
   private stageEl: HTMLElement | null = null;
+  private zoomReadoutEl: HTMLElement | null = null;
 
   private getBaseDims(): { baseW: number; baseH: number } {
     const svg = this.stageEl?.querySelector<SVGSVGElement>('.map-svg');
@@ -46,6 +48,10 @@ export class MapViewportController {
     );
   }
 
+  setZoomReadoutElement(el: HTMLElement | null): void {
+    this.zoomReadoutEl = el;
+  }
+
   shouldSuppressClick(now = Date.now()): boolean {
     return now < this.suppressClickUntil;
   }
@@ -59,6 +65,10 @@ export class MapViewportController {
     this.zoom = 1;
     this.cx = baseW / 2;
     this.cy = baseH / 2;
+    this.applyToStage();
+  }
+
+  recalculateOnResize(): void {
     this.applyToStage();
   }
 
@@ -84,18 +94,26 @@ export class MapViewportController {
     this.stageEl.style.setProperty('--map-zoom', this.zoom.toFixed(2));
     this.stageEl.classList.toggle('map-zoomed-deep', this.zoom >= 1.65);
 
-    const zoomReadout = this.stageEl.querySelector('[data-bind="zoom-level"]');
-    if (zoomReadout) {
-      zoomReadout.textContent = `${this.zoom.toFixed(1)}×`;
+    const readout =
+      this.zoomReadoutEl?.querySelector('[data-bind="zoom-level"]') ||
+      this.stageEl.querySelector('[data-bind="zoom-level"]');
+    if (readout) {
+      readout.textContent = `${this.zoom.toFixed(1)}×`;
     }
   }
 
   private clampCamera(baseW: number, baseH: number): void {
     this.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, this.zoom));
-    const halfW = baseW / this.zoom / 2;
-    const halfH = baseH / this.zoom / 2;
-    this.cx = Math.max(halfW, Math.min(baseW - halfW, this.cx));
-    this.cy = Math.max(halfH, Math.min(baseH - halfH, this.cy));
+    const viewW = baseW / this.zoom;
+    const viewH = baseH / this.zoom;
+    const slackX = 110;
+    const slackY = 75;
+    const minCx = Math.min(baseW / 2, viewW / 2 - slackX);
+    const maxCx = Math.max(baseW / 2, baseW - viewW / 2 + slackX);
+    const minCy = Math.min(baseH / 2, viewH / 2 - slackY);
+    const maxCy = Math.max(baseH / 2, baseH - viewH / 2 + slackY);
+    this.cx = Math.max(minCx, Math.min(maxCx, this.cx));
+    this.cy = Math.max(minCy, Math.min(maxCy, this.cy));
   }
 
   private zoomAroundClientPoint(factor: number, clientX: number, clientY: number): void {
@@ -125,6 +143,7 @@ export class MapViewportController {
     if (target?.closest('button')) return;
 
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    this.pointerStart.set(e.pointerId, { x: e.clientX, y: e.clientY });
     this.dragMoved = false;
     if (this.pointers.size === 2) {
       this.lastPinchDist = this.computePinchDistance();
@@ -152,7 +171,11 @@ export class MapViewportController {
       return;
     }
 
-    if (this.pointers.size === 1 && (this.zoom > 1.02 || Math.hypot(dxPx, dyPx) > 4)) {
+    if (this.pointers.size === 1) {
+      const start = this.pointerStart.get(e.pointerId) || prev;
+      const totalDist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+      if (totalDist < 5 && !this.dragMoved) return;
+
       const svg = this.stageEl?.querySelector<SVGSVGElement>('.map-svg');
       if (!svg) return;
       const rect = svg.getBoundingClientRect();
@@ -163,15 +186,14 @@ export class MapViewportController {
       const worldPerPxY = baseH / this.zoom / rect.height;
       this.cx -= dxPx * worldPerPxX;
       this.cy -= dyPx * worldPerPxY;
-      if (Math.hypot(dxPx, dyPx) > 2.5) {
-        this.dragMoved = true;
-      }
+      this.dragMoved = true;
       this.applyToStage();
     }
   }
 
   private onPointerUp(e: PointerEvent): void {
     this.pointers.delete(e.pointerId);
+    this.pointerStart.delete(e.pointerId);
     if (this.pointers.size < 2) {
       this.lastPinchDist = 0;
     }

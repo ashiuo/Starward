@@ -65,15 +65,12 @@ import {
   formatDuration,
   formatNum,
   getScannerRangeLy,
-  maxCargoCapacity,
   passiveCreditsPerSec,
   radarCooldownSec,
-  usedCargoWeight,
 } from '../scripts/state';
 import { deleteSlot, listSaveSlots, loadSlot, SAVE_SLOTS, saveSlot, setActiveSlotId } from '../scripts/storage';
 import type {
   ActivityKind,
-  ContextSelection,
   EventCategory,
   EventSeverity,
   FleetOrderKind,
@@ -87,17 +84,18 @@ import type {
   ShipBayKey,
   SimSpeed,
 } from '../scripts/types';
-import { renderCommandDock, renderHudBar, renderImportantBanner } from './hud';
+import { renderHudBar, renderImportantBanner, renderMapEdgeControls } from './hud';
 import { MapViewportController } from './mapViewport';
+import { renderNavMenuHtml } from './navMenu';
 import { renderContextDrawerHtml, type EventFilterState } from './panels';
 import { renderPopupHtml } from './popups';
 import { renderStarMap } from './starMap';
+import { UIStateController, type PrimaryInterfaceState } from './uiState';
 
 export class StarwardShell {
   private state: GameState;
-  private activePopup: PopupKind = null;
+  private ui = new UIStateController();
   private activeSystemNodeId: number | null = null;
-  private contextSelection: ContextSelection = null;
   private shipTab: 'power' | 'modules' | 'facilities' = 'power';
   private eventFilters: EventFilterState = { severity: 'all', category: 'all', cycle: 'all' };
   private heatOverlay = false;
@@ -110,15 +108,41 @@ export class StarwardShell {
   private lastStorageErrorToastAt = 0;
   private lastClick = { x: 0, y: 0 };
   private viewport = new MapViewportController();
+  private historyPushed = false;
 
   private hudEl!: HTMLElement;
   private bannerEl!: HTMLElement;
   private mapEl!: HTMLElement;
-  private drawerEl!: HTMLElement;
-  private dockEl!: HTMLElement;
-  private popupBackdropEl!: HTMLElement;
+  private mapEdgeEl!: HTMLElement;
+  private overlayLayerEl!: HTMLElement;
   private warpBannerEl!: HTMLElement;
   private toastEl!: HTMLElement;
+
+  private readonly onWindowKeyDown = (ev: KeyboardEvent) => {
+    if (ev.key === 'Escape') {
+      const changed = this.ui.handleEscape(this.state);
+      if (changed) {
+        fx.playTone('click', this.state.sfxEnabled);
+        this.syncOverlayHistoryState();
+        this.renderHudAndOverlays();
+      } else if (this.ui.isCriticalLocked(this.state)) {
+        this.showToast('Acknowledge critical alerts to resume command.');
+      }
+    }
+  };
+
+  private readonly onPopState = () => {
+    this.historyPushed = false;
+    if (this.ui.getActive().kind !== 'none') {
+      if (this.ui.isCriticalLocked(this.state)) {
+        this.syncOverlayHistoryState();
+        this.showToast('Acknowledge critical alerts to resume command.');
+        return;
+      }
+      this.ui.closeToMap(this.state);
+      this.renderHudAndOverlays();
+    }
+  };
 
   constructor(initialState: GameState) {
     this.state = initialState;
@@ -127,29 +151,26 @@ export class StarwardShell {
   mount(root: HTMLElement): void {
     root.innerHTML = `
       <div class="app-shell">
+        <main class="map-stage" id="map-stage" aria-label="Star Sector Map"></main>
         <header class="hud-bar" id="hud-bar"></header>
         <div class="important-banner-slot" id="important-banner" hidden></div>
-        <div class="workspace-split">
-          <section class="map-stage" id="map-stage" aria-label="Star Sector Map"></section>
-          <aside class="context-drawer" id="context-drawer" hidden aria-label="Selection Inspector"></aside>
-        </div>
-        <footer class="command-dock" id="command-dock"></footer>
+        <div class="map-edge-layer" id="map-edge-layer"></div>
+        <div class="overlay-layer" id="overlay-layer" hidden data-mode="none"></div>
       </div>
       <div class="warp-fx-banner" id="warp-fx-banner" hidden role="status"></div>
-      <div class="popup-backdrop" id="popup-backdrop" hidden role="dialog" aria-modal="true"></div>
       <div id="toast" hidden role="status" aria-live="polite"></div>
     `;
 
     this.hudEl = root.querySelector('#hud-bar')!;
     this.bannerEl = root.querySelector('#important-banner')!;
     this.mapEl = root.querySelector('#map-stage')!;
-    this.drawerEl = root.querySelector('#context-drawer')!;
-    this.dockEl = root.querySelector('#command-dock')!;
+    this.mapEdgeEl = root.querySelector('#map-edge-layer')!;
+    this.overlayLayerEl = root.querySelector('#overlay-layer')!;
     this.warpBannerEl = root.querySelector('#warp-fx-banner')!;
-    this.popupBackdropEl = root.querySelector('#popup-backdrop')!;
     this.toastEl = root.querySelector('#toast')!;
 
     this.viewport.bindStage(this.mapEl);
+    this.viewport.setZoomReadoutElement(this.mapEdgeEl);
     fx.setVfxEnabled(this.state.vfxEnabled);
     musicSynth.configure(this.state.musicEnabled, this.state.musicTrack, this.state.musicVolume);
 
@@ -171,29 +192,51 @@ export class StarwardShell {
       }
     });
 
-    window.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Escape') {
-        if (this.activePopup && this.activePopup.type !== 'criticalAlerts') {
-          this.activePopup = null;
-          this.renderPopup();
-        } else if (this.contextSelection) {
-          this.contextSelection = null;
-          this.renderContextDrawer();
-        }
-      }
-    });
+    window.addEventListener('keydown', this.onWindowKeyDown);
+    window.addEventListener('popstate', this.onPopState);
 
     void this.refreshSlotSummaries();
     this.renderAll();
+  }
+
+  destroy(): void {
+    window.removeEventListener('keydown', this.onWindowKeyDown);
+    window.removeEventListener('popstate', this.onPopState);
   }
 
   getState(): GameState {
     return this.state;
   }
 
+  getUIState(): PrimaryInterfaceState {
+    return this.ui.getActive();
+  }
+
+  recalculateViewport(): void {
+    this.viewport.recalculateOnResize();
+  }
+
   setInitialPopup(popup: PopupKind): void {
-    this.activePopup = popup;
-    this.renderPopup();
+    if (popup === null) {
+      this.ui.closeToMap(this.state);
+    } else {
+      this.ui.openPopup(popup);
+    }
+    this.syncOverlayHistoryState();
+    this.renderHudAndOverlays();
+  }
+
+  private syncOverlayHistoryState(): void {
+    if (typeof window === 'undefined' || !window.history?.pushState) return;
+    const isOverlayOpen = this.ui.getActive().kind !== 'none';
+    if (isOverlayOpen && !this.historyPushed) {
+      try {
+        window.history.pushState({ starwardOverlay: true }, '');
+        this.historyPushed = true;
+      } catch {
+        // Ignore history restriction in sandboxed frames
+      }
+    }
   }
 
   async refreshSlotSummaries(): Promise<void> {
@@ -214,8 +257,9 @@ export class StarwardShell {
       }));
       this.reportStorageError('Unable to list save slots', err, false);
     }
-    if (this.activePopup?.type === 'codex' && this.codexTab === 'settings') {
-      this.renderPopup();
+    const activePopup = this.ui.getActivePopup();
+    if (activePopup?.type === 'codex' && this.codexTab === 'settings') {
+      this.renderOverlayLayer();
     }
   }
 
@@ -226,8 +270,9 @@ export class StarwardShell {
       this.lastStorageErrorToastAt = now;
       this.showToast(`${context}: ${detail}`);
     }
-    if (this.activePopup?.type === 'codex' && this.codexTab === 'settings') {
-      this.renderPopup(now);
+    const activePopup = this.ui.getActivePopup();
+    if (activePopup?.type === 'codex' && this.codexTab === 'settings') {
+      this.renderOverlayLayer(now);
     }
   }
 
@@ -252,7 +297,7 @@ export class StarwardShell {
     this.warpBannerEl.hidden = false;
     this.warpBannerEl.innerHTML = `
       <span>✦ ${label}</span>
-      <button type="button" style="min-height:26px;padding:2px 9px;font-size:0.74rem" data-action="skip-warp-fx">Skip FX</button>
+      <button type="button" class="banner-btn" data-action="skip-warp-fx">Skip FX</button>
     `;
     window.clearTimeout(this.warpBannerTimer);
     this.warpBannerTimer = window.setTimeout(() => {
@@ -274,7 +319,8 @@ export class StarwardShell {
       if (o.floatText) fx.spawnFloatText(o.floatText, this.lastClick.x || undefined, this.lastClick.y || undefined);
       if (o.radarPulse) this.radarAnimAt = Date.now();
       if (o.popup !== undefined) {
-        this.activePopup = o.popup;
+        this.ui.applyEnginePopupOutcome(o.popup, this.state);
+        this.syncOverlayHistoryState();
       }
       needsRender = true;
     }
@@ -291,17 +337,12 @@ export class StarwardShell {
   updateLiveTimers(now = Date.now()): void {
     const crEl = this.hudEl.querySelector('[data-bind="cr"]');
     const ipsEl = this.hudEl.querySelector('[data-bind="ips"]');
-    const dataEl = this.hudEl.querySelector('[data-bind="data"]');
-    const dmEl = this.hudEl.querySelector('[data-bind="dm"]');
     const hullWarpEl = this.hudEl.querySelector('[data-bind="hull-warp"]');
-    const cargoBadgeEl = this.hudEl.querySelector('[data-bind="cargo-badge"]');
     const clockEl = this.hudEl.querySelector('[data-bind="sim-clock"]');
     const powerEl = this.hudEl.querySelector('[data-bind="power-readout"]');
 
     if (crEl) crEl.textContent = formatNum(this.state.credits);
     if (ipsEl) ipsEl.textContent = `+${formatNum(passiveCreditsPerSec(this.state))}/s`;
-    if (dataEl) dataEl.textContent = formatNum(this.state.data);
-    if (dmEl) dmEl.textContent = formatNum(this.state.darkMatter);
     if (clockEl) clockEl.textContent = formatStarwardClock(this.state.calendar.simTimeMs);
     if (powerEl) {
       const pSnap = evaluatePowerNetwork(this.state);
@@ -310,34 +351,31 @@ export class StarwardShell {
     if (hullWarpEl) {
       hullWarpEl.textContent = `${Math.round(this.state.ship.hullHp)}/${this.state.ship.hullMax} · ${Math.floor(this.state.warpCharge)}%`;
     }
-    if (cargoBadgeEl) {
-      cargoBadgeEl.textContent = `${usedCargoWeight(this.state)}/${maxCargoCapacity(this.state)}t`;
-    }
 
-    const passiveEl = this.dockEl.querySelector('[data-bind="passive-scan"]');
+    const passiveEl = this.mapEdgeEl.querySelector('[data-bind="passive-scan"]');
     if (passiveEl) {
       const scanPowered = isModulePowered(this.state, 'scanner');
       passiveEl.textContent = scanPowered
-        ? `Passive Scan ${Math.round((this.state.passiveScanProgress || 0) * 100)}% (${getScannerRangeLy(this.state)} LY)`
-        : 'Scanner Unpowered';
+        ? `Auto ${Math.round((this.state.passiveScanProgress || 0) * 100)}% · ${getScannerRangeLy(this.state)} LY`
+        : 'Scanner Off';
     }
 
-    const scanBtn = this.dockEl.querySelector('[data-bind="scan-btn"]') as HTMLButtonElement | null;
+    const scanBtn = this.mapEdgeEl.querySelector('[data-bind="scan-btn"]') as HTMLButtonElement | null;
     if (scanBtn) {
       const label = scanBtn.dataset.systemLabel || 'Radar Scan';
       const cdMs = radarCooldownSec(this.state) * 1000;
       const remSec = Math.max(0, Math.ceil((this.state.lastScanTime + cdMs - now) / 1000));
       const powered = isModulePowered(this.state, 'scanner');
       scanBtn.disabled = !powered || remSec > 0;
-      scanBtn.className = powered && remSec <= 0 ? 'primary' : '';
+      scanBtn.className = `map-edge-btn ${powered && remSec <= 0 ? 'primary' : ''}`;
       scanBtn.textContent = !powered ? `${label} (No Pwr)` : remSec <= 0 ? label : `${label} (${formatDuration(remSec)})`;
     }
 
-    const warpBtn = this.dockEl.querySelector('[data-bind="warp-btn"]') as HTMLButtonElement | null;
+    const warpBtn = this.mapEdgeEl.querySelector('[data-bind="warp-btn"]') as HTMLButtonElement | null;
     if (warpBtn) {
       const ready = this.state.warpCharge >= 50;
       warpBtn.disabled = !ready;
-      warpBtn.className = ready ? 'void-btn' : '';
+      warpBtn.className = `map-edge-btn ${ready ? 'void-btn' : ''}`;
       warpBtn.textContent = `Warp (${Math.floor(this.state.warpCharge)}%)`;
     }
 
@@ -364,26 +402,16 @@ export class StarwardShell {
       }
     });
 
-    const timers = this.mapEl.querySelectorAll<HTMLElement>('[data-mission-timer]');
+    const timers = this.mapEdgeEl.querySelectorAll<HTMLElement>('[data-mission-timer]');
     timers.forEach((el) => {
       const end = Number(el.dataset.end || now);
       el.textContent = formatDuration((end - now) / 1000);
     });
   }
 
-  private renderContextDrawer(now = Date.now()): void {
-    const html = renderContextDrawerHtml(this.state, this.contextSelection, now);
-    if (!html) {
-      this.drawerEl.hidden = true;
-      this.drawerEl.innerHTML = '';
-      return;
-    }
-    this.drawerEl.hidden = false;
-    this.drawerEl.innerHTML = html;
-  }
-
-  renderAll(now = Date.now()): void {
-    this.hudEl.innerHTML = renderHudBar(this.state, this.activeSystemNodeId);
+  private renderHudAndOverlays(now = Date.now()): void {
+    const active = this.ui.getActive();
+    this.hudEl.innerHTML = renderHudBar(this.state, this.activeSystemNodeId, active);
     const bannerHtml = renderImportantBanner(this.state);
     if (bannerHtml) {
       this.bannerEl.hidden = false;
@@ -392,6 +420,100 @@ export class StarwardShell {
       this.bannerEl.hidden = true;
       this.bannerEl.innerHTML = '';
     }
+    this.renderOverlayLayer(now);
+  }
+
+  private renderOverlayLayer(now = Date.now()): void {
+    const active = this.ui.getActive();
+    this.overlayLayerEl.dataset.mode = active.kind;
+
+    if (active.kind === 'none') {
+      this.overlayLayerEl.hidden = true;
+      this.overlayLayerEl.innerHTML = '';
+      this.overlayLayerEl.removeAttribute('role');
+      this.overlayLayerEl.removeAttribute('aria-modal');
+      return;
+    }
+
+    if (active.kind === 'contextual') {
+      const html = renderContextDrawerHtml(this.state, active.selection, now);
+      if (!html) {
+        this.ui.closeToMap(this.state);
+        this.overlayLayerEl.hidden = true;
+        this.overlayLayerEl.innerHTML = '';
+        this.overlayLayerEl.dataset.mode = 'none';
+        return;
+      }
+      this.overlayLayerEl.hidden = false;
+      this.overlayLayerEl.setAttribute('role', 'region');
+      this.overlayLayerEl.removeAttribute('aria-modal');
+      this.overlayLayerEl.innerHTML = `
+        <aside class="context-sheet" aria-label="Selection Inspector">
+          ${html}
+        </aside>
+      `;
+      return;
+    }
+
+    if (active.kind === 'navMenu') {
+      this.overlayLayerEl.hidden = false;
+      this.overlayLayerEl.setAttribute('role', 'dialog');
+      this.overlayLayerEl.setAttribute('aria-modal', 'true');
+      this.overlayLayerEl.innerHTML = `
+        <div class="overlay-backdrop" data-backdrop="close">
+          <section class="popup-panel nav-menu-panel" aria-label="Command Navigation Menu">
+            ${renderNavMenuHtml(this.state, this.activeSystemNodeId)}
+          </section>
+        </div>
+      `;
+      return;
+    }
+
+    const backLabel = this.ui.getBackLabel();
+    const rendered = renderPopupHtml(
+      this.state,
+      active.popup,
+      this.codexTab,
+      this.saveSlots,
+      this.tradeSliderQty,
+      now,
+      this.eventFilters,
+      backLabel,
+    );
+    if (!rendered) {
+      this.ui.closeToMap(this.state);
+      this.overlayLayerEl.hidden = true;
+      this.overlayLayerEl.innerHTML = '';
+      this.overlayLayerEl.dataset.mode = 'none';
+      return;
+    }
+
+    this.overlayLayerEl.hidden = false;
+    this.overlayLayerEl.setAttribute('role', 'dialog');
+    this.overlayLayerEl.setAttribute('aria-modal', 'true');
+    this.overlayLayerEl.innerHTML = `
+      <div class="overlay-backdrop" data-backdrop="close">
+        <section class="popup-panel ${rendered.narrow ? 'narrow' : ''} ${rendered.hasDrawer ? 'has-drawer' : ''}">
+          ${rendered.html}
+        </section>
+      </div>
+    `;
+  }
+
+  renderAll(now = Date.now()): void {
+    const active = this.ui.getActive();
+    const selection = this.ui.getActiveContextSelection();
+
+    this.hudEl.innerHTML = renderHudBar(this.state, this.activeSystemNodeId, active);
+    const bannerHtml = renderImportantBanner(this.state);
+    if (bannerHtml) {
+      this.bannerEl.hidden = false;
+      this.bannerEl.innerHTML = bannerHtml;
+    } else {
+      this.bannerEl.hidden = true;
+      this.bannerEl.innerHTML = '';
+    }
+
     this.mapEl.innerHTML = renderStarMap(
       this.state,
       this.activeSystemNodeId,
@@ -399,31 +521,17 @@ export class StarwardShell {
       this.radarAnimAt,
       this.viewport.getZoom(),
       this.heatOverlay,
-      this.contextSelection,
+      selection,
+    );
+    this.mapEdgeEl.innerHTML = renderMapEdgeControls(
+      this.state,
+      this.activeSystemNodeId,
+      this.heatOverlay,
+      this.viewport.getZoom(),
+      now,
     );
     this.viewport.applyToStage();
-    this.renderContextDrawer(now);
-    this.dockEl.innerHTML = renderCommandDock(this.state, this.activeSystemNodeId, now);
-    this.renderPopup(now);
-  }
-
-  private renderPopup(now = Date.now()): void {
-    const rendered = renderPopupHtml(
-      this.state,
-      this.activePopup,
-      this.codexTab,
-      this.saveSlots,
-      this.tradeSliderQty,
-      now,
-      this.eventFilters,
-    );
-    if (!rendered) {
-      this.popupBackdropEl.hidden = true;
-      this.popupBackdropEl.innerHTML = '';
-      return;
-    }
-    this.popupBackdropEl.hidden = false;
-    this.popupBackdropEl.innerHTML = `<section class="popup-panel ${rendered.narrow ? 'narrow' : ''} ${rendered.hasDrawer ? 'has-drawer' : ''}">${rendered.html}</section>`;
+    this.renderOverlayLayer(now);
   }
 
   private showToast(msg: string): void {
@@ -451,7 +559,7 @@ export class StarwardShell {
 
     if (target.dataset.action === 'trade-slider') {
       this.tradeSliderQty = Math.max(1, Math.min(15, Number(target.value) || 1));
-      this.renderPopup();
+      this.renderOverlayLayer();
     }
   }
 
@@ -462,9 +570,8 @@ export class StarwardShell {
       await setActiveSlotId(slotId);
       this.state = nextState;
       this.activeSystemNodeId = null;
-      this.contextSelection = null;
+      this.ui.closeToMap(this.state);
       this.viewport.reset();
-      this.activePopup = null;
       fx.setVfxEnabled(this.state.vfxEnabled);
       musicSynth.configure(this.state.musicEnabled, this.state.musicTrack, this.state.musicVolume);
       await this.refreshSlotSummaries();
@@ -485,12 +592,11 @@ export class StarwardShell {
         await saveSlot(fresh, now);
         this.state = fresh;
         this.activeSystemNodeId = null;
-        this.contextSelection = null;
         this.viewport.reset();
         musicSynth.configure(this.state.musicEnabled, this.state.musicTrack, this.state.musicVolume);
         fx.triggerWarpStreak();
       }
-      this.activePopup = null;
+      this.ui.closeToMap(this.state);
       await this.refreshSlotSummaries();
       this.renderAll(now);
       this.showToast(`Wiped ${slotId.replace('slot-', 'Slot ')} — Captain & fresh frontier commissioned.`);
@@ -504,24 +610,63 @@ export class StarwardShell {
     if (this.viewport.shouldSuppressClick()) return;
     this.lastClick = { x: ev.clientX, y: ev.clientY };
 
-    if (ev.target === this.popupBackdropEl && this.activePopup) {
-      if (this.activePopup.type === 'criticalAlerts') {
-        this.showToast('Acknowledge critical alerts to resume command.');
+    const targetEl = ev.target as HTMLElement | null;
+    if (targetEl?.classList.contains('overlay-backdrop') || targetEl === this.overlayLayerEl) {
+      if (this.ui.isBlockingModalOpen()) {
+        if (this.ui.isCriticalLocked(this.state)) {
+          this.showToast('Acknowledge critical alerts to resume command.');
+          return;
+        }
+        fx.playTone('click', this.state.sfxEnabled);
+        this.ui.closeToMap(this.state);
+        this.renderHudAndOverlays();
         return;
       }
-      fx.playTone('click', this.state.sfxEnabled);
-      this.activePopup = null;
-      this.renderPopup();
-      return;
     }
 
-    const trigger = (ev.target as HTMLElement | null)?.closest('[data-action]') as HTMLElement | null;
-    if (!trigger) return;
+    const trigger = targetEl?.closest('[data-action]') as HTMLElement | null;
+    if (!trigger) {
+      // Tapping empty space on the map clears an open contextual drawer cleanly
+      if (this.ui.getActive().kind === 'contextual' && targetEl && this.mapEl.contains(targetEl)) {
+        fx.playTone('click', this.state.sfxEnabled);
+        this.ui.closeToMap(this.state);
+        this.renderAll();
+      }
+      return;
+    }
 
     const action = trigger.dataset.action;
     const now = Date.now();
 
     switch (action) {
+      case 'toggle-nav-menu': {
+        fx.playTone('click', this.state.sfxEnabled);
+        this.ui.openNavMenu();
+        this.syncOverlayHistoryState();
+        this.renderAll(now);
+        return;
+      }
+
+      case 'overlay-back': {
+        fx.playTone('click', this.state.sfxEnabled);
+        this.ui.goBack(this.state);
+        this.renderAll(now);
+        return;
+      }
+
+      case 'close-overlay':
+      case 'close-popup':
+      case 'close-drawer': {
+        if (this.ui.isCriticalLocked(this.state)) {
+          this.showToast('Acknowledge critical alerts to resume command.');
+          return;
+        }
+        fx.playTone('click', this.state.sfxEnabled);
+        this.ui.closeToMap(this.state);
+        this.renderAll(now);
+        return;
+      }
+
       case 'zoom-in':
         this.viewport.zoomBy(1.35);
         return;
@@ -548,7 +693,8 @@ export class StarwardShell {
       case 'select-node': {
         fx.playTone('click', this.state.sfxEnabled);
         const nodeId = Number(trigger.dataset.node ?? 0);
-        this.contextSelection = { kind: 'node', nodeId };
+        this.ui.selectContext({ kind: 'node', nodeId });
+        this.syncOverlayHistoryState();
         this.renderAll(now);
         return;
       }
@@ -556,7 +702,8 @@ export class StarwardShell {
       case 'select-neighbor': {
         fx.playTone('click', this.state.sfxEnabled);
         const markerId = trigger.dataset.marker ?? '';
-        this.contextSelection = { kind: 'neighbor', markerId };
+        this.ui.selectContext({ kind: 'neighbor', markerId });
+        this.syncOverlayHistoryState();
         this.renderAll(now);
         return;
       }
@@ -565,23 +712,18 @@ export class StarwardShell {
         fx.playTone('click', this.state.sfxEnabled);
         const nodeId = Number(trigger.dataset.node ?? 0);
         const poiId = trigger.dataset.poi ?? '';
-        this.contextSelection = { kind: 'poi', nodeId, poiId };
+        this.ui.selectContext({ kind: 'poi', nodeId, poiId });
+        this.syncOverlayHistoryState();
         this.renderAll(now);
         return;
       }
-
-      case 'close-drawer':
-        fx.playTone('click', this.state.sfxEnabled);
-        this.contextSelection = null;
-        this.renderAll(now);
-        return;
 
       case 'warp-system': {
         const nodeId = Number(trigger.dataset.node ?? 0);
         const out = warpToSystem(this.state, nodeId, now);
         if (this.state.currentNodeId === nodeId) {
           this.activeSystemNodeId = nodeId;
-          this.contextSelection = null;
+          this.ui.closeToMap(this.state);
           this.viewport.reset();
         }
         this.applyOutcomes([out]);
@@ -592,7 +734,7 @@ export class StarwardShell {
         const markerId = trigger.dataset.marker ?? '';
         const out = warpToNeighborSector(this.state, markerId, now);
         this.activeSystemNodeId = null;
-        this.contextSelection = null;
+        this.ui.closeToMap(this.state);
         this.viewport.reset();
         this.applyOutcomes([out]);
         return;
@@ -624,8 +766,8 @@ export class StarwardShell {
       case 'select-cargo-target': {
         fx.playTone('click', this.state.sfxEnabled);
         const targetLoc = trigger.dataset.target ?? '';
-        this.activePopup = { type: 'cargo', targetLoc };
-        this.renderPopup(now);
+        this.ui.updateActivePopup({ type: 'cargo', targetLoc });
+        this.renderOverlayLayer(now);
         return;
       }
 
@@ -688,14 +830,14 @@ export class StarwardShell {
       case 'filter-events-sev': {
         fx.playTone('click', this.state.sfxEnabled);
         this.eventFilters.severity = (trigger.dataset.val as EventSeverity | 'all') || 'all';
-        this.renderPopup(now);
+        this.renderOverlayLayer(now);
         return;
       }
 
       case 'filter-events-cat': {
         fx.playTone('click', this.state.sfxEnabled);
         this.eventFilters.category = (trigger.dataset.val as EventCategory | 'all') || 'all';
-        this.renderPopup(now);
+        this.renderOverlayLayer(now);
         return;
       }
 
@@ -716,8 +858,8 @@ export class StarwardShell {
         const tab = trigger.dataset.tab as 'power' | 'modules' | 'facilities';
         if (tab === 'power' || tab === 'modules' || tab === 'facilities') {
           this.shipTab = tab;
-          this.activePopup = { type: 'ship', tab };
-          this.renderPopup(now);
+          this.ui.updateActivePopup({ type: 'ship', tab });
+          this.renderOverlayLayer(now);
         }
         return;
       }
@@ -725,9 +867,11 @@ export class StarwardShell {
       case 'toggle-detail': {
         fx.playTone('click', this.state.sfxEnabled);
         const key = trigger.dataset.detail ?? '';
-        if (this.activePopup && 'detailId' in this.activePopup) {
-          this.activePopup.detailId = this.activePopup.detailId === key ? undefined : key;
-          this.renderPopup(now);
+        const activePopup = this.ui.getActivePopup();
+        if (activePopup && 'detailId' in activePopup) {
+          const nextDetail = activePopup.detailId === key ? undefined : key;
+          this.ui.updateActivePopup({ ...activePopup, detailId: nextDetail });
+          this.renderOverlayLayer(now);
         }
         return;
       }
@@ -736,33 +880,32 @@ export class StarwardShell {
         fx.playTone('click', this.state.sfxEnabled);
         const delta = Number(trigger.dataset.delta ?? 0);
         this.tradeSliderQty = Math.max(1, Math.min(15, this.tradeSliderQty + delta));
-        this.renderPopup(now);
+        this.renderOverlayLayer(now);
         return;
       }
-
-      case 'close-popup':
-        fx.playTone('click', this.state.sfxEnabled);
-        this.activePopup = null;
-        this.renderPopup(now);
-        return;
 
       case 'open-popup': {
         fx.playTone('click', this.state.sfxEnabled);
         const kind = trigger.dataset.popup;
+        const pushBack = trigger.dataset.pushBack === 'true';
         if (kind === 'ship') {
           const reqTab = trigger.dataset.tab as 'power' | 'modules' | 'facilities' | undefined;
           if (reqTab) this.shipTab = reqTab;
-          this.activePopup = { type: 'ship', tab: this.shipTab };
-          this.renderPopup(now);
+          this.ui.openPopup({ type: 'ship', tab: this.shipTab }, { pushBack });
         } else if (kind === 'cargo') {
-          this.activePopup = { type: 'cargo', targetLoc: trigger.dataset.target || undefined };
-          this.renderPopup(now);
+          this.ui.openPopup({ type: 'cargo', targetLoc: trigger.dataset.target || undefined }, { pushBack });
+        } else if (kind === 'codex') {
+          const reqCodexTab = trigger.dataset.codexTab as 'discoveries' | 'feed' | 'settings' | undefined;
+          if (reqCodexTab === 'discoveries' || reqCodexTab === 'feed' || reqCodexTab === 'settings') {
+            this.codexTab = reqCodexTab;
+          }
+          this.ui.openPopup({ type: 'codex' }, { pushBack });
+          void this.refreshSlotSummaries();
         } else if (
           kind === 'crew' ||
           kind === 'fleet' ||
           kind === 'factions' ||
           kind === 'jump' ||
-          kind === 'codex' ||
           kind === 'cards' ||
           kind === 'calendar' ||
           kind === 'events' ||
@@ -770,10 +913,12 @@ export class StarwardShell {
           kind === 'offlineSummary' ||
           kind === 'prototypeNote'
         ) {
-          this.activePopup = { type: kind };
-          if (kind === 'codex') void this.refreshSlotSummaries();
-          this.renderPopup(now);
+          this.ui.openPopup({ type: kind }, { pushBack });
+        } else {
+          return;
         }
+        this.syncOverlayHistoryState();
+        this.renderAll(now);
         return;
       }
 
@@ -782,8 +927,8 @@ export class StarwardShell {
         if (bay) {
           fx.playTone('click', this.state.sfxEnabled);
           this.shipTab = 'modules';
-          this.activePopup = { type: 'ship', tab: 'modules', selectedBay: bay, detailId: `bay:${bay}` };
-          this.renderPopup(now);
+          this.ui.updateActivePopup({ type: 'ship', tab: 'modules', selectedBay: bay, detailId: `bay:${bay}` });
+          this.renderOverlayLayer(now);
         }
         return;
       }
@@ -829,8 +974,10 @@ export class StarwardShell {
       case 'inspect-node': {
         fx.playTone('click', this.state.sfxEnabled);
         const nodeId = Number(trigger.dataset.node ?? 0);
-        this.activePopup = { type: 'node', nodeId };
-        this.renderPopup(now);
+        const pushBack = trigger.dataset.pushBack === 'true';
+        this.ui.openPopup({ type: 'node', nodeId }, { pushBack });
+        this.syncOverlayHistoryState();
+        this.renderAll(now);
         return;
       }
 
@@ -840,8 +987,7 @@ export class StarwardShell {
         const node = this.state.sector.nodes.find((n) => n.id === nodeId);
         if (node && node.revealed && (node.entered || this.state.currentNodeId === nodeId)) {
           this.activeSystemNodeId = nodeId;
-          this.contextSelection = null;
-          this.activePopup = null;
+          this.ui.closeToMap(this.state);
           this.viewport.reset();
           fx.triggerBurst(this.lastClick.x, this.lastClick.y, node.color, 16);
           this.renderAll(now);
@@ -855,8 +1001,7 @@ export class StarwardShell {
       case 'exit-system':
         fx.playTone('click', this.state.sfxEnabled);
         this.activeSystemNodeId = null;
-        this.contextSelection = null;
-        this.activePopup = null;
+        this.ui.closeToMap(this.state);
         this.viewport.reset();
         this.renderAll(now);
         return;
@@ -865,8 +1010,10 @@ export class StarwardShell {
         fx.playTone('click', this.state.sfxEnabled);
         const nodeId = Number(trigger.dataset.node ?? 0);
         const poiId = trigger.dataset.poi ?? '';
-        this.activePopup = { type: 'systemPoi', nodeId, poiId, tradeTab: 'overview' };
-        this.renderPopup(now);
+        const pushBack = trigger.dataset.pushBack === 'true';
+        this.ui.openPopup({ type: 'systemPoi', nodeId, poiId, tradeTab: 'overview' }, { pushBack });
+        this.syncOverlayHistoryState();
+        this.renderAll(now);
         return;
       }
 
@@ -875,8 +1022,8 @@ export class StarwardShell {
         const nodeId = Number(trigger.dataset.node ?? 0);
         const poiId = trigger.dataset.poi ?? '';
         const tradeTab = (trigger.dataset.tab as 'overview' | 'trade' | 'contracts') || 'overview';
-        this.activePopup = { type: 'systemPoi', nodeId, poiId, tradeTab };
-        this.renderPopup(now);
+        this.ui.updateActivePopup({ type: 'systemPoi', nodeId, poiId, tradeTab });
+        this.renderOverlayLayer(now);
         return;
       }
 
@@ -1047,7 +1194,7 @@ export class StarwardShell {
 
       case 'radar-scan': {
         const res = runRadarScan(this.state, now, this.activeSystemNodeId);
-        if (this.activePopup?.type === 'node') res.popup = null;
+        if (this.ui.getActivePopup()?.type === 'node') res.popup = null;
         this.applyOutcomes([res]);
         return;
       }
@@ -1122,7 +1269,7 @@ export class StarwardShell {
 
       case 'execute-jump':
         this.activeSystemNodeId = null;
-        this.contextSelection = null;
+        this.ui.closeToMap(this.state);
         this.viewport.reset();
         this.applyOutcomes([executeSectorJump(this.state, now)]);
         return;
@@ -1130,7 +1277,7 @@ export class StarwardShell {
       case 'visit-sector': {
         const depth = Number(trigger.dataset.depth ?? 1);
         this.activeSystemNodeId = null;
-        this.contextSelection = null;
+        this.ui.closeToMap(this.state);
         this.viewport.reset();
         this.applyOutcomes([visitUnlockedSector(this.state, depth, now)]);
         return;
@@ -1142,7 +1289,7 @@ export class StarwardShell {
         if (tab === 'discoveries' || tab === 'feed' || tab === 'settings') {
           this.codexTab = tab;
           if (tab === 'settings') void this.refreshSlotSummaries();
-          this.renderPopup(now);
+          this.renderOverlayLayer(now);
         }
         return;
       }
@@ -1152,7 +1299,7 @@ export class StarwardShell {
         musicSynth.unlockAndStart();
         musicSynth.configure(this.state.musicEnabled, this.state.musicTrack, this.state.musicVolume);
         void this.persistState(now);
-        this.renderAll(now);
+        this.renderOverlayLayer(now);
         this.showToast(this.state.musicEnabled ? 'Space music playing.' : 'Space music muted.');
         return;
       }
@@ -1166,7 +1313,7 @@ export class StarwardShell {
           musicSynth.configure(true, track, this.state.musicVolume);
           void this.persistState(now);
           const meta = MUSIC_TRACKS.find((t) => t.id === track);
-          this.renderAll(now);
+          this.renderOverlayLayer(now);
           if (meta) this.showToast(`Now playing: ${meta.title} (${meta.mood})`);
         }
         return;
@@ -1176,14 +1323,14 @@ export class StarwardShell {
         this.state.sfxEnabled = !this.state.sfxEnabled;
         fx.playTone('click', this.state.sfxEnabled);
         void this.persistState(now);
-        this.renderPopup(now);
+        this.renderOverlayLayer(now);
         return;
 
       case 'toggle-vfx':
         this.state.vfxEnabled = !this.state.vfxEnabled;
         fx.setVfxEnabled(this.state.vfxEnabled);
         void this.persistState(now);
-        this.renderPopup(now);
+        this.renderOverlayLayer(now);
         return;
 
       case 'save-now':
@@ -1200,14 +1347,18 @@ export class StarwardShell {
 
       case 'ask-reset-slot': {
         const slot = (trigger.dataset.slot as SaveSlotId) || this.state.slotId;
-        this.activePopup = {
-          type: 'confirm',
-          title: `Wipe ${slot.replace('slot-', 'Slot ')}?`,
-          message: 'This erases the IndexedDB Seed+Delta save for this slot and restarts with your Captain.',
-          confirmAction: 'confirm-reset-slot',
-          confirmArg: slot,
-        };
-        this.renderPopup(now);
+        this.ui.openPopup(
+          {
+            type: 'confirm',
+            title: `Wipe ${slot.replace('slot-', 'Slot ')}?`,
+            message: 'This erases the IndexedDB Seed+Delta save for this slot and restarts with your Captain.',
+            confirmAction: 'confirm-reset-slot',
+            confirmArg: slot,
+          },
+          { pushBack: true },
+        );
+        this.syncOverlayHistoryState();
+        this.renderOverlayLayer(now);
         return;
       }
 

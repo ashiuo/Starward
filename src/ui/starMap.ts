@@ -4,11 +4,8 @@ import { calculateDistanceLy } from '../scripts/procedural';
 import { mulberry32 } from '../scripts/rng';
 import {
   formatDuration,
-  formatNum,
   getScannerRangeLy,
   getWarpDriveSpecs,
-  passiveCreditsPerSec,
-  shipCruiseSpeedMult,
 } from '../scripts/state';
 import type { ContextSelection, FleetVessel, GameState, SectorNode, SystemPoi } from '../scripts/types';
 
@@ -109,15 +106,6 @@ function asteroidBeltArcSvg(poi: SystemPoi): string {
   `;
 }
 
-function renderZoomControls(zoom: number): string {
-  return `
-    <div class="map-zoom-controls" aria-label="Map zoom controls">
-      <button type="button" data-action="zoom-out" title="Zoom Out">−</button>
-      <button type="button" data-action="zoom-reset" title="Reset Zoom" data-bind="zoom-level">${zoom.toFixed(1)}×</button>
-      <button type="button" data-action="zoom-in" title="Zoom In">+</button>
-    </div>
-  `;
-}
 
 function renderCentralConfigSvg(node: SectorNode, cx: number, cy: number): string {
   const sys = node.system;
@@ -178,7 +166,6 @@ function renderSystemOrbitalMap(
   node: SectorNode,
   now: number,
   radarAnimAt: number,
-  zoom: number,
   heatOverlay: boolean,
   selection: ContextSelection,
 ): string {
@@ -316,31 +303,7 @@ function renderSystemOrbitalMap(
   const radarPulseSvg =
     now - radarAnimAt < 1850 ? `<circle class="map-radar-pulse" cx="${cx}" cy="${cy}" r="14"/>` : '';
 
-  const flightPills = sysMissions
-    .map((m) => {
-      const rem = Math.max(0, (m.endTime - now) / 1000);
-      return `<button type="button" class="flight-pill" data-action="select-poi" data-node="${node.id}" data-poi="${escapeHtml(m.poiId || '')}">
-        <span>${escapeHtml(m.label)}</span>
-        <b class="num" data-mission-timer="${escapeHtml(m.id)}" data-end="${m.endTime}">${formatDuration(rem)}</b>
-      </button>`;
-    })
-    .join('');
-
   return `
-    <div class="map-overlay-hud">
-      <div class="map-overlay-group">
-        <button type="button" class="back-sector-btn" data-action="exit-system">← Back to Sector Map</button>
-        <div class="map-chip-panel">
-          <b>${escapeHtml(node.name)}</b> · ${escapeHtml(sys.classification)}${flagshipHere ? ' · <span style="color:var(--accent)">Flagship Here</span>' : ''}
-        </div>
-      </div>
-      <div class="map-overlay-group">
-        <button type="button" class="heat-toggle-btn ${heatOverlay ? 'active' : ''}" data-action="toggle-heat">
-          ${heatOverlay ? 'Market Heat: On' : 'Market Heat'}
-        </button>
-      </div>
-    </div>
-
     <svg class="map-svg" viewBox="0 0 900 520" data-base-w="900" data-base-h="520" preserveAspectRatio="xMidYMid meet" aria-label="Star System Orbital Map">
       <defs>
         <radialGradient id="sys-glow" cx="50%" cy="50%" r="54%">
@@ -357,9 +320,6 @@ function renderSystemOrbitalMap(
       ${craftsSvg}
       ${flagshipSysSvg}
     </svg>
-
-    ${renderZoomControls(zoom)}
-    ${flightPills ? `<div class="map-flights-bar">${flightPills}</div>` : ''}
   `;
 }
 
@@ -368,14 +328,14 @@ export function renderStarMap(
   activeSystemNodeId: number | null,
   now = Date.now(),
   radarAnimAt = 0,
-  zoom = 1,
+  _zoom = 1,
   heatOverlay = false,
   selection: ContextSelection = null,
 ): string {
   if (activeSystemNodeId !== null) {
     const sysNode = state.sector.nodes.find((n) => n.id === activeSystemNodeId);
     if (sysNode?.system) {
-      return renderSystemOrbitalMap(state, sysNode, now, radarAnimAt, zoom, heatOverlay, selection);
+      return renderSystemOrbitalMap(state, sysNode, now, radarAnimAt, heatOverlay, selection);
     }
   }
 
@@ -385,9 +345,6 @@ export function renderStarMap(
   const curNode = sector.nodes.find((n) => n.id === state.currentNodeId) || sector.nodes[0];
 
   const revealedNodes = sector.nodes.filter((n) => n.revealed);
-  const revealedCount = revealedNodes.length;
-  const chartedCount = sector.nodes.filter((n) => n.charted).length;
-  const unresolvedAnomalies = sector.nodes.filter((n) => n.charted && n.anomaly && !n.anomaly.resolved).length;
 
   const pxPerLy = INITIAL_PRICES.prototype.pxPerLy;
   const scanRangeLy = getScannerRangeLy(state);
@@ -571,54 +528,11 @@ export function renderStarMap(
   const radarPulseSvg =
     now - radarAnimAt < 1850 ? `<circle class="map-radar-pulse" cx="${curNode.x}" cy="${curNode.y}" r="14"/>` : '';
 
-  const flightPills = [
-    ...sectorMissions.map((m) => {
-      const rem = Math.max(0, (m.endTime - now) / 1000);
-      return `<button type="button" class="flight-pill" data-action="select-node" data-node="${m.nodeId}">
-        <span>${escapeHtml(m.label)}</span>
-        <b class="num" data-mission-timer="${escapeHtml(m.id)}" data-end="${m.endTime}">${formatDuration(rem)}</b>
-      </button>`;
-    }),
-    ...state.fleet.slice(0, 2).map((f) => {
-      const rem = f.active ? Math.max(0, (f.cycleEnd - now) / 1000) : 0;
-      return `<button type="button" class="flight-pill" style="border-color:rgba(100,244,223,0.45)" data-action="open-popup" data-popup="fleet">
-        <span>${escapeHtml(f.name)} [${f.order}]</span>
-        <b class="num" ${f.active ? `data-mission-timer="${escapeHtml(f.id)}" data-end="${f.cycleEnd}"` : ''}>${f.active ? formatDuration(rem) : 'DOCKED'}</b>
-      </button>`;
-    }),
-  ].join('');
-
   return `
-    <div class="map-overlay-hud">
-      <div class="map-overlay-group">
-        <div class="map-chip-panel">
-          <b>${escapeHtml(sector.name)}</b> · Revealed <span class="num">${revealedCount}/${sector.nodes.length}</span> · Charted <span class="num">${chartedCount}/${sector.nodes.length}</span>
-        </div>
-        ${
-          curNode.entered
-            ? `<button type="button" class="back-sector-btn" data-action="enter-system" data-node="${curNode.id}">Enter ${escapeHtml(curNode.name)} System</button>`
-            : ''
-        }
-        ${
-          unresolvedAnomalies > 0
-            ? `<div class="map-chip-panel" style="border-color:rgba(100,244,223,0.55);color:#9efcf0">${unresolvedAnomalies} Anomaly</div>`
-            : ''
-        }
-      </div>
-      <div class="map-overlay-group">
-        <button type="button" class="heat-toggle-btn ${heatOverlay ? 'active' : ''}" data-action="toggle-heat">
-          ${heatOverlay ? 'Heat On' : 'Economy Heat'}
-        </button>
-        <div class="map-chip-panel num">
-          Scan ${scanRangeLy} LY · Warp ${warpSpecs.maxRangeLy} LY · +${formatNum(passiveCreditsPerSec(state))}/s
-        </div>
-      </div>
-    </div>
-
     <svg class="map-svg" viewBox="0 0 ${w} ${h}" data-base-w="${w}" data-base-h="${h}" preserveAspectRatio="xMidYMid meet" aria-label="Procedural Star Sector Map">
       <defs>
         <radialGradient id="nebula-bg" cx="50%" cy="48%" r="64%">
-          <stop offset="0%" stop-color="${sector.nebulaTint}" stop-opacity="0.16"/>
+          <stop offset="0%" stop-color="${sector.nebulaTint}" stop-opacity="0.18"/>
           <stop offset="68%" stop-color="#061224" stop-opacity="0.06"/>
           <stop offset="100%" stop-color="#020612" stop-opacity="0"/>
         </radialGradient>
@@ -636,8 +550,5 @@ export function renderStarMap(
       ${craftsSvg}
       ${fleetSvg}
     </svg>
-
-    ${renderZoomControls(zoom)}
-    ${flightPills ? `<div class="map-flights-bar">${flightPills}</div>` : ''}
   `;
 }

@@ -61,6 +61,7 @@ import {
   renderCriticalAlertsPopupHtml,
   renderEventsHistoryPopupHtml,
   renderOfflineSummaryPopupHtml,
+  renderOverlayControls,
   renderPowerSectionHtml,
   renderPrototypeNotePopupHtml,
   type EventFilterState,
@@ -275,7 +276,7 @@ function renderGoodDetailDrawer(state: GameState, goodId: GoodId): string {
   `;
 }
 
-function renderNodePopup(state: GameState, nodeId: number, now: number): { html: string; hasDrawer: boolean } {
+function renderNodePopup(state: GameState, nodeId: number, now: number, backLabel?: string | null): { html: string; hasDrawer: boolean } {
   const node = state.sector.nodes.find((n) => n.id === nodeId);
   if (!node) return { html: '', hasDrawer: false };
 
@@ -288,7 +289,7 @@ function renderNodePopup(state: GameState, nodeId: number, now: number): { html:
             <div class="popup-kicker">Shrouded Signal</div>
             <h2>Uncharted Coordinates</h2>
           </div>
-          <button type="button" class="popup-close" data-action="close-popup">Close</button>
+          ${renderOverlayControls(backLabel, 'Close')}
         </div>
         <p class="dim">This star system lies behind sensor fog. Run a <b>Radar Scan</b> or deploy a Recon Fleet to reveal it.</p>
         <div style="display:flex;justify-content:flex-end;margin-top:14px">
@@ -385,12 +386,12 @@ function renderNodePopup(state: GameState, nodeId: number, now: number): { html:
   return {
     hasDrawer: false,
     html: `
-      <div class="popup-head">
+        <div class="popup-head">
         <div>
           <div class="popup-kicker">${escapeHtml(node.biome)} · ${escapeHtml(sys.classification)}</div>
           <h2>${escapeHtml(node.name)}</h2>
         </div>
-        <button type="button" class="popup-close" data-action="close-popup">Close</button>
+        ${renderOverlayControls(backLabel, 'Close')}
       </div>
       <div class="node-hero">
         <div class="node-emblem">${planetEmblemSvg(node)}</div>
@@ -414,6 +415,7 @@ function renderSystemPoiPopup(
   detailId: string | undefined,
   tradeSliderQty: number,
   now: number,
+  backLabel?: string | null,
 ): { html: string; hasDrawer: boolean } {
   const node = state.sector.nodes.find((n) => n.id === nodeId);
   const poi = node?.system?.pois.find((p) => p.id === poiId);
@@ -539,7 +541,7 @@ function renderSystemPoiPopup(
           <div class="popup-kicker" style="color:${factionMeta.color}">${escapeHtml(node.name)} · ${escapeHtml(factionMeta.shortName)} ${escapeHtml(hub.archetype)} Hub</div>
           <h2>${escapeHtml(poi.name)}</h2>
         </div>
-        <button type="button" class="popup-close" data-action="close-popup">Close</button>
+        ${renderOverlayControls(backLabel, 'Close')}
       </div>
       <div class="node-hero">
         <div class="node-emblem">${poiEmblemSvg(poi)}</div>
@@ -737,7 +739,7 @@ function renderSystemPoiPopup(
           <div class="popup-kicker" style="color:${factionMeta.color}">${escapeHtml(node.name)} · ${escapeHtml(factionMeta.shortName)} · ${st.claimed ? 'Owned' : 'Neutral'} ${st.specialty} Mk.${st.level}</div>
           <h2>${escapeHtml(poi.name)}</h2>
         </div>
-        <button type="button" class="popup-close" data-action="close-popup">Close</button>
+        ${renderOverlayControls(backLabel, 'Close')}
       </div>
       <div class="node-hero">
         <div class="node-emblem">${poiEmblemSvg(poi)}</div>
@@ -819,7 +821,7 @@ function renderSystemPoiPopup(
           <div class="popup-kicker">${escapeHtml(node.name)} System · ${escapeHtml(poi.subtitle)}</div>
           <h2>${escapeHtml(poi.name)}</h2>
         </div>
-        <button type="button" class="popup-close" data-action="close-popup">Close</button>
+        ${renderOverlayControls(backLabel, 'Close')}
       </div>
       <div class="node-hero">
         <div class="node-emblem">${poiEmblemSvg(poi)}</div>
@@ -837,7 +839,7 @@ function renderSystemPoiPopup(
   };
 }
 
-function renderCardsPopup(state: GameState): { html: string; hasDrawer: boolean } {
+function renderCardsPopup(state: GameState, backLabel?: string | null): { html: string; hasDrawer: boolean } {
   const run = state.activeCardRun;
   if (!run) {
     return {
@@ -845,7 +847,7 @@ function renderCardsPopup(state: GameState): { html: string; hasDrawer: boolean 
       html: `
         <div class="popup-head">
           <div><div class="popup-kicker">Exploration Deck</div><h2>No Active Card Draw</h2></div>
-          <button type="button" class="popup-close" data-action="close-popup">Close</button>
+          ${renderOverlayControls(backLabel, 'Close')}
         </div>
         <p class="dim">Enter a Star System and click <b>Patrol Cards</b>, an <b>Asteroid Belt</b>, or a <b>Rolling Encounter</b> to draw from the deck.</p>
       `,
@@ -930,7 +932,7 @@ function renderCardsPopup(state: GameState): { html: string; hasDrawer: boolean 
             ? `<button type="button" data-action="start-mining-cards" data-node="${run.nodeId}" data-poi="${escapeHtml(run.poiId)}">Mine Again</button>`
             : ''
         }
-        <button type="button" class="primary" data-action="close-popup">Continue</button>
+        <button type="button" class="primary" data-action="close-overlay">Continue</button>
       </div>
     `;
   }
@@ -943,7 +945,7 @@ function renderCardsPopup(state: GameState): { html: string; hasDrawer: boolean 
           <div class="popup-kicker">Rolling Exploration Deck · Pools P:${skills.piloting} M:${skills.mining} G:${skills.gunnery}</div>
           <h2>${escapeHtml(run.sourceLabel)}</h2>
         </div>
-        <button type="button" class="popup-close" data-action="close-popup">Close</button>
+        ${renderOverlayControls(backLabel, 'Close')}
       </div>
       <div class="rolling-card-grid">${cardsHtml}</div>
       ${footer}
@@ -951,12 +953,12 @@ function renderCardsPopup(state: GameState): { html: string; hasDrawer: boolean 
   };
 }
 
-function renderCargoPopup(state: GameState, targetLoc?: string, tradeSliderQty = 1): { html: string; hasDrawer: boolean } {
-  const res = renderCargoTransfersPopupHtml(state, targetLoc, tradeSliderQty);
+function renderCargoPopup(state: GameState, targetLoc?: string, tradeSliderQty = 1, backLabel?: string | null): { html: string; hasDrawer: boolean } {
+  const res = renderCargoTransfersPopupHtml(state, targetLoc, tradeSliderQty, backLabel);
   return { html: res.html, hasDrawer: res.hasDrawer };
 }
 
-function renderCrewPopup(state: GameState, detailId?: string): { html: string; hasDrawer: boolean } {
+function renderCrewPopup(state: GameState, detailId?: string, backLabel?: string | null): { html: string; hasDrawer: boolean } {
   const offCount = countOfficers(state);
   const offCap = maxOfficerSlots(state);
   const crewCount = countEnlistedCrew(state);
@@ -1108,7 +1110,7 @@ function renderCrewPopup(state: GameState, detailId?: string): { html: string; h
         <div class="popup-kicker">1 Captain + Max ${offCap} Officers + Max ${crewCap} Crew</div>
         <h2>Command Roster &amp; Payroll</h2>
       </div>
-      <button type="button" class="popup-close" data-action="close-popup">Close</button>
+      ${renderOverlayControls(backLabel, 'Close')}
     </div>
     <div class="stat-grid" style="margin-top:0">
       <div class="stat-tile"><span>Officers / Crew</span><b>${offCount}/${offCap} · ${crewCount}/${crewCap}</b></div>
@@ -1137,6 +1139,7 @@ function renderShipPopup(
   selectedBay: ShipBayKey = 'drive',
   detailId?: string,
   tab: 'power' | 'modules' | 'facilities' = 'power',
+  backLabel?: string | null,
 ): { html: string; hasDrawer: boolean } {
   const hullNames = ['Vanguard Corvette', 'Horizon Frigate', 'Aegis Cruiser'];
   const hullName = hullNames[Math.min(hullNames.length - 1, state.ship.hullTier - 1)];
@@ -1289,7 +1292,7 @@ function renderShipPopup(
         <div class="popup-kicker">Flagship Command · Tier ${state.ship.hullTier} ${hullName}</div>
         <h2>Ship Engineering &amp; Power Network</h2>
       </div>
-      <button type="button" class="popup-close" data-action="close-popup">Close</button>
+      ${renderOverlayControls(backLabel, 'Close')}
     </div>
     ${tabBar}
     ${bodyHtml}
@@ -1297,7 +1300,7 @@ function renderShipPopup(
   return wrapWithDrawer(mainHtml, drawerHtml);
 }
 
-function renderFleetPopup(state: GameState, detailId?: string, now = Date.now()): { html: string; hasDrawer: boolean } {
+function renderFleetPopup(state: GameState, detailId?: string, now = Date.now(), backLabel?: string | null): { html: string; hasDrawer: boolean } {
   const cap = maxFleetSlots(state);
   const cost = fleetDeployCost(state.fleet.length);
   const ferHave = state.cargo.ferronium || 0;
@@ -1365,7 +1368,7 @@ function renderFleetPopup(state: GameState, detailId?: string, now = Date.now())
         <div class="popup-kicker">Midgame Autonomous Fleet (${state.fleet.length}/${cap} Vessels)</div>
         <h2>Fleet Command Hangar</h2>
       </div>
-      <button type="button" class="popup-close" data-action="close-popup">Close</button>
+      ${renderOverlayControls(backLabel, 'Close')}
     </div>
     <div class="row-item" style="border-top:0;padding-top:2px">
       <div>
@@ -1381,7 +1384,7 @@ function renderFleetPopup(state: GameState, detailId?: string, now = Date.now())
   return wrapWithDrawer(mainHtml, drawerHtml);
 }
 
-function renderFactionsPopup(state: GameState, detailId?: string): { html: string; hasDrawer: boolean } {
+function renderFactionsPopup(state: GameState, detailId?: string, backLabel?: string | null): { html: string; hasDrawer: boolean } {
   const factionIds: FactionId[] = ['league', 'guild', 'syndicate'];
 
   let drawerHtml: string | null = null;
@@ -1430,7 +1433,7 @@ function renderFactionsPopup(state: GameState, detailId?: string): { html: strin
         <div class="popup-kicker">Sector Politics &amp; Standing</div>
         <h2>Faction Reputation</h2>
       </div>
-      <button type="button" class="popup-close" data-action="close-popup">Close</button>
+      ${renderOverlayControls(backLabel, 'Close')}
     </div>
     <p class="dim" style="margin-top:0">Trade routes, Contracts, Bounty patrols, and Market Hoarding shift faction loyalty across the frontier. Click <b>▶</b> for tariff effects.</p>
     ${rows}
@@ -1438,7 +1441,7 @@ function renderFactionsPopup(state: GameState, detailId?: string): { html: strin
   return wrapWithDrawer(mainHtml, drawerHtml);
 }
 
-function renderJumpPopup(state: GameState): { html: string; hasDrawer: boolean } {
+function renderJumpPopup(state: GameState, backLabel?: string | null): { html: string; hasDrawer: boolean } {
   const preview = sectorJumpDarkMatterPreview(state);
   const atFrontier = state.sector.depth === state.unlockedSectorDepth;
   const readyToUnlock = preview.chartedCount >= 2;
@@ -1488,7 +1491,7 @@ function renderJumpPopup(state: GameState): { html: string; hasDrawer: boolean }
           <div class="popup-kicker">Galaxy Horizon · Sector ${state.unlockedSectorDepth} Unlocked</div>
           <h2>Sector Navigator &amp; Warp Jump</h2>
         </div>
-        <button type="button" class="popup-close" data-action="close-popup">Close</button>
+        ${renderOverlayControls(backLabel, 'Close')}
       </div>
 
       <div class="popup-kicker">Unlocked Sectors</div>
@@ -1506,7 +1509,7 @@ function renderJumpPopup(state: GameState): { html: string; hasDrawer: boolean }
                <div class="stat-tile"><span>Jump Dark Matter</span><b style="color:var(--purple)">+${preview.total} DM</b></div>
              </div>
              <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px">
-               <button type="button" data-action="close-popup">Stay Here</button>
+               <button type="button" data-action="close-overlay">Stay Here</button>
                <button type="button" class="void-btn" data-action="execute-jump" ${readyToUnlock ? '' : 'disabled'}>
                  Unlock &amp; Jump to Sector ${state.sector.depth + 1} (+${preview.total} DM)
                </button>
@@ -1521,6 +1524,7 @@ function renderCodexPopup(
   state: GameState,
   codexTab: 'discoveries' | 'feed' | 'settings',
   saveSlots: SaveSlotSummary[],
+  backLabel?: string | null,
 ): { html: string; hasDrawer: boolean } {
   let inner = '';
   if (codexTab === 'discoveries') {
@@ -1657,7 +1661,7 @@ function renderCodexPopup(
           <div class="popup-kicker">Ship Archive</div>
           <h2>Codex, Music &amp; Saves</h2>
         </div>
-        <button type="button" class="popup-close" data-action="close-popup">Close</button>
+        ${renderOverlayControls(backLabel, 'Close')}
       </div>
       <div class="tab-strip">
         <button type="button" class="${codexTab === 'discoveries' ? 'active' : ''}" data-action="codex-tab" data-tab="discoveries">Discoveries</button>
@@ -1677,43 +1681,44 @@ export function renderPopupHtml(
   tradeSliderQty = 1,
   now = Date.now(),
   eventFilters: EventFilterState = { severity: 'all', category: 'all', cycle: 'all' },
+  backLabel?: string | null,
 ): { html: string; narrow: boolean; hasDrawer: boolean } | null {
   if (!popup) return null;
 
   switch (popup.type) {
     case 'node':
-      return { ...renderNodePopup(state, popup.nodeId, now), narrow: false };
+      return { ...renderNodePopup(state, popup.nodeId, now, backLabel), narrow: false };
     case 'systemPoi':
       return {
-        ...renderSystemPoiPopup(state, popup.nodeId, popup.poiId, popup.tradeTab || 'overview', popup.detailId, tradeSliderQty, now),
+        ...renderSystemPoiPopup(state, popup.nodeId, popup.poiId, popup.tradeTab || 'overview', popup.detailId, tradeSliderQty, now, backLabel),
         narrow: false,
       };
     case 'cards':
-      return { ...renderCardsPopup(state), narrow: false };
+      return { ...renderCardsPopup(state, backLabel), narrow: false };
     case 'cargo':
-      return { ...renderCargoPopup(state, popup.targetLoc, tradeSliderQty), narrow: false };
+      return { ...renderCargoPopup(state, popup.targetLoc, tradeSliderQty, backLabel), narrow: false };
     case 'crew':
-      return { ...renderCrewPopup(state, popup.detailId), narrow: false };
+      return { ...renderCrewPopup(state, popup.detailId, backLabel), narrow: false };
     case 'ship':
-      return { ...renderShipPopup(state, popup.selectedBay || 'drive', popup.detailId, popup.tab || 'power'), narrow: false };
+      return { ...renderShipPopup(state, popup.selectedBay || 'drive', popup.detailId, popup.tab || 'power', backLabel), narrow: false };
     case 'fleet':
-      return { ...renderFleetPopup(state, popup.detailId, now), narrow: false };
+      return { ...renderFleetPopup(state, popup.detailId, now, backLabel), narrow: false };
     case 'factions':
-      return { ...renderFactionsPopup(state, popup.detailId), narrow: false };
+      return { ...renderFactionsPopup(state, popup.detailId, backLabel), narrow: false };
     case 'jump':
-      return { ...renderJumpPopup(state), narrow: false };
+      return { ...renderJumpPopup(state, backLabel), narrow: false };
     case 'calendar':
-      return renderCalendarPopupHtml(state);
+      return renderCalendarPopupHtml(state, backLabel);
     case 'events':
-      return renderEventsHistoryPopupHtml(state, eventFilters);
+      return renderEventsHistoryPopupHtml(state, eventFilters, backLabel);
     case 'criticalAlerts':
       return renderCriticalAlertsPopupHtml(state);
     case 'offlineSummary':
       return renderOfflineSummaryPopupHtml(state);
     case 'prototypeNote':
-      return renderPrototypeNotePopupHtml();
+      return renderPrototypeNotePopupHtml(backLabel);
     case 'codex':
-      return { ...renderCodexPopup(state, codexTab, saveSlots), narrow: false };
+      return { ...renderCodexPopup(state, codexTab, saveSlots, backLabel), narrow: false };
     case 'result':
       return {
         narrow: true,
@@ -1724,7 +1729,7 @@ export function renderPopupHtml(
               <div class="popup-kicker">Telemetry Debrief</div>
               <h2>${escapeHtml(popup.title)}</h2>
             </div>
-            <button type="button" class="popup-close" data-action="close-popup">Close</button>
+            ${renderOverlayControls(backLabel, 'Close')}
           </div>
           <p class="dim">${escapeHtml(popup.summary)}</p>
           <div class="stat-grid">
@@ -1737,7 +1742,7 @@ export function renderPopupHtml(
               .join('')}
           </div>
           <div style="display:flex;justify-content:flex-end;margin-top:14px">
-            <button type="button" class="primary" data-action="close-popup">Continue</button>
+            <button type="button" class="primary" data-action="close-overlay">Continue</button>
           </div>
         `,
       };
@@ -1751,11 +1756,11 @@ export function renderPopupHtml(
               <div class="popup-kicker">Confirmation Required</div>
               <h2>${escapeHtml(popup.title)}</h2>
             </div>
-            <button type="button" class="popup-close" data-action="close-popup">Cancel</button>
+            ${renderOverlayControls(backLabel, 'Cancel')}
           </div>
           <p class="dim">${escapeHtml(popup.message)}</p>
           <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px">
-            <button type="button" data-action="close-popup">Cancel</button>
+            <button type="button" data-action="overlay-back">Cancel</button>
             <button type="button" class="danger" data-action="${escapeHtml(popup.confirmAction)}" ${popup.confirmArg ? `data-slot="${escapeHtml(popup.confirmArg)}"` : ''}>Confirm</button>
           </div>
         `,
