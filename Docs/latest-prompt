@@ -1,613 +1,329 @@
-STARWARD — COMPLETE INTERFACE REDESIGN AND UX CORRECTION
+STARWARD — NEXT TASK: MOBILE UX VERIFICATION AND REFINEMENT
 
-ROLE
+Context
 
-Act as a senior game UI/UX designer, frontend architect, and experienced mobile game developer.
+The previous task implemented a major interface redesign.
 
-You are working on Starward, an existing browser-based space exploration and management game.
+The latest commits include:
 
-Your task is to redesign and correct the game's interface so it feels like a polished, immersive mobile space game rather than a collection of unrelated dashboards, buttons, menus, and panels.
+- "d3b59ce" — Complete interface redesign.
+- "0bd5aa5" — Landscape orientation handling.
 
-This is an implementation task, not a design proposal.
+The redesign introduced:
 
-You must inspect the existing project, understand its architecture, implement the redesign, and verify that it works.
+- Full-viewport map.
+- Overlay-based contextual panels.
+- Consolidated navigation.
+- Reduced persistent HUD.
+- Centralized UI state management.
+- Mutually exclusive primary interfaces.
+- Portrait orientation gate.
+- Landscape-first layout.
 
-Do not stop after describing what you intend to do.
+This work is the new baseline.
 
----
+Do not redesign the interface again. Do not replace the new architecture.
 
-1. PRIMARY DESIGN VISION
-
-Starward must be a map-first, immersive space exploration experience.
-
-The player should feel as if they are looking into space and operating a spacecraft, not navigating a conventional administration dashboard.
-
-The space map is the main environment.
-
-Everything else should appear when needed, provide relevant information or controls, and disappear when no longer needed.
-
-The interface must prioritize:
-
-- Immersion.
-- Clarity.
-- Minimal permanent UI.
-- Smooth transitions.
-- Intuitive navigation.
-- Touch-friendly interactions.
-- Consistent visual language.
-- Excellent use of available screen space.
-
-The interface should feel sophisticated, atmospheric, modern, and purposeful.
-
-Do not simply rearrange the existing buttons. Reconsider the interface hierarchy and interaction model.
-
-Core principle
-
-The map is the environment. The interface is a layer above it.
-
-The map must remain the central visual experience.
+Your task is to inspect, verify, and refine the implementation.
 
 ---
 
-2. INSPECT BEFORE IMPLEMENTING
+1. Inspect the Current Implementation
 
-Before modifying anything:
+Start from the latest repository state.
 
-1. Inspect the complete existing UI architecture.
-2. Read the relevant UI components, stylesheets, event handlers, and application state.
-3. Identify all existing menus, drawers, popups, HUD elements, navigation controls, and their relationships.
-4. Identify duplicate controls and conflicting navigation paths.
-5. Understand how UI actions connect to existing game systems.
-6. Identify existing responsive layouts and orientation behavior.
-7. Understand how the current save system and persistence work.
+Inspect:
 
-Use the existing architecture wherever practical.
+- "src/ui/orientation.ts"
+- "src/ui/uiState.ts"
+- "src/ui/navMenu.ts"
+- "src/ui/shell.ts"
+- "src/ui/hud.ts"
+- "src/ui/panels.ts"
+- "src/ui/popups.ts"
+- "src/ui/styles.css"
+- "src/main.ts"
+- Existing UI tests.
 
-Do not rewrite the game engine to solve UI problems.
+Identify any inconsistencies between the implementation, the design requirements, and the actual behavior.
 
-Do not discard existing features because they are difficult to integrate.
-
-Do not replace working functionality with visual placeholders.
-
----
-
-3. FULL-SCREEN SPACE MAP
-
-The map must occupy the entire available game viewport.
-
-This is a fundamental requirement.
-
-The map must not permanently surrender a large portion of its space to a sidebar, management panel, or dashboard.
-
-Implement:
-
-- Full-viewport map presentation.
-- Responsive sizing.
-- Smooth camera movement.
-- Touch-based panning.
-- Pinch-to-zoom.
-- Appropriate camera boundaries.
-- Proper handling of mobile browser viewport dimensions.
-- Safe-area awareness for devices with display cutouts.
-
-The map must remain visible behind contextual interface elements whenever appropriate.
-
-Contextual panels
-
-Panels must overlay the map rather than permanently divide the screen.
-
-For example:
-
-- Opening ship management displays a panel over the map.
-- Opening cargo displays cargo management over the map.
-- Selecting a solar system displays its contextual information.
-- Closing the panel returns the player to the unobstructed map.
-
-On mobile, panels should use a well-designed drawer or sheet appropriate to the available space.
-
-On larger screens, panels may slide in from the side.
-
-Panels must not unnecessarily shrink the map.
-
-Use subtle background dimming or translucent surfaces when needed to establish visual hierarchy.
+Do not assume the previous implementation is correct simply because its tests passed.
 
 ---
 
-4. LANDSCAPE-FIRST MOBILE EXPERIENCE
+2. Test the Interface at Realistic Mobile Dimensions
 
-Starward is designed primarily for mobile devices in landscape orientation.
+Test the application at these viewport sizes:
 
-Implement proper orientation handling.
+Device profile| Width| Height
+Small landscape phone| 640| 360
+Standard landscape phone| 800| 360
+Large landscape phone| 915| 412
+Tablet landscape| 1180| 820
+Portrait phone| 360| 800
+
+Use browser automation if available.
+
+If browser automation is unavailable, use the best available alternative and clearly document what could not be verified.
+
+For every landscape viewport, inspect:
+
+- Map visibility.
+- HUD placement.
+- Navigation accessibility.
+- Panel dimensions.
+- Text readability.
+- Touch target sizes.
+- Overlapping controls.
+- Clipping and overflow.
+- Safe-area spacing.
+
+The map must remain the dominant visual area.
+
+Do not solve layout problems by permanently shrinking the map.
+
+---
+
+3. Verify Orientation Behavior
+
+Test these transitions:
+
+1. Launch directly in landscape.
+2. Launch directly in portrait.
+3. Rotate from landscape to portrait while playing.
+4. Rotate from portrait to landscape.
+5. Repeat orientation changes while a panel is open.
+6. Repeat orientation changes while a critical event is displayed.
 
 Requirements:
 
-1. Detect portrait and landscape orientation.
-2. When the game is opened in portrait, display a dedicated rotate-device screen.
-3. Keep the game interface hidden or inactive while the portrait overlay is displayed.
-4. When the device returns to landscape, restore the game interface.
-5. Attempt the Screen Orientation API lock where supported and permitted.
-6. Handle unsupported browsers and rejected orientation-lock requests gracefully.
-7. Never assume the browser can forcibly rotate the device.
+- Portrait displays the dedicated orientation screen.
+- Landscape restores the game correctly.
+- Open panels must not become corrupted or inaccessible.
+- Orientation changes must not duplicate event listeners.
+- Orientation lock failures must not break the application.
 
-The rotate-device screen should be visually consistent with Starward's aesthetic.
+Important simulation clarification
 
-It should clearly communicate that landscape orientation is required.
+The portrait orientation gate is a presentation restriction, not automatically a simulation pause.
 
-Test orientation changes while the application is running, not only during initial loading.
+Do not pause the game merely because the device enters portrait mode.
 
-Do not allow the interface to become unusable when orientation changes.
+Preserve existing simulation and timer behavior unless the game already has an explicit pause mechanism that applies in this situation.
 
----
-
-5. REBUILD THE HUD HIERARCHY
-
-The existing interface contains too many persistent controls competing for attention.
-
-Reduce permanent interface elements.
-
-The player should see the space map first.
-
-The persistent HUD should contain only information that is genuinely useful during normal gameplay.
-
-Consider a compact arrangement containing:
-
-- Current location or system.
-- Credits.
-- Essential ship status.
-- Power status.
-- Alerts.
-- Time controls and current simulation time.
-
-These elements must be compact and visually subordinate to the map.
-
-Do not display every resource, statistic, and management option permanently.
-
-Detailed information belongs inside contextual panels.
-
-Visual hierarchy
-
-Establish three levels:
-
-Level 1 — Environment
-
-- Space map.
-- Solar systems.
-- Stars.
-- Nebulae.
-- Discovered destinations.
-- Navigation information.
-
-Level 2 — Essential HUD
-
-- Critical ship information.
-- Credits.
-- Alerts.
-- Simulation time.
-
-Level 3 — Contextual management
-
-- Ship systems.
-- Cargo.
-- Crew.
-- Fleet.
-- Calendar.
-- Upgrades.
-- Research.
-- Facilities.
-- Other management interfaces.
-
-Level 3 must not compete with the map when it is not being used.
+Correct any misleading interface text suggesting that portrait mode pauses active timers.
 
 ---
 
-6. CONSOLIDATE NAVIGATION
+4. Verify Navigation and Overlay Exclusivity
 
-The existing top HUD, bottom dock, contextual drawer, and popup system create too many competing navigation paths.
+Test every primary interface.
 
-Replace this fragmented structure with a coherent navigation model.
+At minimum:
 
-Create one primary management/navigation entry point.
-
-Organize secondary functions into logical groups.
-
-Suggested organization:
-
-Ship
-
-- Overview.
-- Systems and power.
-- Cargo.
-- Upgrades.
-- Crew.
-
-Exploration
-
-- Sector map.
-- Scanning.
-- Solar systems.
-- Planetary exploration.
-- Destinations.
-
-Operations
-
-- Fleet.
-- Logistics.
-- Activities.
-- Research.
-- Construction.
-
-Information
-
-- Calendar.
-- Event history.
-- Reports.
-- Notifications.
-
-You may adjust this organization if the existing functionality suggests a better structure.
-
-Do not create a separate permanent button for every feature.
-
-Do not remove functionality simply to simplify navigation.
-
-Every existing important feature must remain accessible.
-
-Navigation must be predictable and consistent.
-
----
-
-7. ONE PRIMARY INTERFACE LAYER AT A TIME
-
-This is a critical architectural requirement.
-
-The existing implementation allows contextual selections and popup interfaces to remain active independently.
-
-This can cause multiple interface layers to compete for attention.
-
-Correct this.
-
-Implement an explicit interface state model that guarantees mutual exclusivity between primary overlays.
-
-At any given moment, the player should have at most one primary management or contextual interface open.
-
-Examples:
-
-- Opening Cargo closes Ship Management.
-- Opening Fleet closes Cargo.
-- Selecting a system closes an incompatible management panel.
-- Opening a popup closes or appropriately replaces the previous primary interface.
-- Closing an interface returns the player to the map.
-
-Do not solve this through scattered CSS visibility rules.
-
-Use a coherent state model.
-
-A suitable conceptual model is:
-
-- No active panel.
 - Navigation menu.
-- Ship panel.
-- Cargo panel.
-- Crew panel.
-- Fleet panel.
-- Exploration panel.
-- Calendar panel.
-- Contextual selection.
+- Ship management.
+- Cargo.
+- Crew.
+- Fleet.
+- Exploration.
+- Calendar.
+- Operations.
+- Event history.
+- Contextual system information.
 - Critical event interface.
 
-Adapt this to the existing implementation.
+Verify:
 
-Critical events may require special handling, but they must not create uncontrolled layers.
+- Only one primary overlay is active at a time.
+- Opening a new panel closes the previous panel.
+- Closing a panel restores the map.
+- Contextual selections do not remain visibly layered underneath incompatible panels.
+- Back navigation behaves predictably.
+- Escape works where applicable.
+- Browser back does not unexpectedly exit the game or corrupt navigation state.
+- No duplicate overlays appear after repeated opening and closing.
 
-Define clear behavior for:
-
-- Opening.
-- Closing.
-- Switching panels.
-- Back navigation.
-- Contextual selection.
-- Escape key, where supported.
-- Browser/device back navigation, where appropriate.
-
-Avoid nested menus that trap the player.
+Test rapid switching between panels as well as normal interactions.
 
 ---
 
-8. VISUAL DESIGN DIRECTION
+5. Verify Existing Gameplay Connections
 
-Create a coherent visual identity for Starward.
+The redesign must not introduce visual-only interfaces.
 
-The interface should communicate advanced spacecraft technology without becoming visually noisy.
+Open each major management area and verify that its existing functionality remains connected to the game engine.
 
-Use:
+Test:
 
-- Deep-space backgrounds.
-- Dark blue and near-black surfaces.
-- Restrained cyan or blue highlights.
-- Carefully chosen accent colors.
-- Clear typography.
-- Subtle borders.
-- Controlled glow effects.
-- Purposeful transparency.
-- Consistent spacing.
-- Consistent iconography.
-
-Avoid:
-
-- Excessive glowing borders.
-- Too many bright colors.
-- Oversized buttons.
-- Unnecessary decorative boxes.
-- Dense dashboard layouts.
-- Excessive gradients.
-- Repeated information.
-- Randomly styled panels.
-
-Use consistent design tokens for:
-
-- Colors.
-- Typography.
-- Spacing.
-- Borders.
-- Corner radii.
-- Shadows.
-- Animation timing.
-- Layering and z-index.
-
-The interface should look like one product, not several independently designed screens.
-
----
-
-9. ANIMATION AND INTERACTION
-
-Interactions should feel smooth and deliberate.
-
-Implement appropriate transitions for:
-
-- Opening and closing panels.
-- Switching between panels.
-- Opening contextual information.
-- Changing navigation states.
-- Selecting destinations.
-- Displaying alerts.
-- Returning to the map.
-
-Animations must be fast enough not to delay gameplay.
-
-Use consistent durations and easing.
-
-Avoid excessive animation.
-
-Respect reduced-motion preferences.
-
-Ensure that touch targets are large enough for mobile interaction.
-
-Prevent accidental taps caused by overlapping controls.
-
----
-
-10. PRESERVE ALL GAMEPLAY AND EXISTING SYSTEMS
-
-This is a strict requirement.
-
-The redesign must not destroy or silently simplify the existing game.
-
-Preserve all existing working systems, including:
-
-- Sector generation.
-- Fog of war.
-- Active and passive scanning.
-- Solar-system generation.
-- Navigation and warp.
-- Reactor and power distribution.
-- Module priorities.
-- Physical inventories.
-- Ship cargo.
+- Ship status and power distribution.
+- Cargo inspection.
 - Station storage.
 - Outpost storage.
 - Cargo transfers.
-- Upgrade activities.
-- Timers.
-- Calendar.
-- Offline progression.
-- Events.
-- Crew.
-- Fleet.
-- Existing progression systems.
-- Save and loading functionality.
+- Crew management.
+- Fleet management.
+- Scanning.
+- Solar-system selection.
+- Warp navigation.
+- Upgrades.
+- Calendar and activities.
+- Event history.
 
-The interface must connect to the existing game logic.
+Do not replace missing functionality with fake data.
 
-Do not replace functional systems with fake data.
+If a feature is incomplete, preserve its existing implementation and report its actual status.
 
-Do not introduce duplicate implementations of existing functionality.
-
-Do not change save schemas or remove saved information as part of this redesign.
-
-If an existing feature is incomplete, preserve its current state and expose it honestly.
-
-If a feature cannot be integrated without changing game logic, document the issue instead of silently removing it.
+Do not change gameplay rules during this task.
 
 ---
 
-11. RESPONSIVE BEHAVIOR
+6. Verify Map Interaction
 
-The primary target is mobile landscape.
+Test:
 
-However, the interface must remain functional on:
+- One-finger panning.
+- Two-finger pinch zoom.
+- Map boundaries.
+- System selection.
+- Destination selection.
+- Contextual information.
+- Camera state after opening and closing panels.
+- Map interaction after orientation changes.
 
-- Small mobile landscape screens.
-- Larger mobile landscape screens.
-- Tablets.
-- Desktop browsers.
+The map must not reset its camera unnecessarily when a panel is opened or closed.
 
-Do not simply scale the mobile interface up.
-
-Adapt panel dimensions, spacing, and information density to available space.
-
-The map must remain the main environment across all supported sizes.
-
-Ensure that no important controls are clipped or inaccessible.
-
-Test both portrait and landscape behavior.
+The player should return to the same exploration context.
 
 ---
 
-12. IMPLEMENTATION AND CODE QUALITY
+7. Verify Save Compatibility
 
-Work incrementally.
+Use an existing saved game if possible.
 
-Prefer improving existing components over introducing unnecessary new architectural layers.
+Test:
 
-Requirements:
+1. Load an existing save.
+2. Open and close several panels.
+3. Navigate between systems.
+4. Perform a cargo transfer if available.
+5. Save.
+6. Reload.
+7. Confirm that progress and resources remain intact.
 
-- Reuse existing game actions and state.
-- Avoid duplicate event listeners.
-- Avoid conflicting state ownership.
-- Avoid excessive conditional rendering scattered throughout the application.
-- Keep UI components maintainable.
-- Keep styles organized.
-- Use semantic and accessible controls.
-- Prevent overlays from blocking unrelated interactions.
-- Ensure proper cleanup of listeners and subscriptions.
-- Preserve TypeScript type safety.
+Do not reset, overwrite, migrate destructively, or delete existing player data.
 
-Do not introduce unnecessary dependencies.
-
-Do not modify unrelated engine files.
-
-Do not perform a broad rewrite merely because it seems easier.
+Do not change the save schema for this task.
 
 ---
 
-13. REQUIRED VERIFICATION
+8. Refine Only Demonstrated Problems
 
-Do not consider the task complete just because the code compiles.
+Fix defects discovered during testing.
+
+Examples:
+
+- Text overflowing a panel.
+- HUD covering important map information.
+- Buttons too small for touch.
+- Panels extending beyond the viewport.
+- Navigation that becomes inaccessible.
+- Incorrect z-index ordering.
+- Inconsistent panel transitions.
+- Orientation state not restoring correctly.
+- Duplicate event listeners.
+- Incorrect back-navigation behavior.
+- Map camera resetting unexpectedly.
+
+Do not introduce new features.
+
+Do not add elaborate animations merely for decoration.
+
+Keep the current visual direction.
+
+Use consistent design tokens and existing components.
+
+---
+
+9. Automated Verification
 
 Run:
 
-1. Existing automated tests.
-2. TypeScript checks.
-3. Production build.
-4. Any available UI or integration tests.
+- Existing automated tests.
+- TypeScript checks.
+- Production build.
+- UI tests where available.
 
-Then manually verify the interface in a browser.
+Add targeted regression tests for defects discovered during this task.
 
-At minimum, verify these scenarios:
-
-Scenario A — Initial launch
-
-- Open the game in landscape.
-- Confirm that the map occupies the full viewport.
-- Confirm that the HUD is compact.
-- Confirm that no management panels are open unnecessarily.
-
-Scenario B — Portrait orientation
-
-- Rotate to portrait.
-- Confirm that the rotate-device screen appears.
-- Return to landscape.
-- Confirm that the game returns correctly.
-
-Scenario C — Navigation
-
-- Open the main navigation.
-- Open Ship Management.
-- Switch to Cargo.
-- Confirm that Ship Management closes.
-- Open Fleet.
-- Confirm that Cargo closes.
-- Close Fleet.
-- Confirm that the map is restored.
-
-Scenario D — Contextual interaction
-
-- Select a solar system.
-- Open its contextual information.
-- Open a management panel.
-- Confirm that incompatible interfaces do not remain layered underneath.
-
-Scenario E — Map interaction
-
-- Pan the map.
-- Zoom in and out.
-- Select discovered systems.
-- Confirm that contextual panels do not permanently reduce map dimensions.
-
-Scenario F — Existing gameplay
-
-- Open cargo.
-- Inspect stored resources.
-- Transfer resources between valid locations.
-- Open ship systems.
-- Inspect power status.
-- Open calendar and activities.
-- Confirm that existing actions still work.
-
-Scenario G — Persistence
-
-- Save the game.
-- Reload the application.
-- Confirm that existing saved progress remains intact.
-
-Test on an actual mobile browser if possible. If this is not possible, clearly report that limitation.
+Do not weaken or delete existing tests just to obtain a passing result.
 
 ---
 
-14. FINAL ACCEPTANCE CRITERIA
+10. Required Visual Evidence
 
-The redesign is complete only when all of the following are true:
+Capture screenshots of the actual running application.
 
-- [ ] The space map is the main full-screen environment.
-- [ ] Contextual panels overlay the map.
-- [ ] No permanent sidebar consumes map space.
-- [ ] Portrait orientation has a dedicated rotate-device screen.
-- [ ] Landscape orientation works correctly.
-- [ ] The persistent HUD is minimal.
-- [ ] Navigation is consolidated and organized.
-- [ ] Primary interfaces are mutually exclusive.
-- [ ] Panels have consistent opening and closing behavior.
-- [ ] The interface has a coherent visual identity.
-- [ ] Mobile touch interaction works correctly.
-- [ ] Existing gameplay features remain accessible.
-- [ ] Existing game logic remains intact.
-- [ ] Existing saves remain compatible.
-- [ ] Tests pass.
-- [ ] TypeScript checks pass.
-- [ ] Production build succeeds.
-- [ ] Browser verification has been performed.
+Required screenshots:
+
+1. Full landscape map with HUD.
+2. Main navigation open.
+3. Ship management open.
+4. Cargo interface open.
+5. Contextual solar-system information.
+6. Portrait orientation screen.
+7. Small landscape viewport.
+8. Critical event interface, if available.
+
+Screenshots must show the real application, not conceptual mockups.
+
+If screenshots cannot be captured, explain the limitation.
 
 ---
 
-15. FINAL REPORT
+11. Final Report
 
-After implementation, provide a concise but complete report containing:
+Report:
 
-1. Summary of the redesign.
-2. Files modified.
-3. Major architectural changes.
-4. Navigation and panel behavior.
-5. Orientation handling and browser limitations.
-6. Existing features verified.
-7. Tests and build results.
-8. Known issues or incomplete work.
-9. Screenshots showing the final interface in landscape and portrait.
+1. Problems discovered.
+2. Corrections made.
+3. Files modified.
+4. Viewport sizes tested.
+5. Orientation scenarios tested.
+6. Navigation scenarios tested.
+7. Gameplay systems verified.
+8. Save compatibility results.
+9. Automated test results.
+10. Remaining defects.
+11. Screenshots.
 
-Do not claim that something was tested if it was not.
+Clearly distinguish:
 
-Do not claim that something works if it is only a visual placeholder.
+- Verified working.
+- Implemented but not tested.
+- Not implemented.
+- Blocked by tooling or browser limitations.
 
-If a requirement cannot be completed, explain exactly why and what remains.
+Do not claim physical-device testing unless it actually occurred.
 
-FINAL INSTRUCTION
+---
 
-Do not stop at a proposal, mockup, or cosmetic adjustment.
+STRICT SCOPE
 
-Implement the complete interface redesign in the existing Starward project.
+This is a verification and refinement task.
 
-Preserve the game.
+Do not:
 
-Improve the experience.
+- Rebuild the UI architecture.
+- Rewrite the game engine.
+- Add gameplay features.
+- Change the game's economy.
+- Change simulation rules.
+- Change save formats.
+- Remove existing systems.
+- Replace functional screens with mockups.
+- Make broad unrelated refactors.
 
-Make the map the center of everything.
+The objective is to make the new Starward interface reliable, usable, and polished on mobile devices while preserving the current game.
 
-The desired result is a coherent, immersive, polished space game interface in which the player explores first and manages the spacecraft through contextual interfaces when needed.
+Finish the implementation, run the checks, and provide the evidence.
