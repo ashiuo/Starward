@@ -1,4 +1,4 @@
-Starward — Vision and Systems Blueprint
+Stward — Vision and Systems Blueprint
 
 Status: Living design reference
 Repository: "ashiuo/Starward"
