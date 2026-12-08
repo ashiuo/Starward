@@ -1,5 +1,6 @@
 import './ui/styles.css';
-import { advanceSimulation } from './scripts/engine';
+import { advanceSimulation, applyOfflineProgress } from './scripts/engine';
+import { getUnacknowledgedCriticalEvents } from './scripts/events';
 import { fx } from './scripts/fx';
 import { initAndLoadActiveState } from './scripts/storage';
 import { StarwardShell } from './ui/shell';
@@ -67,15 +68,20 @@ async function bootstrap(): Promise<void> {
     return;
   }
 
+  applyOfflineProgress(state, state.lastTick || now, now);
   const startupOutcomes = advanceSimulation(state, now);
   const shell = new StarwardShell(state);
   shell.mount(root);
   if (startupOutcomes.length > 0) {
     shell.applyOutcomes(startupOutcomes);
   }
+  if (getUnacknowledgedCriticalEvents(state).length > 0) {
+    shell.setInitialPopup({ type: 'criticalAlerts' });
+  } else if (state.pendingOfflineSummary) {
+    shell.setInitialPopup({ type: 'offlineSummary' });
+  }
   await shell.persistState(now);
 
-  // Simulation tick (1s): passive Stardust, Warp Charge, and mission completions
   window.setInterval(() => {
     const t = Date.now();
     const outcomes = advanceSimulation(shell.getState(), t);
@@ -86,12 +92,10 @@ async function bootstrap(): Promise<void> {
     }
   }, 1000);
 
-  // Smooth craft trajectory & countdown updates aligned to ~30fps-friendly cadence (133ms)
   window.setInterval(() => {
     shell.updateLiveTimers(Date.now());
   }, 133);
 
-  // Async background IndexedDB autosave every 5s
   window.setInterval(() => {
     void shell.persistState();
   }, 5000);

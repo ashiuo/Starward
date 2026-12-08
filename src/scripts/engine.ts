@@ -1,15 +1,51 @@
+import {
+  ACTIVITY_RECIPES,
+  advanceActivities,
+  cancelScheduledActivity,
+  getOutpostCapabilities,
+  getStationCapabilities,
+  startOrScheduleActivity,
+} from './activities';
+import {
+  clampOfflineRealMs,
+  formatStarwardClock,
+  realMsToStarwardMs,
+  realSecToStarwardMsAt1x,
+} from './calendar';
 import { createCardSession, generateSingleCard, getShipSkillPools } from './cards';
 import {
   FACTIONS_CATALOG,
   getDynamicMarketPrice,
-  quoteTrade,
   getPoiFaction,
+  quoteTrade,
   tickSectorMarkets,
 } from './economy';
+import {
+  acknowledgeAllCriticalAndResume,
+  acknowledgeEvent,
+  emitEvent,
+  getUnacknowledgedCriticalEvents,
+  triggerSampleEventsForInspection,
+} from './events';
 import { getGoodDef, type GoodId } from './goods';
 import { INITIAL_PRICES } from './initialPrices';
 import {
+  addGoodToLocation,
+  decodeLocationKey,
+  transferAllEligibleBetweenLocations,
+  transferGoodsBetweenLocations,
+} from './logistics';
+import {
+  applyReactorDamage,
+  isModulePowered,
+  moveCustomPriorityModule,
+  setPowerProfile,
+  tickPowerNetwork,
+} from './power';
+import {
+  calculateDistanceLy,
   createRandomSystemPoi,
+  ensureNodeSystem,
   generateCrewCandidates,
   generateFactionContracts,
   generateSector,
@@ -23,7 +59,10 @@ import {
   dehydrateSector,
   fleetDeployCost,
   formatNum,
+  getScannerPower,
+  getScannerRangeLy,
   getSystemStationBonus,
+  getWarpDriveSpecs,
   hullTierUpgradeCost,
   hydrateSector,
   maxActiveProbes,
@@ -47,13 +86,18 @@ import type {
   ActiveMission,
   CrewAssignment,
   CrewMember,
+  FacilityCapability,
   FactionId,
   FleetOrderKind,
   FleetVessel,
   GameState,
+  OfflineReturnSummary,
   PopupKind,
+  PowerModuleId,
+  PowerProfileId,
   SectorNode,
   ShipBayKey,
+  SimSpeed,
 } from './types';
 
 export interface EngineActionOutcome {
@@ -125,6 +169,21 @@ export function shiftReputation(state: GameState, faction: FactionId, delta: num
   state.reputation[faction] = next;
 }
 
+export function getFreeShipCargoQty(state: GameState, goodId: GoodId): number {
+  const held = Math.floor(state.cargo[goodId] || 0);
+  const res = Math.floor(state.shipReservedCargo?.[goodId] || 0);
+  return Math.max(0, held - res);
+}
+
+function consumeShipCargo(state: GameState, goodId: GoodId, qty: number): boolean {
+  if (getFreeShipCargoQty(state, goodId) < qty) return false;
+  state.cargo[goodId] = Math.max(0, (state.cargo[goodId] || 0) - qty);
+  if (state.cargo[goodId] === 0 && !(state.shipReservedCargo?.[goodId] || 0)) {
+    delete state.cargo[goodId];
+  }
+  return true;
+}
+
 export function addCargoToHold(state: GameState, goodId: GoodId, qty: number): number {
   const def = getGoodDef(goodId);
   const freeWeight = Math.max(0, maxCargoCapacity(state) - usedCargoWeight(state));
@@ -135,11 +194,15 @@ export function addCargoToHold(state: GameState, goodId: GoodId, qty: number): n
 }
 
 export function jettisonCargoItem(state: GameState, goodId: GoodId, qty = 1, now = Date.now()): EngineActionOutcome {
-  const have = state.cargo[goodId] || 0;
-  if (have <= 0) return {};
-  const drop = Math.min(have, qty);
-  state.cargo[goodId] = have - drop;
-  if (state.cargo[goodId] === 0) delete state.cargo[goodId];
+  const free = getFreeShipCargoQty(state, goodId);
+  if (free <= 0) {
+    const res = state.shipReservedCargo?.[goodId] || 0;
+    return res > 0
+      ? { toast: `Reserved ${getGoodDef(goodId).name} cannot be jettisoned while committed to a scheduled activity.`, sound: 'warn' }
+      : {};
+  }
+  const drop = Math.min(free, qty);
+  consumeShipCargo(state, goodId, drop);
   const def = getGoodDef(goodId);
   addFeed(state, `Jettisoned ${drop}x ${def.name} from Cargo Hold.`, now);
   return { toast: `Jettisoned ${drop}x ${def.name}.`, sound: 'click' };
@@ -398,13 +461,71 @@ function resolveFleetCycle(state: GameState, vessel: FleetVessel, now: number): 
   return { toast: `${vessel.name} relayed +${dataGain} Data${revealMsg}`, sound: 'scan' };
 }
 
+function discoverNeighborMarkersInRange(state: GameState, originNode: SectorNode, rangeMult = 1.35): number {
+  if (!state.sector.neighborMarkers || state.sector.neighborMarkers.length === 0) return 0;
+  const maxReachLy = getScannerRangeLy(state) * rangeMult;
+  let found = 0;
+  for (const m of state.sector.neighborMarkers) {
+    if (m.discovered) continue;
+    const dLy = calculateDistanceLy(originNode.x, originNode.y, m.x, m.y);
+    if (dLy <= maxReachLy || originNode.id !== 0) {
+      m.discovered = true;
+      found++;
+    }
+  }
+  return found;
+}
+
+function stepPassiveScanning(state: GameState, simDeltaSec: number, realNow: number): number {
+  if (simDeltaSec <= 0) return 0;
+  if (!isModulePowered(state, 'scanner')) return 0;
+
+  const curNode = state.sector.nodes.find((n) => n.id === state.currentNodeId) || state.sector.nodes[0];
+  if (!curNode) return 0;
+
+  const rangeLy = getScannerRangeLy(state);
+  const power = getScannerPower(state);
+  const inRangeHidden = state.sector.nodes
+    .filter((n) => !n.revealed && calculateDistanceLy(curNode.x, curNode.y, n.x, n.y) <= rangeLy)
+    .sort((a, b) => calculateDistanceLy(curNode.x, curNode.y, a.x, a.y) - calculateDistanceLy(curNode.x, curNode.y, b.x, b.y));
+
+  if (inRangeHidden.length === 0) {
+    return 0;
+  }
+
+  // Calibrate so 100 power takes ~22 real seconds at 1x speed (~2,444 Starward sec)
+  const simCycleSec = INITIAL_PRICES.prototype.passiveScanCycleSec1x * INITIAL_PRICES.prototype.starwardSecPerRealSecAt1x;
+  const gain = (simDeltaSec / simCycleSec) * (power / 100);
+  state.passiveScanProgress = Math.min(1.5, (state.passiveScanProgress || 0) + gain);
+
+  let found = 0;
+  while (state.passiveScanProgress >= 1 && inRangeHidden.length > 0) {
+    state.passiveScanProgress -= 1;
+    const revealed = inRangeHidden.shift()!;
+    revealed.revealed = true;
+    found++;
+    emitEvent(state, {
+      severity: 'routine',
+      category: 'exploration',
+      title: `Passive Scanner Located ${revealed.name}`,
+      detail: `Range ${rangeLy} LY · ${calculateDistanceLy(curNode.x, curNode.y, revealed.x, revealed.y)} LY from ${curNode.name}.`,
+      realTimeMs: realNow,
+    });
+    addFeed(state, `Passive scan detected ${revealed.name} (${revealed.biome}).`, realNow);
+  }
+  return found;
+}
+
 export function advanceSimulation(state: GameState, now = Date.now()): EngineActionOutcome[] {
   const outcomes: EngineActionOutcome[] = [];
   const elapsedSec = Math.max(0, Math.min(8 * 3600, (now - state.lastTick) / 1000));
   state.lastTick = now;
 
+  const enginesOn = isModulePowered(state, 'engines');
+  const prevCritCount = getUnacknowledgedCriticalEvents(state).length;
+
   if (elapsedSec > 0) {
-    const ips = passiveCreditsPerSec(state);
+    const ips = passiveCreditsPerSec(state) * (enginesOn ? 1 : 0.2);
     const earned = ips * elapsedSec;
     state.credits += earned;
     state.lifetimeCredits += earned;
@@ -426,6 +547,43 @@ export function advanceSimulation(state: GameState, now = Date.now()): EngineAct
 
     // Tick dynamic supply-chain markets across sector hubs & stations
     tickSectorMarkets(state, elapsedSec, now);
+
+    // Advance Starward Calendar, Power Network & Timed Facility Activities when not paused
+    if (state.calendar && state.calendar.speed > 0 && !state.calendar.pausedByCriticalEvent) {
+      const simDeltaMs = realMsToStarwardMs(elapsedSec * 1000, state.calendar.speed);
+      if (simDeltaMs > 0) {
+        const prevSim = state.calendar.simTimeMs;
+        state.calendar.simTimeMs += simDeltaMs;
+        tickPowerNetwork(state, simDeltaMs / 1000, now);
+        const actRes = advanceActivities(state, prevSim, state.calendar.simTimeMs, {
+          isOfflineCatchup: false,
+          realNow: now,
+        });
+        for (const done of actRes.completed) {
+          outcomes.push({
+            toast: `Completed: ${done.title}`,
+            sound: 'success',
+            burstColor: '#64f4df',
+          });
+        }
+        for (const canc of actRes.cancelled) {
+          outcomes.push({
+            toast: `Cancelled ${canc.title}: ${canc.offlineTriggerNote || 'facility unavailable'}.`,
+            sound: 'warn',
+          });
+        }
+        stepPassiveScanning(state, simDeltaMs / 1000, now);
+      }
+    }
+  }
+
+  const nextCritCount = getUnacknowledgedCriticalEvents(state).length;
+  if (nextCritCount > prevCritCount) {
+    outcomes.push({
+      toast: 'CRITICAL ALERT: Simulation auto-paused for emergency review.',
+      sound: 'warn',
+      popup: { type: 'criticalAlerts' },
+    });
   }
 
   // Periodic Credit Payroll for hired Officers & Crew (Captain wage = 0)
@@ -516,11 +674,96 @@ export function advanceSimulation(state: GameState, now = Date.now()): EngineAct
   return outcomes;
 }
 
+export function applyOfflineProgress(
+  state: GameState,
+  lastActiveRealMs: number,
+  now = Date.now(),
+): OfflineReturnSummary | null {
+  const rawElapsedMs = Math.max(0, now - lastActiveRealMs);
+  const { cappedRealMs } = clampOfflineRealMs(rawElapsedMs);
+  const elapsedRealSec = Math.floor(rawElapsedMs / 1000);
+  const cappedRealSec = Math.floor(cappedRealMs / 1000);
+  state.lastTick = now;
+
+  if (cappedRealSec < 15 || !state.calendar || state.calendar.pausedByCriticalEvent) {
+    return null;
+  }
+
+  // Offline always progresses at 1x speed (never 2x/4x/8x)
+  const totalSimMs = realSecToStarwardMsAt1x(cappedRealSec);
+  const creditsBefore = state.credits;
+  const dataBefore = state.data;
+
+  const creditsGain = passiveCreditsPerSec(state) * cappedRealSec;
+  const dataGain = (passiveDataPerMin(state) / 60) * cappedRealSec;
+  state.credits += creditsGain;
+  state.lifetimeCredits += creditsGain;
+  state.data += dataGain;
+  state.warpCharge = 100;
+
+  // Step through up to 24 chunks for deterministic reserve/activity progression
+  const steps = Math.max(1, Math.min(24, Math.ceil(cappedRealSec / 3600)));
+  const chunkSimMs = totalSimMs / steps;
+  const completedActivities: Array<{ title: string; detail: string }> = [];
+  const cancelledScheduled: Array<{ title: string; reason: string }> = [];
+  let passiveSystemsFound = 0;
+
+  for (let i = 0; i < steps; i++) {
+    if (state.calendar.pausedByCriticalEvent) break;
+    const prevSim = state.calendar.simTimeMs;
+    state.calendar.simTimeMs += chunkSimMs;
+    tickPowerNetwork(state, chunkSimMs / 1000, now);
+    const actRes = advanceActivities(state, prevSim, state.calendar.simTimeMs, {
+      isOfflineCatchup: true,
+      realNow: now,
+    });
+    for (const c of actRes.completed) {
+      if (state.calendar.notificationPrefs?.[c.kind] !== false) {
+        completedActivities.push({ title: c.title, detail: c.detail });
+      }
+    }
+    for (const canc of actRes.cancelled) {
+      cancelledScheduled.push({
+        title: canc.title,
+        reason: canc.offlineTriggerNote || 'Requirements unmet at scheduled start',
+      });
+    }
+    passiveSystemsFound += stepPassiveScanning(state, chunkSimMs / 1000, now);
+  }
+
+  const runningActivities = state.activities
+    .filter((a) => a.status === 'active')
+    .map((a) => ({
+      title: a.title,
+      progressPct: Math.min(99, Math.round((a.progressSimMs / Math.max(1, a.durationSimMs)) * 100)),
+    }));
+
+  const summary: OfflineReturnSummary = {
+    elapsedRealSec,
+    cappedRealSec,
+    elapsedSimMs: totalSimMs,
+    completedActivities,
+    runningActivities,
+    cancelledScheduled,
+    creditsEarned: Math.round(state.credits - creditsBefore),
+    dataEarned: Number((state.data - dataBefore).toFixed(1)),
+    passiveSystemsFound,
+  };
+  state.pendingOfflineSummary = summary;
+  return summary;
+}
+
 export function runRadarScan(
   state: GameState,
   now = Date.now(),
   activeSystemNodeId: number | null = null,
 ): EngineActionOutcome {
+  if (!isModulePowered(state, 'scanner')) {
+    return {
+      toast: 'Sensor & Scanner Array is unpowered (shed by Power Network or Reactor offline).',
+      sound: 'warn',
+    };
+  }
   const cdMs = radarCooldownSec(state) * 1000;
   const rem = state.lastScanTime + cdMs - now;
   if (rem > 0) {
@@ -538,7 +781,8 @@ export function runRadarScan(
 
   if (activeSystemNodeId !== null) {
     const sysNode = state.sector.nodes.find((n) => n.id === activeSystemNodeId);
-    if (sysNode?.system) {
+    if (sysNode) {
+      ensureNodeSystem(sysNode, state.sector.depth, state.sector.seed);
       const activeRandoms = sysNode.system.pois.filter((p) => !p.persistent && !p.consumed);
       if (activeRandoms.length < 4) {
         sysNode.system.randomSpawnCount += 1;
@@ -566,25 +810,50 @@ export function runRadarScan(
     }
   }
 
-  const hidden = state.sector.nodes.filter((n) => !n.revealed);
-  if (hidden.length > 0) {
-    const frontier = hidden.find((h) =>
-      getAdjacentNodeIds(state, h.id).some((adj) => state.sector.nodes[adj]?.revealed),
-    );
-    const target = frontier ?? hidden[0];
-    target.revealed = true;
-    const msg = `Long-range sweep locked onto ${target.name} (${target.biome})! +${bonusData} Data`;
+  const curNode = state.sector.nodes.find((n) => n.id === state.currentNodeId) || state.sector.nodes[0];
+  const rangeLy = getScannerRangeLy(state);
+  const power = getScannerPower(state);
+  const maxRevealCount = power >= 170 ? 3 : power >= 135 ? 2 : 1;
+
+  const hiddenInRange = state.sector.nodes
+    .filter((n) => !n.revealed && calculateDistanceLy(curNode.x, curNode.y, n.x, n.y) <= rangeLy)
+    .sort((a, b) => calculateDistanceLy(curNode.x, curNode.y, a.x, a.y) - calculateDistanceLy(curNode.x, curNode.y, b.x, b.y));
+
+  const newlyRevealed: SectorNode[] = [];
+  for (const cand of hiddenInRange.slice(0, maxRevealCount)) {
+    cand.revealed = true;
+    newlyRevealed.push(cand);
+  }
+  const markersDiscovered = discoverNeighborMarkersInRange(state, curNode, 1.35);
+
+  if (newlyRevealed.length > 0 || markersDiscovered > 0) {
+    const names = [
+      ...newlyRevealed.map((n) => n.name),
+      ...(markersDiscovered > 0 ? [`${markersDiscovered} Outer Sector Beacon${markersDiscovered > 1 ? 's' : ''}`] : []),
+    ];
+    const msg = `Scanner Sweep (Range ${rangeLy} LY) located ${names.join(', ')}! +${bonusData} Data`;
     addFeed(state, msg, now);
+    emitEvent(state, {
+      severity: 'routine',
+      category: 'exploration',
+      title: `Discovered ${names.join(', ')}`,
+      detail: `Detected from ${curNode.name} within ${rangeLy} LY scanner envelope.`,
+      realTimeMs: now,
+    });
     return {
       toast: msg,
-      burstColor: target.color,
+      burstColor: newlyRevealed[0]?.color || '#b78cff',
       sound: 'scan',
       radarPulse: true,
-      floatText: `Signal Locked: ${target.name}`,
+      floatText: `Signal Locked: ${names[0]}`,
     };
   }
 
-  const msg = `Deep sweep extracted +${formatNum(bonusCr)} CR & +${bonusData} Research Data.`;
+  const remainingHidden = state.sector.nodes.filter((n) => !n.revealed).length;
+  const msg =
+    remainingHidden > 0
+      ? `Sweep complete (+${bonusData} Data). ${remainingHidden} uncharted signal(s) lie beyond ${rangeLy} LY range — warp outward or upgrade Scanner.`
+      : `Deep sweep extracted +${formatNum(bonusCr)} CR & +${bonusData} Research Data.`;
   addFeed(state, msg, now);
   return {
     toast: msg,
@@ -920,9 +1189,13 @@ export function sellHubGood(
   const market = poi?.hub?.market || poi?.station?.market;
   if (!node || !poi || !market) return {};
 
-  const have = state.cargo[goodId] || 0;
+  const have = getFreeShipCargoQty(state, goodId);
   const sellQty = Math.min(qty, have);
-  if (sellQty <= 0) return {};
+  if (sellQty <= 0) {
+    return (state.shipReservedCargo?.[goodId] || 0) > 0
+      ? { toast: `Held ${getGoodDef(goodId).name} is reserved for a scheduled activity.`, sound: 'warn' }
+      : {};
+  }
 
   const faction = getPoiFaction(poi);
   const skills = getShipSkillPools(state);
@@ -930,8 +1203,7 @@ export function sellHubGood(
   // Per-unit ladder (selling lowers the price), capped below the local buy price, minus the trading fee.
   const order = quoteTrade(goodId, poi, 'sell', state, skills.trade, sellQty);
   const payout = order.total;
-  state.cargo[goodId] = have - sellQty;
-  if (state.cargo[goodId] === 0) delete state.cargo[goodId];
+  consumeShipCargo(state, goodId, sellQty);
   market.stock[goodId] = Number(((market.stock[goodId] ?? 0) + sellQty).toFixed(2));
   state.credits += payout;
   state.lifetimeCredits += payout;
@@ -966,15 +1238,16 @@ export function depositWarehouseGood(
   const poi = node?.system?.pois.find((p) => p.id === poiId && p.station?.claimed);
   if (!node || !poi || !poi.station) return { toast: 'Claim this Station first to unlock hoarding warehouse.', sound: 'warn' };
 
-  const have = state.cargo[goodId] || 0;
-  const move = Math.min(qty, have);
-  if (move <= 0) return { toast: 'None in Cargo Hold to store.', sound: 'warn' };
-
-  state.cargo[goodId] = have - move;
-  if (state.cargo[goodId] === 0) delete state.cargo[goodId];
-  poi.station.warehouse[goodId] = (poi.station.warehouse[goodId] || 0) + move;
-  addFeed(state, `Stored ${move}x ${getGoodDef(goodId).name} in ${poi.name} Warehouse.`, now);
-  return { toast: `Stored ${move}x ${getGoodDef(goodId).name} in Vault.`, sound: 'click' };
+  const res = transferGoodsBetweenLocations(
+    state,
+    { kind: 'ship' },
+    { kind: 'station', depth: state.sector.depth, nodeId, poiId },
+    goodId,
+    qty,
+  );
+  if (!res.ok) return { toast: res.reason || 'Transfer failed.', sound: 'warn' };
+  addFeed(state, `Stored ${res.movedQty}x ${getGoodDef(goodId).name} in ${poi.name} Storage.`, now);
+  return { toast: `Stored ${res.movedQty}x ${getGoodDef(goodId).name} in Storage.`, sound: 'click' };
 }
 
 export function withdrawWarehouseGood(
@@ -989,14 +1262,16 @@ export function withdrawWarehouseGood(
   const poi = node?.system?.pois.find((p) => p.id === poiId && p.station?.claimed);
   if (!node || !poi || !poi.station) return {};
 
-  const stored = poi.station.warehouse[goodId] || 0;
-  const moved = addCargoToHold(state, goodId, Math.min(qty, stored));
-  if (moved <= 0) return { toast: 'Cargo Hold full — free weight before withdrawing.', sound: 'warn' };
-
-  poi.station.warehouse[goodId] = stored - moved;
-  if (poi.station.warehouse[goodId] === 0) delete poi.station.warehouse[goodId];
-  addFeed(state, `Loaded ${moved}x ${getGoodDef(goodId).name} from ${poi.name} Warehouse.`, now);
-  return { toast: `Loaded ${moved}x ${getGoodDef(goodId).name} to Cargo.`, sound: 'click' };
+  const res = transferGoodsBetweenLocations(
+    state,
+    { kind: 'station', depth: state.sector.depth, nodeId, poiId },
+    { kind: 'ship' },
+    goodId,
+    qty,
+  );
+  if (!res.ok) return { toast: res.reason || 'Cargo Hold full.', sound: 'warn' };
+  addFeed(state, `Loaded ${res.movedQty}x ${getGoodDef(goodId).name} from ${poi.name} Storage.`, now);
+  return { toast: `Loaded ${res.movedQty}x ${getGoodDef(goodId).name} to Cargo.`, sound: 'click' };
 }
 
 export function settlePlanetOutpost(
@@ -1013,28 +1288,38 @@ export function settlePlanetOutpost(
   const crCost = INITIAL_PRICES.outpost.settleCredits;
   const ratNeed = INITIAL_PRICES.outpost.settleRations;
   const watNeed = INITIAL_PRICES.outpost.settleWater;
-  const haveRat = state.cargo.rations || 0;
-  const haveWat = state.cargo.water || 0;
+  const haveRat = getFreeShipCargoQty(state, 'rations');
+  const haveWat = getFreeShipCargoQty(state, 'water');
 
   if (state.credits < crCost || haveRat < ratNeed || haveWat < watNeed) {
     return {
-      toast: `Need ${crCost} CR, ${ratNeed}x Rations & ${watNeed}x Purified Water to settle an Outpost.`,
+      toast: `Need ${crCost} CR, ${ratNeed}x unreserved Rations & ${watNeed}x Purified Water to settle an Outpost.`,
       sound: 'warn',
     };
   }
 
   state.credits -= crCost;
-  state.cargo.rations = haveRat - ratNeed;
-  if (state.cargo.rations === 0) delete state.cargo.rations;
-  state.cargo.water = haveWat - watNeed;
-  if (state.cargo.water === 0) delete state.cargo.water;
+  consumeShipCargo(state, 'rations', ratNeed);
+  consumeShipCargo(state, 'water', watNeed);
 
+  poi.explored = true;
+  poi.installationsRevealed = true;
   poi.hub.outpostSettled = true;
   poi.hub.outpostLevel = 1;
+  poi.hub.outpostCargoModules = Math.max(1, poi.hub.outpostCargoModules ?? 1);
+  if (!poi.hub.outpostStorage) poi.hub.outpostStorage = {};
+  if (!poi.hub.outpostReserved) poi.hub.outpostReserved = {};
   shiftReputation(state, poi.hub.faction, 8);
-  const msg = `Settled Frontier Outpost on ${poi.name}! Earns steady passive Credits & Research Data.`;
+  const msg = `Settled Frontier Outpost on ${poi.name}! Local Outpost Storage & Fabrication active.`;
   addFeed(state, msg, now);
   addDiscovery(state, `Outpost Founded: ${poi.name}`, `${poi.hub.archetype} hub outpost generating Credits & Data.`, now);
+  emitEvent(state, {
+    severity: 'important',
+    category: 'construction',
+    title: `Outpost Established on ${poi.name}`,
+    detail: `Local storage (${INITIAL_PRICES.prototype.outpostBaseStorageCap + INITIAL_PRICES.prototype.outpostStoragePerCargoModule}u) & fabricator online.`,
+    realTimeMs: now,
+  });
   return { toast: msg, sound: 'success', burstColor: '#64f4df', floatText: 'OUTPOST SETTLED' };
 }
 
@@ -1086,19 +1371,18 @@ export function claimSystemStation(state: GameState, nodeId: number, poiId: stri
   const crCost = INITIAL_PRICES.station.claimCredits;
   const dataCost = INITIAL_PRICES.station.claimData;
   const ferCost = INITIAL_PRICES.station.claimFerronium;
-  const haveFer = state.cargo.ferronium || 0;
+  const haveFer = getFreeShipCargoQty(state, 'ferronium');
 
   if (state.credits < crCost || state.data < dataCost || haveFer < ferCost) {
     return {
-      toast: `Claim requires ${crCost} CR, ${dataCost} Data & ${ferCost}x Ferronium.`,
+      toast: `Claim requires ${crCost} CR, ${dataCost} Data & ${ferCost}x Ferronium in Ship Cargo.`,
       sound: 'warn',
     };
   }
 
   state.credits -= crCost;
   state.data -= dataCost;
-  state.cargo.ferronium = haveFer - ferCost;
-  if (state.cargo.ferronium === 0) delete state.cargo.ferronium;
+  consumeShipCargo(state, 'ferronium', ferCost);
   poi.station.claimed = true;
   shiftReputation(state, poi.station.faction, 8);
 
@@ -1122,10 +1406,10 @@ export function upgradeSystemStation(
   }
 
   const cost = stationUpgradeCost(poi.station.level);
-  const haveFer = state.cargo.ferronium || 0;
+  const haveFer = getFreeShipCargoQty(state, 'ferronium');
   if (state.credits < cost.credits || state.data < cost.data || haveFer < cost.ferronium) {
     return {
-      toast: `Need ${formatNum(cost.credits)} CR, ${cost.data} Data${cost.ferronium > 0 ? ` & ${cost.ferronium}x Ferronium` : ''}.`,
+      toast: `Need ${formatNum(cost.credits)} CR, ${cost.data} Data${cost.ferronium > 0 ? ` & ${cost.ferronium}x Ferronium in Ship Cargo` : ''}.`,
       sound: 'warn',
     };
   }
@@ -1133,10 +1417,18 @@ export function upgradeSystemStation(
   state.credits -= cost.credits;
   state.data -= cost.data;
   if (cost.ferronium > 0) {
-    state.cargo.ferronium = haveFer - cost.ferronium;
-    if (state.cargo.ferronium === 0) delete state.cargo.ferronium;
+    consumeShipCargo(state, 'ferronium', cost.ferronium);
   }
   poi.station.level += 1;
+  poi.station.storageCapacity =
+    INITIAL_PRICES.prototype.stationBaseStorageCap +
+    (poi.station.level - 1) * INITIAL_PRICES.prototype.stationStoragePerLevel;
+  if (poi.station.level >= 2) {
+    const caps = new Set(getStationCapabilities(poi));
+    caps.add('advanced_engineering');
+    caps.add('research_lab');
+    poi.station.capabilities = [...caps];
+  }
 
   const msg = `Upgraded ${poi.name} to Mk.${poi.station.level}! (+20% ${node.name} System yield)`;
   addFeed(state, msg, now);
@@ -1235,7 +1527,7 @@ export function deployFleetVessel(state: GameState, now = Date.now()): EngineAct
   }
 
   const cost = fleetDeployCost(state.fleet.length);
-  const ferHave = state.cargo.ferronium || 0;
+  const ferHave = getFreeShipCargoQty(state, 'ferronium');
   if (state.credits < cost.credits || state.data < cost.data || ferHave < cost.ferronium) {
     return {
       toast: `Escort requires ${formatNum(cost.credits)} CR, ${cost.ferronium}x Ferronium & ${cost.data} Data.`,
@@ -1245,8 +1537,7 @@ export function deployFleetVessel(state: GameState, now = Date.now()): EngineAct
 
   state.credits -= cost.credits;
   state.data -= cost.data;
-  state.cargo.ferronium = ferHave - cost.ferronium;
-  if (state.cargo.ferronium === 0) delete state.cargo.ferronium;
+  consumeShipCargo(state, 'ferronium', cost.ferronium);
 
   const classes: FleetVessel['classLabel'][] = ['Escort Corvette', 'Armed Freighter', 'Survey Cutter'];
   const names = ['Kestrel Courier', 'Valkyrie Cutter', 'Helios Brigantine'];
@@ -1564,17 +1855,16 @@ export function upgradeShipHullTier(state: GameState, now = Date.now()): EngineA
     return { toast: 'Ship Hull is already at Aegis Cruiser Tier 3!', sound: 'warn' };
   }
   const cost = hullTierUpgradeCost(state.ship.hullTier);
-  const haveFer = state.cargo.ferronium || 0;
+  const haveFer = getFreeShipCargoQty(state, 'ferronium');
   if (state.credits < cost.credits || state.data < cost.data || haveFer < cost.ferronium) {
     return {
-      toast: `Hull Frame requires ${formatNum(cost.credits)} CR, ${cost.data} Data & ${cost.ferronium}x Ferronium.`,
+      toast: `Hull Frame requires ${formatNum(cost.credits)} CR, ${cost.data} Data & ${cost.ferronium}x Ferronium in Ship Cargo.`,
       sound: 'warn',
     };
   }
   state.credits -= cost.credits;
   state.data -= cost.data;
-  state.cargo.ferronium = haveFer - cost.ferronium;
-  if (state.cargo.ferronium === 0) delete state.cargo.ferronium;
+  consumeShipCargo(state, 'ferronium', cost.ferronium);
 
   state.ship.hullTier += 1;
   state.ship.hullMax += INITIAL_PRICES.hullTierUpgrade.hpGainPerTier;
@@ -1589,10 +1879,9 @@ export function upgradeShipHullTier(state: GameState, now = Date.now()): EngineA
 export function repairShipHull(state: GameState, now = Date.now()): EngineActionOutcome {
   const missing = state.ship.hullMax - state.ship.hullHp;
   if (missing <= 1) return { toast: 'Hull integrity is already at 100%.', sound: 'click' };
-  const ferHave = state.cargo.ferronium || 0;
+  const ferHave = getFreeShipCargoQty(state, 'ferronium');
   if (ferHave > 0) {
-    state.cargo.ferronium = ferHave - 1;
-    if (state.cargo.ferronium === 0) delete state.cargo.ferronium;
+    consumeShipCargo(state, 'ferronium', 1);
     state.ship.hullHp = Math.min(state.ship.hullMax, state.ship.hullHp + 45);
     addFeed(state, 'Used 1x Ferronium plating to repair +45 Hull HP.', now);
     return { toast: 'Repaired +45 Hull HP using 1x Ferronium.', sound: 'success' };
@@ -1978,6 +2267,9 @@ export function executeSectorJump(state: GameState, now = Date.now()): EngineAct
 
   state.missions = [];
   state.sector = nextSector;
+  state.currentNodeId = 0;
+  state.currentPoiId = 'poi-base-0';
+  state.passiveScanProgress = 0;
   state.sectorsByDepth[nextDepth] = dehydrateSector(nextSector);
   state.contracts = [
     ...state.contracts.filter((c) => c.status === 'active'),
@@ -1987,6 +2279,13 @@ export function executeSectorJump(state: GameState, now = Date.now()): EngineAct
   state.lastScanTime = 0;
 
   addFeed(state, `Unlocked Sector ${nextDepth}: ${nextSector.name} (+${dmGain} Dark Matter banked)!`, now);
+  emitEvent(state, {
+    severity: 'important',
+    category: 'exploration',
+    title: `Arrived in Sector ${nextDepth}: ${nextSector.name}`,
+    detail: `Only ${nextSector.nodes[0]?.name || 'Anchor'} is revealed; use Radar & Passive Scanners to map this basin.`,
+    realTimeMs: now,
+  });
   addDiscovery(
     state,
     `Cleared Blur: ${nextSector.name} (S${nextDepth})`,
@@ -2002,7 +2301,7 @@ export function executeSectorJump(state: GameState, now = Date.now()): EngineAct
     popup: {
       type: 'result',
       title: `Sector ${nextDepth}: ${nextSector.name}`,
-      summary: `Sector fog cleared! Credits, Cargo Hold, Crew, Fleet Ships, and Stations remain intact.`,
+      summary: `Sector horizon entered! Credits, Cargo Hold, Crew, Fleet Ships, and Stations remain intact.`,
       stats: [
         { label: 'Unlocked Horizon', value: `Sector ${state.unlockedSectorDepth}` },
         { label: 'Dark Matter Earned', value: `+${dmGain}` },
@@ -2015,7 +2314,7 @@ export function executeSectorJump(state: GameState, now = Date.now()): EngineAct
 
 export function visitUnlockedSector(state: GameState, targetDepth: number, now = Date.now()): EngineActionOutcome {
   if (targetDepth > state.unlockedSectorDepth || targetDepth < 1) {
-    return { toast: 'This sector is still blurred behind unexplored hyper-lanes.', sound: 'warn' };
+    return { toast: 'This sector is still shrouded behind unexplored hyper-lanes.', sound: 'warn' };
   }
   if (targetDepth === state.sector.depth) return { popup: null };
 
@@ -2025,6 +2324,8 @@ export function visitUnlockedSector(state: GameState, targetDepth: number, now =
 
   state.missions = [];
   state.sector = hydrateSector(delta);
+  state.currentNodeId = 0;
+  state.currentPoiId = null;
   state.contracts = [
     ...state.contracts.filter((c) => c.status === 'active'),
     ...generateFactionContracts(targetDepth, state.sector.seed),
@@ -2037,3 +2338,339 @@ export function visitUnlockedSector(state: GameState, targetDepth: number, now =
     popup: null,
   };
 }
+
+// ============================================================================
+// PROTOTYPE ACTIONS: WARP NAVIGATION, PLANETARY/MOON SURVEY, TRANSFERS,
+// FACILITIES/ACTIVITIES, POWER NETWORK, CALENDAR & EVENT REVIEW
+// ============================================================================
+export function warpToSystem(state: GameState, targetNodeId: number, now = Date.now()): EngineActionOutcome {
+  const target = state.sector.nodes.find((n) => n.id === targetNodeId);
+  if (!target) return { toast: 'Destination star system not found.', sound: 'warn' };
+  if (!target.revealed) {
+    return { toast: 'Cannot warp into uncharted fog — discover the system with Scanner first.', sound: 'warn' };
+  }
+  if (!isModulePowered(state, 'warpDrive')) {
+    return {
+      toast: 'Warp Drive Lattice is unpowered (shed by Power Network or Reactor offline).',
+      sound: 'warn',
+    };
+  }
+
+  const curNode = state.sector.nodes.find((n) => n.id === state.currentNodeId) || state.sector.nodes[0];
+  if (target.id === curNode.id) {
+    ensureNodeSystem(target, state.sector.depth, state.sector.seed);
+    return { toast: `Flagship already stationed at ${target.name}.`, sound: 'click' };
+  }
+
+  const distLy = calculateDistanceLy(curNode.x, curNode.y, target.x, target.y);
+  const specs = getWarpDriveSpecs(state);
+  if (distLy > specs.maxRangeLy) {
+    return {
+      toast: `${target.name} is ${distLy} LY away (max warp range ${specs.maxRangeLy} LY). Upgrade Warp Drive or hop via closer systems.`,
+      sound: 'warn',
+    };
+  }
+
+  const chargeCost = Math.max(8, Math.round((18 + distLy * 1.6) / specs.chargeEfficiency));
+  const reserveCost = Math.max(3, Math.round(INITIAL_PRICES.prototype.warpJumpReserveCost / specs.energyEfficiency));
+  if (state.warpCharge < chargeCost && state.powerNetwork.reserve.current < reserveCost) {
+    return {
+      toast: `Warp Capacitor (${Math.floor(state.warpCharge)}%) & Reserve insufficient for ${distLy} LY jump.`,
+      sound: 'warn',
+    };
+  }
+
+  state.warpCharge = Math.max(0, state.warpCharge - chargeCost);
+  state.powerNetwork.reserve.current = Math.max(0, Number((state.powerNetwork.reserve.current - reserveCost).toFixed(2)));
+
+  const wasEntered = Boolean(target.entered && target.system.stars.length > 0);
+  ensureNodeSystem(target, state.sector.depth, state.sector.seed);
+  state.currentNodeId = target.id;
+  state.currentPoiId = null;
+
+  discoverNeighborMarkersInRange(state, target, 1.35);
+
+  const msg = wasEntered
+    ? `Warped ${distLy} LY to ${target.name} (${target.system.classification}).`
+    : `First entry into ${target.name} (${distLy} LY): ${target.system.classification} mapped!`;
+  addFeed(state, msg, now);
+  emitEvent(state, {
+    severity: 'routine',
+    category: 'exploration',
+    title: `Warped to ${target.name}`,
+    detail: `Traveled ${distLy} LY (${target.system.classification}).`,
+    realTimeMs: now,
+  });
+  return {
+    toast: msg,
+    sound: 'jump',
+    warpStreak: true,
+    burstColor: target.color,
+    floatText: `WARP ${distLy} LY → ${target.name.toUpperCase()}`,
+  };
+}
+
+export function warpToNeighborSector(state: GameState, markerId: string, now = Date.now()): EngineActionOutcome {
+  const marker = state.sector.neighborMarkers?.find((m) => m.id === markerId);
+  if (!marker || !marker.discovered) {
+    return { toast: 'Outer sector beacon not yet discovered.', sound: 'warn' };
+  }
+  if (!isModulePowered(state, 'warpDrive')) {
+    return { toast: 'Warp Drive Lattice is unpowered.', sound: 'warn' };
+  }
+  const specs = getWarpDriveSpecs(state);
+  if (marker.distanceLy > specs.maxRangeLy) {
+    return {
+      toast: `Sector Jump to ${marker.name} requires ${marker.distanceLy} LY range (current max ${specs.maxRangeLy} LY). Upgrade Warp Drive.`,
+      sound: 'warn',
+    };
+  }
+
+  const curDepth = state.sector.depth;
+  state.sectorsByDepth[curDepth] = dehydrateSector(state.sector);
+  const nextDepth = marker.targetDepth;
+  state.unlockedSectorDepth = Math.max(state.unlockedSectorDepth, nextDepth);
+
+  const existingNext = state.sectorsByDepth[nextDepth];
+  const nextSector = existingNext
+    ? hydrateSector(existingNext)
+    : generateSector(nextDepth, hashSeed(`sector-${nextDepth}-${state.sector.seed}-${marker.id}`));
+
+  state.missions = [];
+  state.sector = nextSector;
+  state.currentNodeId = 0;
+  state.currentPoiId = 'poi-base-0';
+  state.passiveScanProgress = 0;
+  state.sectorsByDepth[nextDepth] = dehydrateSector(nextSector);
+  state.contracts = [
+    ...state.contracts.filter((c) => c.status === 'active'),
+    ...generateFactionContracts(nextDepth, nextSector.seed),
+  ];
+
+  emitEvent(state, {
+    severity: 'important',
+    category: 'exploration',
+    title: `Jumped to Sector ${nextDepth}: ${nextSector.name}`,
+    detail: `Navigated ${marker.distanceLy} LY border crossing from ${marker.name} beacon.`,
+    realTimeMs: now,
+  });
+  addFeed(state, `Warped across sector border into ${nextSector.name} (S${nextDepth}).`, now);
+  return {
+    toast: `Crossed sector border into ${nextSector.name} (Sector ${nextDepth})!`,
+    sound: 'jump',
+    warpStreak: true,
+    burstColor: '#b78cff',
+    popup: null,
+  };
+}
+
+export function exploreCelestialBody(
+  state: GameState,
+  nodeId: number,
+  poiId: string,
+  now = Date.now(),
+): EngineActionOutcome {
+  if (state.currentNodeId !== nodeId) {
+    const dest = state.sector.nodes.find((n) => n.id === nodeId);
+    return { toast: `Warp your Flagship to ${dest?.name || 'this system'} first to survey surface targets.`, sound: 'warn' };
+  }
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  const poi = node?.system?.pois.find((p) => p.id === poiId && (p.kind === 'planet' || p.kind === 'moon'));
+  if (!node || !poi) return { toast: 'Celestial target not found.', sound: 'warn' };
+
+  const firstTime = !poi.explored;
+  poi.explored = true;
+  poi.installationsRevealed = true;
+  state.currentPoiId = poi.id;
+
+  const dataGain = firstTime ? Math.max(4, poi.dataBonus) : 2;
+  state.data += dataGain;
+  const crGain = firstTime ? Math.round(18 * poi.yieldMult) : 8;
+  state.credits += crGain;
+  state.lifetimeCredits += crGain;
+
+  const sampleGood: GoodId = poi.kind === 'moon' ? 'stardust_ore' : poi.hub ? 'water' : 'ferronium';
+  let storeMsg = '';
+  const cargoFit = addCargoToHold(state, sampleGood, 1);
+  if (cargoFit > 0) {
+    storeMsg = `, +1x ${getGoodDef(sampleGood).name} → Ship Cargo`;
+  } else if (poi.hub?.outpostSettled) {
+    const outRes = addGoodToLocation(
+      state,
+      { kind: 'outpost', depth: state.sector.depth, nodeId, poiId },
+      sampleGood,
+      1,
+    );
+    storeMsg = outRes.added > 0 ? `, +1x ${getGoodDef(sampleGood).name} → Outpost Storage` : ', Hold & Outpost Full';
+  } else {
+    storeMsg = ', Ship Cargo Full';
+  }
+
+  const title = `${firstTime ? 'Explored' : 'Re-Surveyed'} ${poi.name}`;
+  addFeed(state, `${title}: +${dataGain} Data, +${crGain} CR${storeMsg}.`, now);
+  if (firstTime) {
+    emitEvent(state, {
+      severity: 'routine',
+      category: 'exploration',
+      title,
+      detail: `${poi.kind === 'moon' ? 'Lunar' : 'Planetary'} survey complete (+${dataGain} Data${storeMsg}).`,
+      realTimeMs: now,
+    });
+  }
+  return {
+    toast: `${title} (+${dataGain} Data, +${crGain} CR${storeMsg}).`,
+    sound: 'success',
+    burstColor: poi.color,
+    floatText: `+${dataGain} Data`,
+  };
+}
+
+export function transferCargoBetweenLocationsAction(
+  state: GameState,
+  fromKey: string,
+  toKey: string,
+  goodId: GoodId | null,
+  qty: number,
+  transferAll: boolean,
+  now = Date.now(),
+): EngineActionOutcome {
+  const fromRef = decodeLocationKey(fromKey);
+  const toRef = decodeLocationKey(toKey);
+  if (!fromRef || !toRef) return { toast: 'Invalid storage selection.', sound: 'warn' };
+
+  if (transferAll) {
+    const res = transferAllEligibleBetweenLocations(state, fromRef, toRef);
+    if (res.totalUnitsMoved <= 0) {
+      return { toast: res.skippedReason || 'Nothing eligible to transfer.', sound: 'warn' };
+    }
+    const msg = `Transferred ${res.totalUnitsMoved} units across ${res.itemCount} item type(s).`;
+    addFeed(state, msg, now);
+    return { toast: msg, sound: 'click' };
+  }
+
+  if (!goodId) return { toast: 'Select a commodity to transfer.', sound: 'warn' };
+  const res = transferGoodsBetweenLocations(state, fromRef, toRef, goodId, qty);
+  if (!res.ok) {
+    return { toast: res.reason || 'Transfer blocked.', sound: 'warn' };
+  }
+  const msg = `Moved ${res.movedQty}x ${getGoodDef(goodId).name} instantly (0s transit).`;
+  addFeed(state, msg, now);
+  return { toast: msg, sound: 'click' };
+}
+
+export function startFacilityActivityAction(
+  state: GameState,
+  recipeId: string,
+  nodeId: number,
+  poiId: string | undefined,
+  scheduleOffsetSimMs = 0,
+  now = Date.now(),
+): EngineActionOutcome {
+  const recipe = ACTIVITY_RECIPES.find((r) => r.id === recipeId);
+  if (!recipe) return { toast: 'Unknown facility activity.', sound: 'warn' };
+
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  const poi = poiId ? node?.system?.pois.find((p) => p.id === poiId) : undefined;
+  const caps: FacilityCapability[] =
+    recipe.locationKind === 'outpost'
+      ? poi ? getOutpostCapabilities(poi) : []
+      : poi ? getStationCapabilities(poi) : ['ordinary_engineering'];
+  const facilityLabel = poi?.name || `${node?.name || 'System'} Station`;
+
+  const res = startOrScheduleActivity(state, {
+    recipe,
+    nodeId,
+    poiId,
+    facilityLabel,
+    facilityCaps: caps,
+    scheduleOffsetSimMs,
+    nowReal: now,
+  });
+
+  if (!res.ok) {
+    return { toast: res.message, sound: 'warn' };
+  }
+  addFeed(state, res.message, now);
+  return { toast: res.message, sound: 'launch', burstColor: '#64f4df' };
+}
+
+export function cancelActivityAction(state: GameState, activityId: string, now = Date.now()): EngineActionOutcome {
+  const res = cancelScheduledActivity(state, activityId, now);
+  if (!res.ok) return { toast: res.message, sound: 'warn' };
+  addFeed(state, res.message, now);
+  return { toast: res.message, sound: 'click' };
+}
+
+export function setSimSpeedAction(state: GameState, speed: SimSpeed): EngineActionOutcome {
+  state.calendar.speed = speed;
+  return { toast: speed === 0 ? 'Simulation paused.' : `Simulation speed set to ${speed}×.`, sound: 'click' };
+}
+
+export function setPowerProfileAction(state: GameState, profile: PowerProfileId): EngineActionOutcome {
+  setPowerProfile(state, profile);
+  return { toast: `Power Profile switched to ${profile.toUpperCase()}.`, sound: 'click' };
+}
+
+export function reorderCustomPowerAction(state: GameState, moduleId: PowerModuleId, dir: -1 | 1): EngineActionOutcome {
+  moveCustomPriorityModule(state, moduleId, dir);
+  return { toast: 'Updated Custom Power Priority order.', sound: 'click' };
+}
+
+export function simulateReactorDamageAction(state: GameState, rawDmg: number, now = Date.now()): EngineActionOutcome {
+  const res = applyReactorDamage(state, rawDmg, now);
+  const msg = res.criticalShutdown
+    ? `Reactor Core breached (${Math.round(state.powerNetwork.reactor.damagePct)}% damage) — SCRAMMED! Reserve holding emergency loads.`
+    : `Reactor took ${res.appliedPct}% damage (${Math.round(state.powerNetwork.reactor.damagePct)}% total).`;
+  addFeed(state, msg, now);
+  return {
+    toast: msg,
+    sound: 'warn',
+    ...(res.criticalShutdown ? { popup: { type: 'criticalAlerts' } } : {}),
+  };
+}
+
+export function acknowledgeCriticalEventAction(state: GameState, eventId: string | 'all'): EngineActionOutcome {
+  if (eventId === 'all') {
+    acknowledgeAllCriticalAndResume(state);
+    return { toast: 'All critical alerts acknowledged — simulation resumed.', sound: 'success', popup: null };
+  }
+  acknowledgeEvent(state, eventId);
+  const rem = getUnacknowledgedCriticalEvents(state).length;
+  return {
+    toast: rem === 0 ? 'Alert acknowledged — simulation resumed.' : `Alert acknowledged (${rem} critical remaining).`,
+    sound: 'click',
+    ...(rem === 0 ? { popup: null } : {}),
+  };
+}
+
+export function triggerSampleEventsAction(state: GameState, now = Date.now()): EngineActionOutcome {
+  triggerSampleEventsForInspection(state, now);
+  return {
+    toast: 'Triggered Routine, Important, and Critical sample events.',
+    sound: 'warn',
+    popup: { type: 'criticalAlerts' },
+  };
+}
+
+export function setOfflineBehaviorAction(state: GameState, behavior: 'execute' | 'wait'): EngineActionOutcome {
+  state.calendar.offlineScheduledBehavior = behavior;
+  return {
+    toast: `Offline Scheduled Starts: ${behavior === 'execute' ? 'Execute Automatically' : 'Wait for Confirmation'}.`,
+    sound: 'click',
+  };
+}
+
+export function toggleActivityNotificationPrefAction(
+  state: GameState,
+  kind: keyof GameState['calendar']['notificationPrefs'],
+): EngineActionOutcome {
+  state.calendar.notificationPrefs[kind] = !state.calendar.notificationPrefs[kind];
+  return { toast: `Updated ${kind} offline notification preference.`, sound: 'click' };
+}
+
+export function dismissOfflineSummaryAction(state: GameState): EngineActionOutcome {
+  state.pendingOfflineSummary = null;
+  return { popup: null, sound: 'click' };
+}
+
+export { formatStarwardClock };

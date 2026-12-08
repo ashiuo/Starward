@@ -143,8 +143,8 @@ export function getSectorAvailableSupply(state: GameState, goodId: GoodId): numb
 export function isMarketCornered(state: GameState, goodId: GoodId): boolean {
   const hoarded = getTotalHoardedQty(state, goodId);
   if (hoarded < INITIAL_PRICES.economy.monopolyStockThreshold) return false;
-  const openSupply = getSectorAvailableSupply(state, goodId);
-  return hoarded >= openSupply * 0.45 || openSupply <= 18;
+  const openSupply = Math.max(getSectorAvailableSupply(state, goodId), 28);
+  return hoarded >= openSupply * 0.45;
 }
 
 export function tickSectorMarkets(state: GameState, elapsedSec: number, now = Date.now()): void {

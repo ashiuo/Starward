@@ -187,6 +187,7 @@ test('flagship card control, trading, radar scan, probe launch, deposit collecti
   assert.ok(onShipSell.price > baseSellQuote.price);
 
   // Probe speed Engineer bonus applies only when Engineer is ship-assigned
+  state.sector.nodes[1].revealed = true;
   const targetNode = state.sector.nodes.find((n) => n.id !== 0 && n.revealed)!;
   assert.ok(targetNode);
 

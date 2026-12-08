@@ -4,12 +4,15 @@ import { INITIAL_PRICES } from './initialPrices';
 import { hashSeed, mulberry32, pick, randRange } from './rng';
 import { TRAIT_IDS } from './traits';
 import type {
+  CentralConfigKind,
   CrewMember,
   CrewRank,
   CrewRole,
+  FacilityCapability,
   FactionContract,
   FactionId,
   HubArchetype,
+  NeighborSectorMarker,
   NodeBiome,
   PlanetHubMeta,
   SectorAnomaly,
@@ -36,6 +39,8 @@ const NODE_NAMES = [
   'Vespera', 'Onyx', 'Boreal', 'Halcyon', 'Zephyr', 'Thalos', 'Khor', 'Icarus',
   'Siren', 'Pyre', 'Calypso', 'Veridian', 'Asteria', 'Hyperion', 'Nadir', 'Umbra',
 ];
+
+const MOON_SUFFIXES = ['a', 'b', 'c'];
 
 const NEBULA_TINTS = ['#3b82f6', '#06b6d4', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981'];
 
@@ -182,22 +187,35 @@ const ANOMALY_TEMPLATES: Array<{
 
 const ROMAN = ['I', 'II', 'III', 'IV', 'V'];
 
-const STAR_PAIRS: Array<{ a: { cls: string; color: string; r: number }; b?: { cls: string; color: string; r: number } }> = [
-  { a: { cls: 'G-Type Yellow', color: '#ffd984', r: 22 } },
-  { a: { cls: 'O-Type Blue Giant', color: '#7cc4ff', r: 25 } },
-  { a: { cls: 'K-Type Amber', color: '#ffb469', r: 20 } },
-  { a: { cls: 'M-Type Crimson', color: '#ff7a7a', r: 19 } },
+const STAR_PAIRS: Array<{
+  cfg: CentralConfigKind;
+  a: { cls: string; color: string; r: number };
+  b?: { cls: string; color: string; r: number };
+  c?: { cls: string; color: string; r: number };
+}> = [
+  { cfg: 'single', a: { cls: 'G-Type Yellow', color: '#ffd984', r: 22 } },
+  { cfg: 'single', a: { cls: 'O-Type Blue Giant', color: '#7cc4ff', r: 25 } },
+  { cfg: 'single', a: { cls: 'K-Type Amber', color: '#ffb469', r: 20 } },
+  { cfg: 'single', a: { cls: 'M-Type Crimson', color: '#ff7a7a', r: 19 } },
   {
+    cfg: 'binary',
     a: { cls: 'A-Type Azure Twin', color: '#8de4ff', r: 17 },
     b: { cls: 'K-Type Companion', color: '#ffb469', r: 12 },
   },
   {
+    cfg: 'binary',
     a: { cls: 'B-Type Blue Primary', color: '#64f4df', r: 18 },
     b: { cls: 'M-Type Red Dwarf', color: '#ff7a7a', r: 11 },
   },
   {
-    a: { cls: 'Binary Pulsar Pair', color: '#c4a6ff', r: 15 },
-    b: { cls: 'White Dwarf Echo', color: '#eaf6ff', r: 10 },
+    cfg: 'ternary',
+    a: { cls: 'F-Type Primary', color: '#fff0c4', r: 16 },
+    b: { cls: 'K-Type Secondary', color: '#ffb469', r: 11 },
+    c: { cls: 'M-Type Outer Companion', color: '#ff7a7a', r: 8 },
+  },
+  {
+    cfg: 'black_hole',
+    a: { cls: 'Singularity Core', color: '#b78cff', r: 18 },
   },
 ];
 
@@ -224,6 +242,22 @@ function orbitCoords(orbitRadius: number, angleDeg: number): { x: number; y: num
   return {
     x: Math.round(450 + Math.cos(rad) * orbitRadius * 1.42),
     y: Math.round(260 + Math.sin(rad) * orbitRadius * 0.84),
+  };
+}
+
+export function calculateDistanceLy(ax: number, ay: number, bx: number, by: number): number {
+  const distPx = Math.hypot(bx - ax, by - ay);
+  return Number((distPx / INITIAL_PRICES.prototype.pxPerLy).toFixed(1));
+}
+
+export function createUnenteredSystemPlaceholder(): StarSystem {
+  return {
+    isBinary: false,
+    centralConfig: 'single',
+    classification: 'Uncharted — Enter system to survey structure',
+    stars: [],
+    pois: [],
+    randomSpawnCount: 0,
   };
 }
 
@@ -300,6 +334,10 @@ function buildHubMeta(archetype: HubArchetype, depth: number): PlanetHubMeta {
     outpostSettled: false,
     outpostLevel: 0,
     outpostCrewId: null,
+    outpostStorage: {},
+    outpostReserved: {},
+    outpostCargoModules: 0,
+    outpostCapabilities: archetype === 'Industrial' ? ['outpost_fab', 'refinery'] : ['outpost_fab'],
     market: createMarketForPoi(chain.produces, chain.consumes, depth),
   };
 }
@@ -319,46 +357,102 @@ export function generateStarSystem(
   const rng = mulberry32(seed ^ hashSeed(`sys-${depth}-${nodeName}`));
   const isAnchor = biome === 'Anchor Beacon';
 
-  const pairChoice = isAnchor
-    ? STAR_PAIRS[0]
-    : rng() < 0.38
-      ? STAR_PAIRS[4 + Math.floor(rng() * 3)]
-      : STAR_PAIRS[Math.floor(rng() * 4)];
+  let pairChoice = STAR_PAIRS[0];
+  if (!isAnchor) {
+    const roll = rng();
+    if (biome === 'Void Rift' || (biome === 'Dark Matter Vein' && roll < 0.45)) {
+      pairChoice = STAR_PAIRS[7]; // black_hole
+    } else if (roll < 0.16) {
+      pairChoice = STAR_PAIRS[6]; // ternary
+    } else if (roll < 0.44) {
+      pairChoice = STAR_PAIRS[4 + Math.floor(rng() * 2)]; // binary
+    } else {
+      pairChoice = STAR_PAIRS[Math.floor(rng() * 4)]; // single
+    }
+  }
 
-  const isBinary = Boolean(pairChoice.b);
-  const stars: StarBody[] = pairChoice.b
-    ? [
-        {
-          name: `${nodeName} A`,
-          spectralClass: pairChoice.a.cls,
-          color: pairChoice.a.color,
-          radius: pairChoice.a.r,
-          orbitRadius: 22,
-          angleDeg: 25,
-        },
-        {
-          name: `${nodeName} B`,
-          spectralClass: pairChoice.b.cls,
-          color: pairChoice.b.color,
-          radius: pairChoice.b.r,
-          orbitRadius: 22,
-          angleDeg: 205,
-        },
-      ]
-    : [
-        {
-          name: `${nodeName} Prime`,
-          spectralClass: pairChoice.a.cls,
-          color: pairChoice.a.color,
-          radius: pairChoice.a.r,
-          orbitRadius: 0,
-          angleDeg: 0,
-        },
-      ];
+  const centralConfig = pairChoice.cfg;
+  const isBinary = centralConfig === 'binary' || centralConfig === 'ternary';
 
-  const classification = isBinary
-    ? `Binary Star (${pairChoice.a.cls.split(' ')[0]} + ${pairChoice.b!.cls.split(' ')[0]})`
-    : `${pairChoice.a.cls} Star`;
+  let stars: StarBody[];
+  if (centralConfig === 'black_hole') {
+    stars = [
+      {
+        name: `${nodeName} Singularity`,
+        spectralClass: pairChoice.a.cls,
+        color: pairChoice.a.color,
+        radius: pairChoice.a.r,
+        orbitRadius: 0,
+        angleDeg: 0,
+      },
+    ];
+  } else if (centralConfig === 'ternary' && pairChoice.b && pairChoice.c) {
+    stars = [
+      {
+        name: `${nodeName} A`,
+        spectralClass: pairChoice.a.cls,
+        color: pairChoice.a.color,
+        radius: pairChoice.a.r,
+        orbitRadius: 18,
+        angleDeg: 0,
+      },
+      {
+        name: `${nodeName} B`,
+        spectralClass: pairChoice.b.cls,
+        color: pairChoice.b.color,
+        radius: pairChoice.b.r,
+        orbitRadius: 24,
+        angleDeg: 135,
+      },
+      {
+        name: `${nodeName} C`,
+        spectralClass: pairChoice.c.cls,
+        color: pairChoice.c.color,
+        radius: pairChoice.c.r,
+        orbitRadius: 28,
+        angleDeg: 255,
+      },
+    ];
+  } else if (pairChoice.b) {
+    stars = [
+      {
+        name: `${nodeName} A`,
+        spectralClass: pairChoice.a.cls,
+        color: pairChoice.a.color,
+        radius: pairChoice.a.r,
+        orbitRadius: 22,
+        angleDeg: 25,
+      },
+      {
+        name: `${nodeName} B`,
+        spectralClass: pairChoice.b.cls,
+        color: pairChoice.b.color,
+        radius: pairChoice.b.r,
+        orbitRadius: 22,
+        angleDeg: 205,
+      },
+    ];
+  } else {
+    stars = [
+      {
+        name: `${nodeName} Prime`,
+        spectralClass: pairChoice.a.cls,
+        color: pairChoice.a.color,
+        radius: pairChoice.a.r,
+        orbitRadius: 0,
+        angleDeg: 0,
+      },
+    ];
+  }
+
+  const classification =
+    centralConfig === 'black_hole'
+      ? 'Black-Hole Accretion System'
+      : centralConfig === 'ternary'
+        ? `Ternary Star (${pairChoice.a.cls.split(' ')[0]} + Dual Companions)`
+        : centralConfig === 'binary'
+          ? `Binary Star (${pairChoice.a.cls.split(' ')[0]} + ${pairChoice.b!.cls.split(' ')[0]})`
+          : `${pairChoice.a.cls} Star`;
 
   const pois: SystemPoi[] = [];
 
@@ -372,6 +466,7 @@ export function generateStarSystem(
     const angle = Math.round(randRange(rng, 22, 338));
     const { x, y } = orbitCoords(orbitR, angle);
     const hasRings = sub.name === 'Gas Giant' || rng() < 0.24;
+    const moonCount = isAnchor && i === 0 ? 1 : Math.floor(rng() * 3);
 
     let hub: PlanetHubMeta | undefined;
     if (sub.habitableBias && (!hubPlaced || rng() < 0.55)) {
@@ -380,15 +475,16 @@ export function generateStarSystem(
       hubPlaced = true;
     }
 
+    const planetId = `planet-${i}`;
     pois.push({
-      id: `planet-${i}`,
+      id: planetId,
       kind: 'planet',
       persistent: true,
       name: `${nodeName} ${ROMAN[i]}`,
       subtitle: hub ? HUB_PROFILES[hub.archetype].label : `Fixed ${sub.name}`,
       description: hub
-        ? `Habitable world with a live ${hub.archetype} market supply chain. Buy surpluses low, trade scarcities or hoards high, and settle Outposts.`
-        : `Uninhabited ${sub.name} orbiting ${nodeName}. Survey with Probes or Crew for telemetry & Credits.`,
+        ? `Habitable world with a live ${hub.archetype} market supply chain. Inspect & survey surface sites, trade goods, and build expandable Outposts.`
+        : `Uninhabited ${sub.name} orbiting ${nodeName}. Land or run orbital survey to reveal resources & installations.`,
       orbitRadius: orbitR,
       angleDeg: angle,
       x,
@@ -396,7 +492,9 @@ export function generateStarSystem(
       color: sub.color,
       size: sub.name === 'Gas Giant' ? 12 : Math.round(randRange(rng, 8, 11)),
       hasRings,
-      moons: Math.floor(rng() * 3),
+      moons: moonCount,
+      explored: isAnchor && i === 0,
+      installationsRevealed: Boolean(hub),
       yieldMult: Number((sub.mult * (1 + (depth - 1) * 0.16)).toFixed(2)),
       dataBonus: 5 + depth,
       dmBonus: 0,
@@ -404,6 +502,37 @@ export function generateStarSystem(
       consumed: false,
       hub,
     });
+
+    // Generate independently selectable Moon POIs around this planet
+    for (let m = 0; m < moonCount; m++) {
+      const moonAng = (m * 2.15 + 0.55);
+      const moonDist = 23 + m * 6;
+      const mx = Math.round(x + Math.cos(moonAng) * moonDist);
+      const my = Math.round(y + Math.sin(moonAng) * moonDist);
+      const hasSurveyStation = m === 0 && (isAnchor || rng() < 0.4);
+      pois.push({
+        id: `${planetId}-moon-${m}`,
+        kind: 'moon',
+        persistent: true,
+        parentPlanetId: planetId,
+        name: `${nodeName} ${ROMAN[i]}-${MOON_SUFFIXES[m] || m + 1}`,
+        subtitle: hasSurveyStation ? 'Surveyable Moon (Regolith Relay)' : 'Natural Satellite',
+        description: `Independently navigable moon orbiting ${nodeName} ${ROMAN[i]}. Inspect & survey to collect ore samples or establish a lunar outpost cache.`,
+        orbitRadius: orbitR,
+        angleDeg: angle,
+        x: mx,
+        y: my,
+        color: '#dcebff',
+        size: 5,
+        explored: false,
+        installationsRevealed: false,
+        yieldMult: Number((1.15 + depth * 0.12).toFixed(2)),
+        dataBonus: 4 + depth,
+        dmBonus: 0,
+        lastHarvestedAt: 0,
+        consumed: false,
+      });
+    }
   }
 
   const baseOrbit = 118;
@@ -417,6 +546,12 @@ export function generateStarSystem(
         ? 'Research'
         : pick(rng, STATION_SPECIALTIES);
   const stChain = STATION_CHAINS[specialty];
+  const stCapabilities: FacilityCapability[] =
+    specialty === 'Research'
+      ? ['ordinary_engineering', 'advanced_engineering', 'research_lab']
+      : specialty === 'Mining' || specialty === 'Refinery'
+        ? ['ordinary_engineering', 'refinery']
+        : ['ordinary_engineering'];
 
   pois.push({
     id: 'poi-base-0',
@@ -424,7 +559,7 @@ export function generateStarSystem(
     persistent: true,
     name: `${nodeName} ${pick(rng, BASE_NAMES[specialty])}`,
     subtitle: `${specialty} Station`,
-    description: `Orbital ${specialty} station. Dock to repair & recharge, refine ores, claim ownership & warehouse goods to hoard supply chains.`,
+    description: `Orbital ${specialty} station. Dock to repair, manage independent Station Storage, perform facility upgrades, and trade supply chains.`,
     orbitRadius: baseOrbit,
     angleDeg: baseAngle,
     x: basePos.x,
@@ -443,7 +578,10 @@ export function generateStarSystem(
       claimed: isAnchor,
       lastDockAt: 0,
       assignedCrewId: null,
-      warehouse: {},
+      warehouse: isAnchor ? { ferronium: 1, stardust_ore: 2 } : {},
+      reservedCargo: {},
+      storageCapacity: INITIAL_PRICES.prototype.stationBaseStorageCap,
+      capabilities: stCapabilities,
       market: createMarketForPoi(stChain.produces, stChain.consumes, depth),
     },
   });
@@ -481,11 +619,22 @@ export function generateStarSystem(
 
   return {
     isBinary,
+    centralConfig,
     classification,
     stars,
     pois,
     randomSpawnCount: randCount,
   };
+}
+
+export function ensureNodeSystem(node: SectorNode, depth: number, seed: number): StarSystem {
+  if (node.entered && node.system && node.system.stars.length > 0) {
+    return node.system;
+  }
+  const sys = generateStarSystem(depth, seed ^ (node.id === 0 ? 101 : node.id * 977), node.name, node.biome);
+  node.system = sys;
+  node.entered = true;
+  return sys;
 }
 
 function createAnomaly(rng: () => number, depth: number, nodeName: string, biome: NodeBiome): SectorAnomaly | null {
@@ -505,17 +654,60 @@ function createAnomaly(rng: () => number, depth: number, nodeName: string, biome
 
 export function generateSector(depth: number, seed: number): StarSector {
   const rng = mulberry32(seed ^ hashSeed(depth * 7919));
-  const name = `${pick(rng, SECTOR_PREFIXES)} ${pick(rng, SECTOR_SUFFIXES)}`;
+  const name =
+    depth === 1
+      ? INITIAL_PRICES.prototype.startingSectorName
+      : `${pick(rng, SECTOR_PREFIXES)} ${pick(rng, SECTOR_SUFFIXES)}`;
   const nebulaTint = pick(rng, NEBULA_TINTS);
-  const count = Math.min(11, 7 + Math.floor((depth - 1) / 2));
 
-  const coords: Array<{ x: number; y: number }> = [{ x: 450, y: 260 }];
+  // Variable sector dimensions per sector (no hard rendered walls)
+  const width = 900 + Math.round(rng() * 140);
+  const height = 520 + Math.round(rng() * 80);
+  const cx = Math.round(width / 2);
+  const cy = Math.round(height / 2);
+
+  // Clustered + sparse distribution (9 to 13 systems)
+  const count = Math.min(13, 9 + Math.floor((depth - 1) / 2));
+  const coords: Array<{ x: number; y: number }> = [{ x: cx, y: cy }];
+
+  // Create 2 cluster anchors + sparse outliers so distribution feels organic & uneven
+  const clusterA = {
+    x: cx - randRange(rng, 180, 270),
+    y: cy - randRange(rng, 70, 145),
+  };
+  const clusterB = {
+    x: cx + randRange(rng, 190, 285),
+    y: cy + randRange(rng, 45, 140),
+  };
+
   for (let i = 1; i < count; i++) {
-    const angle = (i / (count - 1)) * Math.PI * 2 + randRange(rng, -0.28, 0.28);
-    const radius = i <= 3 ? randRange(rng, 118, 175) : randRange(rng, 185, 320);
-    const x = Math.max(85, Math.min(815, 450 + Math.cos(angle) * radius * 1.16));
-    const y = Math.max(72, Math.min(448, 260 + Math.sin(angle) * radius * 0.72));
-    coords.push({ x, y });
+    let px: number;
+    let py: number;
+    if (i <= 2) {
+      // Near inner halo (reachable with starter 11 LY warp drive!)
+      const ang = (i === 1 ? -0.6 : 2.3) + randRange(rng, -0.35, 0.35);
+      const rad = randRange(rng, 118, 162);
+      px = cx + Math.cos(ang) * rad * 1.1;
+      py = cy + Math.sin(ang) * rad * 0.85;
+    } else if (i <= 5) {
+      // Cluster A
+      px = clusterA.x + randRange(rng, -92, 92);
+      py = clusterA.y + randRange(rng, -76, 76);
+    } else if (i <= 8) {
+      // Cluster B
+      px = clusterB.x + randRange(rng, -96, 96);
+      py = clusterB.y + randRange(rng, -78, 78);
+    } else {
+      // Sparse deep/isolated outer frontier nodes
+      const ang = randRange(rng, 0, Math.PI * 2);
+      const rad = randRange(rng, 225, 345);
+      px = cx + Math.cos(ang) * rad * 1.15;
+      py = cy + Math.sin(ang) * rad * 0.68;
+    }
+    coords.push({
+      x: Math.max(76, Math.min(width - 76, px)),
+      y: Math.max(68, Math.min(height - 68, py)),
+    });
   }
 
   for (let iter = 0; iter < 18; iter++) {
@@ -525,11 +717,11 @@ export function generateSector(depth: number, seed: number): StarSector {
         const dx = coords[i].x - coords[j].x;
         const dy = coords[i].y - coords[j].y;
         const dist = Math.hypot(dx, dy) || 1;
-        const minDist = j === 0 ? 115 : 102;
+        const minDist = j === 0 ? 112 : 88;
         if (dist < minDist) {
           const push = (minDist - dist) * 0.45;
-          coords[i].x = Math.max(82, Math.min(818, coords[i].x + (dx / dist) * push));
-          coords[i].y = Math.max(70, Math.min(450, coords[i].y + (dy / dist) * push));
+          coords[i].x = Math.max(76, Math.min(width - 76, coords[i].x + (dx / dist) * push));
+          coords[i].y = Math.max(68, Math.min(height - 68, coords[i].y + (dy / dist) * push));
         }
       }
     }
@@ -563,6 +755,7 @@ export function generateSector(depth: number, seed: number): StarSector {
         rewardMult: 1,
         revealed: true,
         charted: true,
+        entered: true,
         scansCount: 1,
         dmDeposit: 0,
         anomaly: null,
@@ -590,12 +783,14 @@ export function generateSector(depth: number, seed: number): StarSector {
       moons: Math.floor(rng() * 3),
       riskTier: meta.risk,
       rewardMult: Number((meta.mult * (1 + (depth - 1) * 0.22)).toFixed(2)),
+      // On sector entry only the starting system (id=0) is visible; all other systems begin hidden in fog.
       revealed: false,
       charted: false,
+      entered: false,
       scansCount: 0,
       dmDeposit,
       anomaly: createAnomaly(rng, depth, nodeName, biome),
-      system: generateStarSystem(depth, seed ^ (idx * 977), nodeName, biome),
+      system: createUnenteredSystemPlaceholder(),
     };
   });
 
@@ -632,12 +827,28 @@ export function generateSector(depth: number, seed: number): StarSector {
     }
   }
 
-  for (const e of edges) {
-    if (e.from === 0) nodes[e.to].revealed = true;
-    if (e.to === 0) nodes[e.from].revealed = true;
-  }
+  // Outer-rim neighboring sector markers (detected when scanning near outer sector)
+  const neighborAngles = [randRange(rng, 18, 62), randRange(rng, 195, 245)];
+  const neighborMarkers: NeighborSectorMarker[] = neighborAngles.map((deg, idx) => {
+    const rad = (deg * Math.PI) / 180;
+    const rx = cx + Math.cos(rad) * (width * 0.44);
+    const ry = cy + Math.sin(rad) * (height * 0.42);
+    const targetDepth = depth + 1;
+    const nextRng = mulberry32(seed ^ hashSeed(targetDepth * 7919 + idx * 31));
+    const nName = `${pick(nextRng, SECTOR_PREFIXES)} ${pick(nextRng, SECTOR_SUFFIXES)}`;
+    return {
+      id: `nbr-${depth}-${idx}`,
+      targetDepth,
+      name: idx === 0 ? nName : `${nName} Fringe`,
+      x: Math.round(rx),
+      y: Math.round(ry),
+      distanceLy: 12.5 + idx * 4.5,
+      discovered: false,
+      angleDeg: Math.round(deg),
+    };
+  });
 
-  return { depth, seed, name, nebulaTint, nodes, edges };
+  return { depth, seed, name, nebulaTint, width, height, nodes, edges, neighborMarkers };
 }
 
 export function generateFactionContracts(depth: number, seed: number): FactionContract[] {

@@ -132,4 +132,42 @@ export const INITIAL_PRICES = {
     depositCrSecMult: 12,
     depositDataYield: 6,
   },
+
+  // Provisional Prototype Parameters (Documented in Docs/PROTOTYPE_ASSUMPTIONS.md)
+  prototype: {
+    startingSectorName: 'Vepster Basin',
+    offlineCapHours: 24,
+    // Map scale: 17 px ≈ 1.0 LY so typical starter jumps are 7–19 LY across the basin.
+    pxPerLy: 17,
+    // Scanner attributes (Range in LY, Power affects passive speed & active multi-reveal count)
+    scannerBaseRangeLy: 11.5,
+    scannerRangePerLevelLy: 3.5,
+    scannerBasePower: 100,
+    scannerPowerPerLevel: 35,
+    passiveScanCycleSec1x: 18,
+    // Warp drive attributes
+    warpBaseRangeLy: 11.0,
+    warpRangePerLevelLy: 3.8,
+    warpBaseChargeEff: 1.0,
+    warpBaseEnergyEff: 1.0,
+    warpJumpReserveCost: 14,
+    // Unified Ship Power Network
+    reactorBaseOutputMw: 18,
+    reactorOutputPerLevelMw: 7,
+    distributorBaseCapMw: 20,
+    distributorCapPerLevelMw: 8,
+    reserveBaseCapacityMwSec: 120,
+    reservePerLevelMwSec: 55,
+    reactorCriticalDamagePct: 80,
+    // Physical Storage Capacities
+    stationBaseStorageCap: 44,
+    stationStoragePerLevel: 18,
+    outpostBaseStorageCap: 24,
+    outpostStoragePerCargoModule: 16,
+    outpostCargoModuleCredits: 95,
+    outpostCargoModuleFerronium: 2,
+    fleetDefaultStorageCap: 22,
+    // Calendar conversion: 1 Cycle = 20h x 100m x 100s = 200,000 Starward sec = 1,800 real sec at 1x
+    starwardSecPerRealSecAt1x: 1000 / 9,
+  },
 } as const;

@@ -9,7 +9,7 @@ import {
   isMarketCornered,
 } from '../scripts/economy';
 import { activeProbeCount, isCrewBusy, isNodeBusy, isPoiBusy } from '../scripts/engine';
-import { COLONY_GOODS, getGoodDef, GOODS_LIST, MINERALS_LIST, type GoodId } from '../scripts/goods';
+import { getGoodDef, GOODS_LIST, MINERALS_LIST, type GoodId } from '../scripts/goods';
 import { INITIAL_PRICES } from '../scripts/initialPrices';
 import { MUSIC_TRACKS } from '../scripts/music';
 import { ROLE_META } from '../scripts/procedural';
@@ -21,7 +21,10 @@ import {
   fleetDeployCost,
   formatDuration,
   formatNum,
+  getScannerPower,
+  getScannerRangeLy,
   getSystemStationBonus,
+  getWarpDriveSpecs,
   hullTierUpgradeCost,
   maxActiveProbes,
   maxCargoCapacity,
@@ -52,6 +55,16 @@ import type {
   ShipBayKey,
   SystemPoi,
 } from '../scripts/types';
+import {
+  renderCalendarPopupHtml,
+  renderCargoTransfersPopupHtml,
+  renderCriticalAlertsPopupHtml,
+  renderEventsHistoryPopupHtml,
+  renderOfflineSummaryPopupHtml,
+  renderPowerSectionHtml,
+  renderPrototypeNotePopupHtml,
+  type EventFilterState,
+} from './panels';
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] || ch));
@@ -338,10 +351,18 @@ function renderNodePopup(state: GameState, nodeId: number, now: number): { html:
         `
         : '';
 
+    const isHere = state.currentNodeId === node.id;
     body = `
-      <div style="margin-bottom:14px">
-        <button type="button" class="primary" style="width:100%" data-action="enter-system" data-node="${node.id}">
-          Enter ${escapeHtml(node.name)} System Map (${sys.classification} · ${activePois} Targets)
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+        ${
+          !isHere
+            ? `<button type="button" class="primary" style="flex:1" data-action="warp-system" data-node="${node.id}">
+                 Warp &amp; Enter ${escapeHtml(node.name)}
+               </button>`
+            : ''
+        }
+        <button type="button" class="${isHere ? 'primary' : ''}" style="flex:1" data-action="enter-system" data-node="${node.id}" ${node.entered || isHere ? '' : 'disabled'}>
+          ${node.entered || isHere ? `Open ${escapeHtml(node.name)} Orbital Map` : 'System Unentered — Warp First'}
         </button>
       </div>
       ${anomalySection}
@@ -930,58 +951,9 @@ function renderCardsPopup(state: GameState): { html: string; hasDrawer: boolean 
   };
 }
 
-function renderCargoPopup(state: GameState, detailId?: string): { html: string; hasDrawer: boolean } {
-  const used = usedCargoWeight(state);
-  const max = maxCargoCapacity(state);
-
-  let drawerHtml: string | null = null;
-  if (detailId?.startsWith('good:')) {
-    const gid = detailId.slice(5) as GoodId;
-    if (getGoodDef(gid)) drawerHtml = renderGoodDetailDrawer(state, gid);
-  }
-
-  const renderGroup = (title: string, items: typeof GOODS_LIST) => `
-    <div style="margin-top:14px">
-      <div class="popup-kicker">${title}</div>
-      ${items
-        .map((g) => {
-          const have = state.cargo[g.id] || 0;
-          const hoarded = getTotalHoardedQty(state, g.id);
-          const cornered = isMarketCornered(state, g.id);
-          return `
-            <div class="row-item">
-              <div>
-                <b><span class="good-dot" style="background:${g.color}"></span>${escapeHtml(g.name)}</b>
-                <span class="dim num"> · ${g.rarity} · ${g.weight}t · ${g.baseCredits} CR</span>
-                ${cornered ? '<span class="badge-count" style="color:var(--warn)">MONOPOLY</span>' : ''}
-                <div class="dim" style="font-size:0.78rem">${escapeHtml(g.description)}</div>
-              </div>
-              <div style="display:flex;align-items:center;gap:6px">
-                <span class="num" style="color:${have > 0 ? '#64f4df' : 'var(--dim)'};font-size:0.84rem">${have} (${hoarded} total)</span>
-                ${have > 0 ? `<button type="button" style="min-height:30px;padding:2px 8px;font-size:0.76rem" data-action="jettison-cargo" data-good="${g.id}" data-qty="1">Drop</button>` : ''}
-                ${arrowBtn(`good:${g.id}`, detailId)}
-              </div>
-            </div>
-          `;
-        })
-        .join('')}
-    </div>
-  `;
-
-  const mainHtml = `
-    <div class="popup-head">
-      <div>
-        <div class="popup-kicker">Cargo Manifest &amp; Hoarding Tracker</div>
-        <h2>Cargo Hold (${used}/${max}t)</h2>
-      </div>
-      <button type="button" class="popup-close" data-action="close-popup">Close</button>
-    </div>
-    <div class="bar" style="margin:0 0 8px"><i style="width:${Math.min(100, (used / Math.max(1, max)) * 100).toFixed(1)}%"></i></div>
-    <div class="dim">Hoard ${INITIAL_PRICES.economy.monopolyStockThreshold}+ of any good across Ship + Station Vaults to corner prices. Click <b>▶</b> on any row to expand details.</div>
-    ${renderGroup('Colony Goods', COLONY_GOODS)}
-    ${renderGroup('Minerals (-ium Tiers)', MINERALS_LIST)}
-  `;
-  return wrapWithDrawer(mainHtml, drawerHtml);
+function renderCargoPopup(state: GameState, targetLoc?: string, tradeSliderQty = 1): { html: string; hasDrawer: boolean } {
+  const res = renderCargoTransfersPopupHtml(state, targetLoc, tradeSliderQty);
+  return { html: res.html, hasDrawer: res.hasDrawer };
 }
 
 function renderCrewPopup(state: GameState, detailId?: string): { html: string; hasDrawer: boolean } {
@@ -1164,6 +1136,7 @@ function renderShipPopup(
   state: GameState,
   selectedBay: ShipBayKey = 'drive',
   detailId?: string,
+  tab: 'power' | 'modules' | 'facilities' = 'power',
 ): { html: string; hasDrawer: boolean } {
   const hullNames = ['Vanguard Corvette', 'Horizon Frigate', 'Aegis Cruiser'];
   const hullName = hullNames[Math.min(hullNames.length - 1, state.ship.hullTier - 1)];
@@ -1175,19 +1148,23 @@ function renderShipPopup(
     state.data >= hullCost.data &&
     ferHave >= hullCost.ferronium;
 
+  const scanRangeLy = getScannerRangeLy(state);
+  const scanPower = getScannerPower(state);
+  const warpSpecs = getWarpDriveSpecs(state);
+
   const bays: Array<{ key: ShipBayKey; name: string; desc: string; lv: number; deepDetail: string }> = [
     { key: 'drive', name: 'Helios Drive', desc: '+30% passive Credits/s, +14% flight speed', lv: state.ship.driveLevel, deepDetail: 'Primary fusion thrusters. Accelerates every sector expedition and cuts transit times.' },
     { key: 'cargo', name: 'Cargo Hold Bay', desc: '+14t Cargo capacity & +1 Trade pool per rank', lv: state.ship.cargoLevel, deepDetail: 'Pressurized cargo pods letting you haul heavy -ium minerals or hoard commodities.' },
     { key: 'quarters', name: 'Crew Quarters', desc: '+2 Max Crew Berths per rank (starts at 4)', lv: state.ship.quartersLevel, deepDetail: 'Habitat bunks expanding enlisted Crew slots beyond the starter 4-crew hull limit.' },
     { key: 'officers', name: 'Officer Cabins', desc: '+1 Max Officer Slot & helps unlock Fleet', lv: state.ship.officersLevel, deepDetail: 'Command suites allowing more Officers with double Traits and Fleet Commander duties.' },
     { key: 'mining', name: 'Mining Rig & Arm', desc: 'Rarer -ium mineral veins & belt yield', lv: state.ship.miningLevel, deepDetail: 'Articulated cutter beams raising drop odds for Sparklight, Rarium, Aetherium & Voidium.' },
-    { key: 'scanner', name: 'Sensor & Probe Array', desc: 'Faster Radar, +Probe slots, +Card Controls', lv: state.ship.scannerLevel, deepDetail: 'Deep-space phased array shortening scan cooldown and granting extra card swaps.' },
-    { key: 'capacitor', name: 'Warp Core', desc: 'Faster Warp Charge & stronger Warp Pulses', lv: state.ship.capacitorLevel, deepDetail: 'Stabilizes jump energy to slash active expedition timers cleanly.' },
+    { key: 'scanner', name: 'Sensor & Probe Array', desc: `Range ${scanRangeLy} LY · Power ${scanPower} · Faster sweeps`, lv: state.ship.scannerLevel, deepDetail: 'Deep-space phased array extending LY range, passive discovery cadence, and card swaps.' },
+    { key: 'capacitor', name: 'Warp Drive & Core', desc: `Max ${warpSpecs.maxRangeLy} LY · Charge x${warpSpecs.chargeEfficiency} · Energy x${warpSpecs.energyEfficiency}`, lv: state.ship.capacitorLevel, deepDetail: 'Controls jump range in LY, warp charge generation efficiency, and reserve energy draw.' },
     { key: 'hardpoint', name: 'Defense Hardpoint', desc: 'Hazard card mitigation & Raider deterrence', lv: state.ship.hardpointLevel, deepDetail: 'Point-defense turrets reducing Hull damage during Hostile cards (min 12% floor risk still applies).' },
   ];
 
   let drawerHtml: string | null = null;
-  if (detailId?.startsWith('bay:')) {
+  if (tab === 'modules' && detailId?.startsWith('bay:')) {
     const bKey = detailId.slice(4) as ShipBayKey;
     const found = bays.find((x) => x.key === bKey);
     if (found) {
@@ -1226,8 +1203,8 @@ function renderShipPopup(
     .join('');
 
   const perks: Array<{ key: 'warpDrive' | 'deepSensors' | 'probeBay' | 'crewQuarters'; name: string; desc: string }> = [
-    { key: 'warpDrive', name: 'Void Drive Harmonics', desc: '+22% Credits output & +12% flight speed' },
-    { key: 'deepSensors', name: 'Quantum Deep Sensors', desc: '-0.8s permanent Radar Scan cooldown' },
+    { key: 'warpDrive', name: 'Void Drive Harmonics', desc: '+22% Credits output, +2.2 LY Warp Range & +12% speed' },
+    { key: 'deepSensors', name: 'Quantum Deep Sensors', desc: '+1.5 LY Scan Range, +20 Power & -0.8s sweep cooldown' },
     { key: 'probeBay', name: 'Auxiliary Probe Rack', desc: '+1 permanent Recon Probe slot' },
     { key: 'crewQuarters', name: 'Void Crew Berths', desc: '+1 permanent Crew capacity slot' },
   ];
@@ -1249,50 +1226,73 @@ function renderShipPopup(
     })
     .join('');
 
+  const tabBar = `
+    <div class="tab-strip">
+      <button type="button" class="${tab === 'power' ? 'active' : ''}" data-action="set-ship-tab" data-tab="power">Power Network &amp; Schedule</button>
+      <button type="button" class="${tab === 'modules' ? 'active' : ''}" data-action="set-ship-tab" data-tab="modules">Systems &amp; Bay Ranks</button>
+      <button type="button" class="${tab === 'facilities' ? 'active' : ''}" data-action="set-ship-tab" data-tab="facilities">Hull &amp; Void Perks</button>
+    </div>
+  `;
+
+  let bodyHtml = '';
+  if (tab === 'power') {
+    bodyHtml = renderPowerSectionHtml(state);
+  } else if (tab === 'modules') {
+    bodyHtml = `
+      <div class="ship-hangar-hero">
+        <div>
+          ${flagshipSchematicSvg(state, selectedBay)}
+          <div class="dim" style="font-size:0.74rem;text-align:center;margin-top:4px">Tap ship bays or ▶ arrows</div>
+        </div>
+        <div class="stat-grid" style="margin:0">
+          <div class="stat-tile"><span>Scanner</span><b class="num">${scanRangeLy} LY · ${scanPower} Pwr</b></div>
+          <div class="stat-tile"><span>Warp Range</span><b class="num">${warpSpecs.maxRangeLy} LY Max</b></div>
+          <div class="stat-tile"><span>Warp Eff</span><b class="num">C x${warpSpecs.chargeEfficiency} · E x${warpSpecs.energyEfficiency}</b></div>
+          <div class="stat-tile"><span>Cruise · Probes</span><b class="num">x${shipCruiseSpeedMult(state)} · ${maxActiveProbes(state)}</b></div>
+        </div>
+      </div>
+      ${bayHtml}
+    `;
+  } else {
+    bodyHtml = `
+      <div class="stat-grid" style="margin-top:0">
+        <div class="stat-tile"><span>Hull Integrity</span><b>${Math.round(state.ship.hullHp)}/${state.ship.hullMax} HP</b></div>
+        <div class="stat-tile"><span>Crew Caps</span><b>${maxOfficerSlots(state)} Off / ${maxCrewSlots(state)} Crew</b></div>
+        <div class="stat-tile"><span>Radar Cooldown</span><b>${radarCooldownSec(state).toFixed(1)}s</b></div>
+      </div>
+      <div class="row-item">
+        <div>
+          <b>Hull Repairs &amp; Frame Evolution</b>
+          <div class="dim">
+            ${state.ship.hullTier >= 3 ? 'Max Aegis Cruiser Hull active.' : `Next Frame: +70 HP, +1 Officer, +1 Crew &amp; Fleet Wing (${formatNum(hullCost.credits)} CR + ${hullCost.data} Data + ${hullCost.ferronium}x Ferronium from Flagship Cargo)`}
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" data-action="repair-hull" ${state.ship.hullHp < state.ship.hullMax ? '' : 'disabled'}>Repair Hull</button>
+          ${
+            state.ship.hullTier < 3
+              ? `<button type="button" class="${canUpgradeHull ? 'primary' : ''}" data-action="upgrade-hull-tier" ${canUpgradeHull ? '' : 'disabled'}>Evolve Tier ${state.ship.hullTier + 1}</button>`
+              : '<span class="badge-count">TIER 3 MAX</span>'
+          }
+        </div>
+      </div>
+      <div style="margin-top:14px">
+        <div class="popup-kicker" style="color:var(--purple)">Void Perks (Dark Matter)</div>
+        ${perksHtml}
+      </div>
+    `;
+  }
+
   const mainHtml = `
     <div class="popup-head">
       <div>
-        <div class="popup-kicker">Modular Ship Hangar · Tier ${state.ship.hullTier} ${hullName}</div>
-        <h2>Ship Structure &amp; Modules</h2>
+        <div class="popup-kicker">Flagship Command · Tier ${state.ship.hullTier} ${hullName}</div>
+        <h2>Ship Engineering &amp; Power Network</h2>
       </div>
       <button type="button" class="popup-close" data-action="close-popup">Close</button>
     </div>
-
-    <div class="ship-hangar-hero">
-      <div>
-        ${flagshipSchematicSvg(state, selectedBay)}
-        <div class="dim" style="font-size:0.74rem;text-align:center;margin-top:4px">Tap ship bays or ▶ arrows</div>
-      </div>
-      <div class="stat-grid" style="margin:0">
-        <div class="stat-tile"><span>Hull Integrity</span><b>${Math.round(state.ship.hullHp)}/${state.ship.hullMax} HP</b></div>
-        <div class="stat-tile"><span>Caps (Off / Crew)</span><b>${maxOfficerSlots(state)} Off / ${maxCrewSlots(state)} Crew</b></div>
-        <div class="stat-tile"><span>Cruise Speed</span><b>x${shipCruiseSpeedMult(state)}</b></div>
-        <div class="stat-tile"><span>Radar · Probes</span><b>${radarCooldownSec(state).toFixed(1)}s · ${maxActiveProbes(state)}</b></div>
-      </div>
-    </div>
-
-    <div class="row-item" style="border-top:0;padding-top:2px">
-      <div>
-        <b>Hull Repairs &amp; Frame Evolution</b>
-        <div class="dim">
-          ${state.ship.hullTier >= 3 ? 'Max Aegis Cruiser Hull active.' : `Next Frame: +70 HP, +1 Officer, +1 Crew &amp; Fleet Wing (${formatNum(hullCost.credits)} CR + ${hullCost.data} Data + ${hullCost.ferronium}x Ferronium)`}
-        </div>
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button type="button" data-action="repair-hull" ${state.ship.hullHp < state.ship.hullMax ? '' : 'disabled'}>Repair Hull</button>
-        ${
-          state.ship.hullTier < 3
-            ? `<button type="button" class="${canUpgradeHull ? 'primary' : ''}" data-action="upgrade-hull-tier" ${canUpgradeHull ? '' : 'disabled'}>Evolve Tier ${state.ship.hullTier + 1}</button>`
-            : '<span class="badge-count">TIER 3 MAX</span>'
-        }
-      </div>
-    </div>
-
-    ${bayHtml}
-    <div style="margin-top:16px">
-      <div class="popup-kicker" style="color:var(--purple)">Void Perks (Dark Matter)</div>
-      ${perksHtml}
-    </div>
+    ${tabBar}
+    ${bodyHtml}
   `;
   return wrapWithDrawer(mainHtml, drawerHtml);
 }
@@ -1676,6 +1676,7 @@ export function renderPopupHtml(
   saveSlots: SaveSlotSummary[],
   tradeSliderQty = 1,
   now = Date.now(),
+  eventFilters: EventFilterState = { severity: 'all', category: 'all', cycle: 'all' },
 ): { html: string; narrow: boolean; hasDrawer: boolean } | null {
   if (!popup) return null;
 
@@ -1690,17 +1691,27 @@ export function renderPopupHtml(
     case 'cards':
       return { ...renderCardsPopup(state), narrow: false };
     case 'cargo':
-      return { ...renderCargoPopup(state, popup.detailId), narrow: false };
+      return { ...renderCargoPopup(state, popup.targetLoc, tradeSliderQty), narrow: false };
     case 'crew':
       return { ...renderCrewPopup(state, popup.detailId), narrow: false };
     case 'ship':
-      return { ...renderShipPopup(state, popup.selectedBay || 'drive', popup.detailId), narrow: false };
+      return { ...renderShipPopup(state, popup.selectedBay || 'drive', popup.detailId, popup.tab || 'power'), narrow: false };
     case 'fleet':
       return { ...renderFleetPopup(state, popup.detailId, now), narrow: false };
     case 'factions':
       return { ...renderFactionsPopup(state, popup.detailId), narrow: false };
     case 'jump':
       return { ...renderJumpPopup(state), narrow: false };
+    case 'calendar':
+      return renderCalendarPopupHtml(state);
+    case 'events':
+      return renderEventsHistoryPopupHtml(state, eventFilters);
+    case 'criticalAlerts':
+      return renderCriticalAlertsPopupHtml(state);
+    case 'offlineSummary':
+      return renderOfflineSummaryPopupHtml(state);
+    case 'prototypeNote':
+      return renderPrototypeNotePopupHtml();
     case 'codex':
       return { ...renderCodexPopup(state, codexTab, saveSlots), narrow: false };
     case 'result':

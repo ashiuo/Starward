@@ -67,10 +67,48 @@ export interface StarBody {
 
 export type SystemPoiKind =
   | 'planet'
+  | 'moon'
   | 'base'
   | 'asteroids'
   | 'deposit'
   | 'encounter';
+
+export type CentralConfigKind = 'single' | 'binary' | 'ternary' | 'black_hole';
+
+export type FacilityCapability =
+  | 'ordinary_engineering'
+  | 'advanced_engineering'
+  | 'research_lab'
+  | 'refinery'
+  | 'outpost_fab';
+
+export type PowerModuleId =
+  | 'lifeSupport'
+  | 'shields'
+  | 'engines'
+  | 'scanner'
+  | 'warpDrive'
+  | 'weapons'
+  | 'cargo';
+
+export type PowerProfileId = 'balanced' | 'combat' | 'exploration' | 'emergency' | 'custom';
+
+export type SimSpeed = 0 | 1 | 2 | 4 | 8;
+
+export type OfflineScheduledBehavior = 'execute' | 'wait';
+
+export type ActivityKind =
+  | 'upgrade'
+  | 'repair'
+  | 'research'
+  | 'manufacture'
+  | 'ship_build'
+  | 'processing'
+  | 'outpost_build';
+
+export type EventSeverity = 'critical' | 'important' | 'routine';
+
+export type EventCategory = 'ship' | 'power' | 'exploration' | 'economy' | 'research' | 'construction' | 'crew';
 
 export interface MarketState {
   produces: GoodId[];
@@ -87,6 +125,9 @@ export interface StationMeta {
   lastDockAt: number;
   assignedCrewId: string | null;
   warehouse: Partial<Record<GoodId, number>>;
+  reservedCargo?: Partial<Record<GoodId, number>>;
+  storageCapacity?: number;
+  capabilities?: FacilityCapability[];
   market: MarketState;
 }
 
@@ -98,6 +139,10 @@ export interface PlanetHubMeta {
   outpostSettled: boolean;
   outpostLevel: number;
   outpostCrewId: string | null;
+  outpostStorage?: Partial<Record<GoodId, number>>;
+  outpostReserved?: Partial<Record<GoodId, number>>;
+  outpostCargoModules?: number;
+  outpostCapabilities?: FacilityCapability[];
   market: MarketState;
 }
 
@@ -116,6 +161,9 @@ export interface SystemPoi {
   size: number;
   hasRings?: boolean;
   moons?: number;
+  parentPlanetId?: string;
+  explored?: boolean;
+  installationsRevealed?: boolean;
   yieldMult: number;
   dataBonus: number;
   dmBonus: number;
@@ -129,6 +177,7 @@ export interface SystemPoi {
 
 export interface StarSystem {
   isBinary: boolean;
+  centralConfig?: CentralConfigKind;
   classification: string;
   stars: StarBody[];
   pois: SystemPoi[];
@@ -149,10 +198,22 @@ export interface SectorNode {
   rewardMult: number;
   revealed: boolean;
   charted: boolean;
+  entered?: boolean;
   scansCount: number;
   dmDeposit: number;
   anomaly: SectorAnomaly | null;
   system: StarSystem;
+}
+
+export interface NeighborSectorMarker {
+  id: string;
+  targetDepth: number;
+  name: string;
+  x: number;
+  y: number;
+  distanceLy: number;
+  discovered: boolean;
+  angleDeg: number;
 }
 
 export interface SectorEdge {
@@ -165,28 +226,39 @@ export interface StarSector {
   seed: number;
   name: string;
   nebulaTint: string;
+  width?: number;
+  height?: number;
   nodes: SectorNode[];
   edges: SectorEdge[];
+  neighborMarkers?: NeighborSectorMarker[];
 }
 
 export interface PoiDelta {
   lastHarvestedAt?: number;
   consumed?: boolean;
   encounterResolved?: boolean;
+  explored?: boolean;
+  installationsRevealed?: boolean;
   stationLevel?: number;
   stationClaimed?: boolean;
   stationCrewId?: string | null;
   stationWarehouse?: Partial<Record<GoodId, number>>;
+  stationReserved?: Partial<Record<GoodId, number>>;
+  stationStorageCapacity?: number;
   lastDockAt?: number;
   marketStock?: Partial<Record<GoodId, number>>;
   outpostSettled?: boolean;
   outpostLevel?: number;
   outpostCrewId?: string | null;
+  outpostStorage?: Partial<Record<GoodId, number>>;
+  outpostReserved?: Partial<Record<GoodId, number>>;
+  outpostCargoModules?: number;
 }
 
 export interface NodeDelta {
   revealed: boolean;
   charted: boolean;
+  entered?: boolean;
   scansCount: number;
   dmDeposit: number;
   anomalyResolved?: boolean;
@@ -199,6 +271,7 @@ export interface SectorDelta {
   depth: number;
   seed: number;
   nodeDeltas: Record<number, NodeDelta>;
+  discoveredNeighborIds?: string[];
 }
 
 export interface FactionContract {
@@ -264,11 +337,97 @@ export interface ShipSystems {
   cargoLevel: number;
   miningLevel: number;
   scannerLevel: number;
+  scannerPowerLevel?: number;
   capacitorLevel: number;
+  warpRangeLevel?: number;
+  warpEnergyLevel?: number;
   hardpointLevel: number;
   quartersLevel: number;
   officersLevel: number;
   probesTotal: number;
+}
+
+export interface ReactorState {
+  outputLevel: number;
+  efficiencyLevel: number;
+  reliabilityLevel: number;
+  damagePct: number;
+  offlineReason: 'none' | 'critical_damage' | 'upgrading';
+  offlineActivityId?: string | null;
+}
+
+export interface DistributorState {
+  deliveryLevel: number;
+}
+
+export interface ReserveState {
+  current: number;
+  capacityLevel: number;
+}
+
+export interface PowerNetworkState {
+  reactor: ReactorState;
+  distributor: DistributorState;
+  reserve: ReserveState;
+  activeProfile: PowerProfileId;
+  customPriority: PowerModuleId[];
+  lastAlertKey?: string;
+}
+
+export interface TimedActivity {
+  id: string;
+  recipeId: string;
+  kind: ActivityKind;
+  title: string;
+  detail: string;
+  status: 'scheduled' | 'active' | 'completed' | 'cancelled';
+  locationKind: 'ship' | 'station' | 'outpost';
+  facilityDepth: number;
+  facilityNodeId: number;
+  facilityPoiId?: string;
+  facilityLabel: string;
+  requiredCapabilities: FacilityCapability[];
+  reservedMaterials: Partial<Record<GoodId, number>>;
+  creditsCost: number;
+  dataCost?: number;
+  scheduledStartSimMs: number;
+  startedSimMs: number | null;
+  durationSimMs: number;
+  progressSimMs: number;
+  completedSimMs?: number;
+  offlineTriggerNote?: string;
+}
+
+export interface GameEventEntry {
+  id: string;
+  severity: EventSeverity;
+  category: EventCategory;
+  title: string;
+  detail: string;
+  simTimeMs: number;
+  realTimeMs: number;
+  acknowledged: boolean;
+  urgency: number;
+}
+
+export interface OfflineReturnSummary {
+  elapsedRealSec: number;
+  cappedRealSec: number;
+  elapsedSimMs: number;
+  completedActivities: Array<{ title: string; detail: string }>;
+  runningActivities: Array<{ title: string; progressPct: number }>;
+  cancelledScheduled: Array<{ title: string; reason: string }>;
+  creditsEarned: number;
+  dataEarned: number;
+  passiveSystemsFound: number;
+}
+
+export interface CalendarAndSimState {
+  simTimeMs: number;
+  speed: SimSpeed;
+  pausedByCriticalEvent: boolean;
+  offlineScheduledBehavior: OfflineScheduledBehavior;
+  notificationPrefs: Record<ActivityKind, boolean>;
 }
 
 export type CrewAssignment =
@@ -309,6 +468,9 @@ export interface FleetVessel {
   lastReport: string;
   totalCredits: number;
   totalData: number;
+  cargo?: Partial<Record<GoodId, number>>;
+  cargoReserved?: Partial<Record<GoodId, number>>;
+  cargoCapacity?: number;
 }
 
 export interface ActiveMission {
@@ -334,17 +496,28 @@ export interface DiscoveryEntry {
   timestamp: number;
 }
 
+export type ContextSelection =
+  | null
+  | { kind: 'node'; nodeId: number }
+  | { kind: 'neighbor'; markerId: string }
+  | { kind: 'poi'; nodeId: number; poiId: string; subTab?: 'overview' | 'trade' | 'contracts' | 'facility' | 'outpost' };
+
 export type PopupKind =
   | null
   | { type: 'node'; nodeId: number }
   | { type: 'systemPoi'; nodeId: number; poiId: string; tradeTab?: 'overview' | 'trade' | 'contracts'; detailId?: string }
   | { type: 'cards' }
-  | { type: 'cargo'; detailId?: string }
+  | { type: 'cargo'; detailId?: string; targetLoc?: string }
   | { type: 'crew'; detailId?: string }
-  | { type: 'ship'; selectedBay?: ShipBayKey; detailId?: string }
+  | { type: 'ship'; selectedBay?: ShipBayKey; detailId?: string; tab?: 'power' | 'modules' | 'facilities' }
   | { type: 'fleet'; detailId?: string }
   | { type: 'factions'; detailId?: string }
   | { type: 'jump' }
+  | { type: 'calendar' }
+  | { type: 'events' }
+  | { type: 'criticalAlerts' }
+  | { type: 'offlineSummary' }
+  | { type: 'prototypeNote' }
   | { type: 'codex' }
   | { type: 'result'; title: string; summary: string; stats: Array<{ label: string; value: string }> }
   | { type: 'confirm'; title: string; message: string; confirmAction: string; confirmArg?: string };
@@ -362,13 +535,21 @@ export interface CompactSavePayload {
   lastScanTime: number;
   lastPayrollAt: number;
   cargo: Partial<Record<GoodId, number>>;
+  shipReservedCargo?: Partial<Record<GoodId, number>>;
   reputation: Record<FactionId, number>;
   unlockedSectorDepth: number;
+  currentNodeId?: number;
+  currentPoiId?: string | null;
+  passiveScanProgress?: number;
   currentSector: SectorDelta;
   sectorsByDepth: Record<number, SectorDelta>;
   sectorHistory: Array<{ depth: number; seed: number; name: string; chartedCount: number }>;
   contracts: FactionContract[];
   ship: ShipSystems;
+  powerNetwork?: PowerNetworkState;
+  calendar?: CalendarAndSimState;
+  activities?: TimedActivity[];
+  events?: GameEventEntry[];
   voidPerks: Record<'warpDrive' | 'deepSensors' | 'probeBay' | 'crewQuarters', number>;
   crew: CrewMember[];
   recruitOffer: CrewMember[] | null;
@@ -412,14 +593,23 @@ export interface GameState {
   lastScanTime: number;
   lastPayrollAt: number;
   cargo: Partial<Record<GoodId, number>>;
+  shipReservedCargo: Partial<Record<GoodId, number>>;
   reputation: Record<FactionId, number>;
   unlockedSectorDepth: number;
+  currentNodeId: number;
+  currentPoiId: string | null;
+  passiveScanProgress: number;
   sector: StarSector;
   sectorsByDepth: Record<number, SectorDelta>;
   sectorHistory: Array<{ depth: number; seed: number; name: string; chartedCount: number }>;
   contracts: FactionContract[];
   activeCardRun: ActiveCardSession | null;
   ship: ShipSystems;
+  powerNetwork: PowerNetworkState;
+  calendar: CalendarAndSimState;
+  activities: TimedActivity[];
+  events: GameEventEntry[];
+  pendingOfflineSummary: OfflineReturnSummary | null;
   voidPerks: Record<'warpDrive' | 'deepSensors' | 'probeBay' | 'crewQuarters', number>;
   crew: CrewMember[];
   recruitOffer: CrewMember[] | null;

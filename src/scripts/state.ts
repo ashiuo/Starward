@@ -1,7 +1,10 @@
+import { createDefaultCalendarState } from './calendar';
 import { getShipSkillPools } from './cards';
 import { getGoodDef, GOODS_CATALOG, type GoodId } from './goods';
 import { INITIAL_PRICES } from './initialPrices';
+import { createDefaultPowerNetwork } from './power';
 import {
+  ensureNodeSystem,
   generateCrewCandidates,
   generateFactionContracts,
   generateSector,
@@ -201,6 +204,46 @@ export function radarCooldownSec(state: GameState): number {
   );
 }
 
+export function getScannerRangeLy(state: GameState): number {
+  return Number(
+    (
+      INITIAL_PRICES.prototype.scannerBaseRangeLy +
+      (Math.max(1, state.ship.scannerLevel) - 1) * INITIAL_PRICES.prototype.scannerRangePerLevelLy +
+      (state.voidPerks.deepSensors || 0) * 1.5
+    ).toFixed(1),
+  );
+}
+
+export function getScannerPower(state: GameState): number {
+  const pwrLv = Math.max(1, state.ship.scannerPowerLevel ?? state.ship.scannerLevel);
+  return Math.round(
+    INITIAL_PRICES.prototype.scannerBasePower +
+      (pwrLv - 1) * INITIAL_PRICES.prototype.scannerPowerPerLevel +
+      (state.voidPerks.deepSensors || 0) * 20,
+  );
+}
+
+export function getWarpDriveSpecs(state: GameState): {
+  maxRangeLy: number;
+  chargeEfficiency: number;
+  energyEfficiency: number;
+} {
+  const rangeLv = Math.max(1, state.ship.warpRangeLevel ?? 1);
+  const capLv = Math.max(1, state.ship.capacitorLevel);
+  const energyLv = Math.max(1, state.ship.warpEnergyLevel ?? state.ship.capacitorLevel);
+  return {
+    maxRangeLy: Number(
+      (
+        INITIAL_PRICES.prototype.warpBaseRangeLy +
+        (rangeLv - 1) * INITIAL_PRICES.prototype.warpRangePerLevelLy +
+        (state.voidPerks.warpDrive || 0) * 2.2
+      ).toFixed(1),
+    ),
+    chargeEfficiency: Number((INITIAL_PRICES.prototype.warpBaseChargeEff + (capLv - 1) * 0.18).toFixed(2)),
+    energyEfficiency: Number((INITIAL_PRICES.prototype.warpBaseEnergyEff + (energyLv - 1) * 0.15).toFixed(2)),
+  };
+}
+
 export function shipBayCost(
   key: ShipBayKey,
   ship: ShipSystems,
@@ -290,6 +333,8 @@ export function createFreshState(slotId: SaveSlotId = 'slot-1', now = Date.now()
   const crew: CrewMember[] = [captain];
   const sector = generateSector(1, seed);
   const contracts = generateFactionContracts(1, seed);
+  const calendar = createDefaultCalendarState();
+  const powerNetwork = createDefaultPowerNetwork();
 
   return {
     schemaVersion: SCHEMA_VERSION,
@@ -306,13 +351,18 @@ export function createFreshState(slotId: SaveSlotId = 'slot-1', now = Date.now()
       rations: 3,
       water: 3,
       stardust_ore: 2,
+      ferronium: 2,
     },
+    shipReservedCargo: {},
     reputation: {
       league: 10,
       guild: 5,
       syndicate: 0,
     },
     unlockedSectorDepth: 1,
+    currentNodeId: 0,
+    currentPoiId: 'poi-base-0',
+    passiveScanProgress: 0,
     sector,
     sectorsByDepth: {},
     sectorHistory: [],
@@ -326,12 +376,32 @@ export function createFreshState(slotId: SaveSlotId = 'slot-1', now = Date.now()
       cargoLevel: 1,
       miningLevel: 1,
       scannerLevel: 1,
+      scannerPowerLevel: 1,
       capacitorLevel: 1,
+      warpRangeLevel: 1,
+      warpEnergyLevel: 1,
       hardpointLevel: 1,
       quartersLevel: 1,
       officersLevel: 1,
       probesTotal: INITIAL_PRICES.starterProbes,
     },
+    powerNetwork,
+    calendar,
+    activities: [],
+    events: [
+      {
+        id: `evt-init-${now}`,
+        severity: 'routine',
+        category: 'exploration',
+        title: `Entered ${sector.name}`,
+        detail: `Stationed at Helios Anchor. Scan the basin to locate unknown systems beyond local sensor range.`,
+        simTimeMs: calendar.simTimeMs,
+        realTimeMs: now,
+        acknowledged: true,
+        urgency: 10,
+      },
+    ],
+    pendingOfflineSummary: null,
     voidPerks: {
       warpDrive: 0,
       deepSensors: 0,
@@ -346,7 +416,7 @@ export function createFreshState(slotId: SaveSlotId = 'slot-1', now = Date.now()
       {
         id: 'disc-anchor-1',
         title: `${sector.name} Entered`,
-        detail: `Captain ${captain.name} at the helm. Max 2 Officers + 4 Crew ready to recruit; trade dynamically, hoard supply, and unlock midgame Fleet ships.`,
+        detail: `Captain ${captain.name} at Helios Anchor. Active & passive scanners ready to chart surrounding systems.`,
         sectorName: sector.name,
         depth: 1,
         timestamp: now,
@@ -355,7 +425,7 @@ export function createFreshState(slotId: SaveSlotId = 'slot-1', now = Date.now()
     feed: [
       {
         time: now,
-        text: `Captain ${captain.name} commissioned in ${sector.name} (${INITIAL_PRICES.starterCredits} CR · Caps: ${INITIAL_PRICES.starterMaxOfficersBase} Off / ${INITIAL_PRICES.starterMaxCrewBase} Crew).`,
+        text: `Captain ${captain.name} commissioned at Helios Anchor in ${sector.name} (${INITIAL_PRICES.starterCredits} CR).`,
       },
     ],
     sfxEnabled: true,
@@ -383,14 +453,22 @@ export function dehydrateSector(sector: StarSector): SectorDelta {
 
   for (const node of sector.nodes) {
     const baseNode = baseSector.nodes[node.id];
-    const basePoiIds = new Set(baseNode?.system.pois.map((p) => p.id) ?? []);
-    const poiDeltas: Record<string, PoiDelta> = {};
-    const extraRandomPois = node.system.pois.filter((p) => !basePoiIds.has(p.id) && !p.consumed);
+    const hasEnteredSystem = Boolean(node.entered || (node.system && node.system.stars.length > 0));
+    if (hasEnteredSystem && baseNode && (!baseNode.entered || baseNode.system.stars.length === 0)) {
+      ensureNodeSystem(baseNode, sector.depth, sector.seed);
+    }
 
-    for (const poi of node.system.pois) {
+    const nodePois = node.system?.pois || [];
+    const basePois = baseNode?.system?.pois || [];
+    const basePoiIds = new Set(basePois.map((p) => p.id));
+    const poiDeltas: Record<string, PoiDelta> = {};
+    const extraRandomPois = nodePois.filter((p) => !basePoiIds.has(p.id) && !p.consumed);
+
+    for (const poi of nodePois) {
       if (!basePoiIds.has(poi.id)) continue;
-      const basePoi = baseNode?.system.pois.find((bp) => bp.id === poi.id);
-      const hasWarehouse = poi.station?.warehouse && Object.values(poi.station.warehouse).some((v) => (v || 0) > 0);
+      const basePoi = basePois.find((bp) => bp.id === poi.id);
+      const hasWarehouse = poi.station?.warehouse && stockChanged(poi.station.warehouse, basePoi?.station?.warehouse);
+      const hasStRes = poi.station?.reservedCargo && Object.values(poi.station.reservedCargo).some((v) => (v || 0) > 0);
       const stMarketDirty =
         poi.station?.market && stockChanged(poi.station.market.stock, basePoi?.station?.market.stock);
       const hubMarketDirty =
@@ -403,18 +481,27 @@ export function dehydrateSector(sector: StarSector): SectorDelta {
           poi.station.claimed !== Boolean(basePoi?.station?.claimed) ||
           poi.station.assignedCrewId !== null ||
           Boolean(hasWarehouse) ||
+          Boolean(hasStRes) ||
           Boolean(stMarketDirty));
+
+      const hasOutpostStorage = poi.hub?.outpostStorage && Object.values(poi.hub.outpostStorage).some((v) => (v || 0) > 0);
+      const hasOutpostRes = poi.hub?.outpostReserved && Object.values(poi.hub.outpostReserved).some((v) => (v || 0) > 0);
       const hubDirty =
         poi.hub &&
         (poi.hub.outpostSettled ||
           poi.hub.outpostLevel > 0 ||
           poi.hub.outpostCrewId !== null ||
+          (poi.hub.outpostCargoModules ?? 0) > 0 ||
+          Boolean(hasOutpostStorage) ||
+          Boolean(hasOutpostRes) ||
           Boolean(hubMarketDirty));
 
       const dirty =
         poi.consumed ||
         poi.lastHarvestedAt > 0 ||
-        poi.encounter?.resolved ||
+        Boolean(poi.encounter?.resolved) ||
+        poi.explored !== basePoi?.explored ||
+        poi.installationsRevealed !== basePoi?.installationsRevealed ||
         stationDirty ||
         hubDirty;
 
@@ -424,56 +511,79 @@ export function dehydrateSector(sector: StarSector): SectorDelta {
           ...(poi.lastHarvestedAt > 0 ? { lastHarvestedAt: poi.lastHarvestedAt } : {}),
           ...(poi.consumed ? { consumed: true } : {}),
           ...(poi.encounter?.resolved ? { encounterResolved: true } : {}),
+          ...(poi.explored ? { explored: true } : {}),
+          ...(poi.installationsRevealed ? { installationsRevealed: true } : {}),
           ...(poi.station && poi.station.level > 1 ? { stationLevel: poi.station.level } : {}),
           ...(poi.station && poi.station.claimed !== Boolean(basePoi?.station?.claimed)
             ? { stationClaimed: poi.station.claimed }
             : {}),
           ...(poi.station && poi.station.assignedCrewId !== null ? { stationCrewId: poi.station.assignedCrewId } : {}),
           ...(poi.station && hasWarehouse ? { stationWarehouse: { ...poi.station.warehouse } } : {}),
+          ...(poi.station && hasStRes ? { stationReserved: { ...poi.station.reservedCargo } } : {}),
+          ...(poi.station && poi.station.storageCapacity ? { stationStorageCapacity: poi.station.storageCapacity } : {}),
           ...(poi.station && poi.station.lastDockAt > 0 ? { lastDockAt: poi.station.lastDockAt } : {}),
           ...((stMarketDirty || hubMarketDirty) && marketStock ? { marketStock: { ...marketStock } } : {}),
           ...(poi.hub?.outpostSettled ? { outpostSettled: true } : {}),
           ...(poi.hub && poi.hub.outpostLevel > 0 ? { outpostLevel: poi.hub.outpostLevel } : {}),
           ...(poi.hub && poi.hub.outpostCrewId !== null ? { outpostCrewId: poi.hub.outpostCrewId } : {}),
+          ...(poi.hub && hasOutpostStorage ? { outpostStorage: { ...poi.hub.outpostStorage } } : {}),
+          ...(poi.hub && hasOutpostRes ? { outpostReserved: { ...poi.hub.outpostReserved } } : {}),
+          ...(poi.hub && (poi.hub.outpostCargoModules ?? 0) > 0
+            ? { outpostCargoModules: poi.hub.outpostCargoModules }
+            : {}),
         };
       }
     }
 
-    const baseSpawnCount = baseNode?.system.randomSpawnCount ?? 0;
+    const baseSpawnCount = baseNode?.system?.randomSpawnCount ?? 0;
     const isDirty =
       !baseNode ||
       node.revealed !== baseNode.revealed ||
       node.charted !== baseNode.charted ||
+      Boolean(node.entered) !== Boolean(baseNode.entered) ||
       node.scansCount !== baseNode.scansCount ||
       node.dmDeposit !== baseNode.dmDeposit ||
       Boolean(node.anomaly?.resolved) ||
       Object.keys(poiDeltas).length > 0 ||
       extraRandomPois.length > 0 ||
-      node.system.randomSpawnCount !== baseSpawnCount;
+      (node.system?.randomSpawnCount ?? 0) !== baseSpawnCount;
 
     if (isDirty) {
       nodeDeltas[node.id] = {
         revealed: node.revealed,
         charted: node.charted,
+        entered: Boolean(node.entered),
         scansCount: node.scansCount,
         dmDeposit: node.dmDeposit,
         anomalyResolved: Boolean(node.anomaly?.resolved),
         poiDeltas,
         extraRandomPois,
-        randomSpawnCount: node.system.randomSpawnCount,
+        randomSpawnCount: node.system?.randomSpawnCount ?? 0,
       };
     }
   }
+
+  const discoveredNeighborIds = (sector.neighborMarkers || [])
+    .filter((m) => m.discovered)
+    .map((m) => m.id);
 
   return {
     depth: sector.depth,
     seed: sector.seed,
     nodeDeltas,
+    ...(discoveredNeighborIds.length > 0 ? { discoveredNeighborIds } : {}),
   };
 }
 
 export function hydrateSector(delta: SectorDelta): StarSector {
   const sector = generateSector(delta.depth, delta.seed);
+  if (Array.isArray(delta.discoveredNeighborIds) && sector.neighborMarkers) {
+    const discSet = new Set(delta.discoveredNeighborIds);
+    for (const m of sector.neighborMarkers) {
+      if (discSet.has(m.id)) m.discovered = true;
+    }
+  }
+
   for (const [idStr, nd] of Object.entries(delta.nodeDeltas || {})) {
     const node = sector.nodes[Number(idStr)];
     if (!node) continue;
@@ -484,6 +594,16 @@ export function hydrateSector(delta: SectorDelta): StarSector {
     if (nd.anomalyResolved && node.anomaly) {
       node.anomaly.resolved = true;
     }
+
+    const needsSystem =
+      Boolean(nd.entered) ||
+      nd.charted ||
+      Object.keys(nd.poiDeltas || {}).length > 0 ||
+      (Array.isArray(nd.extraRandomPois) && nd.extraRandomPois.length > 0);
+    if (needsSystem) {
+      ensureNodeSystem(node, delta.depth, delta.seed);
+    }
+
     node.system.randomSpawnCount = Math.max(node.system.randomSpawnCount, nd.randomSpawnCount || 0);
 
     for (const poi of node.system.pois) {
@@ -492,11 +612,15 @@ export function hydrateSector(delta: SectorDelta): StarSector {
       if (pd.lastHarvestedAt) poi.lastHarvestedAt = pd.lastHarvestedAt;
       if (pd.consumed) poi.consumed = true;
       if (pd.encounterResolved && poi.encounter) poi.encounter.resolved = true;
+      if (pd.explored !== undefined) poi.explored = pd.explored;
+      if (pd.installationsRevealed !== undefined) poi.installationsRevealed = pd.installationsRevealed;
       if (poi.station) {
         if (pd.stationLevel) poi.station.level = pd.stationLevel;
         if (pd.stationClaimed !== undefined) poi.station.claimed = pd.stationClaimed;
         if (pd.stationCrewId !== undefined) poi.station.assignedCrewId = pd.stationCrewId;
         if (pd.stationWarehouse) poi.station.warehouse = { ...pd.stationWarehouse };
+        if (pd.stationReserved) poi.station.reservedCargo = { ...pd.stationReserved };
+        if (pd.stationStorageCapacity) poi.station.storageCapacity = pd.stationStorageCapacity;
         if (pd.lastDockAt) poi.station.lastDockAt = pd.lastDockAt;
         if (pd.marketStock) poi.station.market.stock = { ...pd.marketStock };
       }
@@ -504,6 +628,9 @@ export function hydrateSector(delta: SectorDelta): StarSector {
         if (pd.outpostSettled) poi.hub.outpostSettled = true;
         if (pd.outpostLevel) poi.hub.outpostLevel = pd.outpostLevel;
         if (pd.outpostCrewId !== undefined) poi.hub.outpostCrewId = pd.outpostCrewId;
+        if (pd.outpostStorage) poi.hub.outpostStorage = { ...pd.outpostStorage };
+        if (pd.outpostReserved) poi.hub.outpostReserved = { ...pd.outpostReserved };
+        if (pd.outpostCargoModules !== undefined) poi.hub.outpostCargoModules = pd.outpostCargoModules;
         if (pd.marketStock) poi.hub.market.stock = { ...pd.marketStock };
       }
     }
@@ -535,13 +662,21 @@ export function dehydrateState(state: GameState, now = Date.now()): CompactSaveP
     lastScanTime: state.lastScanTime,
     lastPayrollAt: state.lastPayrollAt,
     cargo: { ...state.cargo },
+    shipReservedCargo: { ...(state.shipReservedCargo || {}) },
     reputation: { ...state.reputation },
     unlockedSectorDepth: state.unlockedSectorDepth,
+    currentNodeId: state.currentNodeId,
+    currentPoiId: state.currentPoiId,
+    passiveScanProgress: state.passiveScanProgress,
     currentSector: curDelta,
     sectorsByDepth: allSectors,
     sectorHistory: state.sectorHistory.slice(0, 24),
     contracts: state.contracts.slice(0, 12),
     ship: { ...state.ship },
+    powerNetwork: structuredClone(state.powerNetwork),
+    calendar: { ...state.calendar, notificationPrefs: { ...state.calendar.notificationPrefs } },
+    activities: state.activities.slice(0, 40),
+    events: state.events.slice(0, 100),
     voidPerks: { ...state.voidPerks },
     crew: state.crew,
     recruitOffer: state.recruitOffer,
@@ -586,6 +721,37 @@ export function hydrateState(raw: unknown, slotIdFallback: SaveSlotId = 'slot-1'
 
   const hydratedCrew = Array.isArray(obj.crew) && obj.crew.length > 0 ? obj.crew : fresh.crew;
 
+  const defaultPower = createDefaultPowerNetwork();
+  const powerNetwork = obj.powerNetwork && typeof obj.powerNetwork === 'object'
+    ? {
+        reactor: { ...defaultPower.reactor, ...(obj.powerNetwork.reactor || {}) },
+        distributor: { ...defaultPower.distributor, ...(obj.powerNetwork.distributor || {}) },
+        reserve: { ...defaultPower.reserve, ...(obj.powerNetwork.reserve || {}) },
+        activeProfile: obj.powerNetwork.activeProfile || defaultPower.activeProfile,
+        customPriority: Array.isArray(obj.powerNetwork.customPriority) && obj.powerNetwork.customPriority.length === 7
+          ? [...obj.powerNetwork.customPriority]
+          : [...defaultPower.customPriority],
+        lastAlertKey: obj.powerNetwork.lastAlertKey,
+      }
+    : defaultPower;
+
+  const defaultCal = createDefaultCalendarState();
+  const calendar = obj.calendar && typeof obj.calendar === 'object'
+    ? {
+        simTimeMs: Number.isFinite(Number(obj.calendar.simTimeMs)) ? Number(obj.calendar.simTimeMs) : defaultCal.simTimeMs,
+        speed: ([0, 1, 2, 4, 8].includes(Number(obj.calendar.speed)) ? Number(obj.calendar.speed) : 1) as GameState['calendar']['speed'],
+        pausedByCriticalEvent: Boolean(obj.calendar.pausedByCriticalEvent),
+        offlineScheduledBehavior: (obj.calendar.offlineScheduledBehavior === 'wait' ? 'wait' : 'execute') as GameState['calendar']['offlineScheduledBehavior'],
+        notificationPrefs: { ...defaultCal.notificationPrefs, ...(obj.calendar.notificationPrefs || {}) },
+      }
+    : defaultCal;
+
+  const rawNodeId = Number(obj.currentNodeId);
+  const currentNodeId = Number.isInteger(rawNodeId) && sector.nodes.some((n) => n.id === rawNodeId && n.revealed)
+    ? rawNodeId
+    : 0;
+  ensureNodeSystem(sector.nodes[currentNodeId], sector.depth, sector.seed);
+
   return {
     schemaVersion: SCHEMA_VERSION,
     slotId,
@@ -598,12 +764,16 @@ export function hydrateState(raw: unknown, slotIdFallback: SaveSlotId = 'slot-1'
     lastScanTime: Math.max(0, Number(obj.lastScanTime) || 0),
     lastPayrollAt: Math.max(0, Number(obj.lastPayrollAt) || now),
     cargo: obj.cargo && typeof obj.cargo === 'object' ? { ...obj.cargo } : {},
+    shipReservedCargo: obj.shipReservedCargo && typeof obj.shipReservedCargo === 'object' ? { ...obj.shipReservedCargo } : {},
     reputation: {
       league: Number(obj.reputation?.league ?? 10),
       guild: Number(obj.reputation?.guild ?? 5),
       syndicate: Number(obj.reputation?.syndicate ?? 0),
     },
     unlockedSectorDepth: Math.max(1, Math.floor(Number(obj.unlockedSectorDepth) || sector.depth)),
+    currentNodeId,
+    currentPoiId: typeof obj.currentPoiId === 'string' || obj.currentPoiId === null ? obj.currentPoiId : null,
+    passiveScanProgress: Math.max(0, Math.min(1, Number(obj.passiveScanProgress) || 0)),
     sector,
     sectorsByDepth: obj.sectorsByDepth && typeof obj.sectorsByDepth === 'object' ? obj.sectorsByDepth : { [sector.depth]: obj.currentSector },
     sectorHistory: Array.isArray(obj.sectorHistory) ? obj.sectorHistory.slice(0, 24) : [],
@@ -617,12 +787,20 @@ export function hydrateState(raw: unknown, slotIdFallback: SaveSlotId = 'slot-1'
       cargoLevel: Math.max(1, Math.floor(Number(shipObj.cargoLevel) || 1)),
       miningLevel: Math.max(1, Math.floor(Number(shipObj.miningLevel) || 1)),
       scannerLevel: Math.max(1, Math.floor(Number(shipObj.scannerLevel) || 1)),
+      scannerPowerLevel: Math.max(1, Math.floor(Number(shipObj.scannerPowerLevel) || Number(shipObj.scannerLevel) || 1)),
       capacitorLevel: Math.max(1, Math.floor(Number(shipObj.capacitorLevel) || 1)),
+      warpRangeLevel: Math.max(1, Math.floor(Number(shipObj.warpRangeLevel) || 1)),
+      warpEnergyLevel: Math.max(1, Math.floor(Number(shipObj.warpEnergyLevel) || Number(shipObj.capacitorLevel) || 1)),
       hardpointLevel: Math.max(1, Math.floor(Number(shipObj.hardpointLevel) || 1)),
       quartersLevel: Math.max(1, Math.floor(Number(shipObj.quartersLevel) || 1)),
       officersLevel: Math.max(1, Math.floor(Number(shipObj.officersLevel) || 1)),
       probesTotal: Math.max(1, Math.floor(Number(shipObj.probesTotal) || INITIAL_PRICES.starterProbes)),
     },
+    powerNetwork,
+    calendar,
+    activities: Array.isArray(obj.activities) ? obj.activities : [],
+    events: Array.isArray(obj.events) ? obj.events : fresh.events,
+    pendingOfflineSummary: null,
     voidPerks: {
       warpDrive: Math.max(0, Math.floor(Number(perkObj.warpDrive) || 0)),
       deepSensors: Math.max(0, Math.floor(Number(perkObj.deepSensors) || 0)),

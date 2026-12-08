@@ -1,5 +1,5 @@
-const BASE_W = 900;
-const BASE_H = 520;
+const DEFAULT_BASE_W = 900;
+const DEFAULT_BASE_H = 520;
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 4.5;
 
@@ -9,14 +9,24 @@ const MAX_ZOOM = 4.5;
  */
 export class MapViewportController {
   private zoom = 1;
-  private cx = BASE_W / 2;
-  private cy = BASE_H / 2;
+  private cx = DEFAULT_BASE_W / 2;
+  private cy = DEFAULT_BASE_H / 2;
 
   private pointers = new Map<number, { x: number; y: number }>();
   private lastPinchDist = 0;
   private dragMoved = false;
   private suppressClickUntil = 0;
   private stageEl: HTMLElement | null = null;
+
+  private getBaseDims(): { baseW: number; baseH: number } {
+    const svg = this.stageEl?.querySelector<SVGSVGElement>('.map-svg');
+    const bw = Number(svg?.dataset.baseW || DEFAULT_BASE_W);
+    const bh = Number(svg?.dataset.baseH || DEFAULT_BASE_H);
+    return {
+      baseW: Number.isFinite(bw) && bw > 0 ? bw : DEFAULT_BASE_W,
+      baseH: Number.isFinite(bh) && bh > 0 ? bh : DEFAULT_BASE_H,
+    };
+  }
 
   bindStage(stageEl: HTMLElement): void {
     this.stageEl = stageEl;
@@ -45,9 +55,10 @@ export class MapViewportController {
   }
 
   reset(): void {
+    const { baseW, baseH } = this.getBaseDims();
     this.zoom = 1;
-    this.cx = BASE_W / 2;
-    this.cy = BASE_H / 2;
+    this.cx = baseW / 2;
+    this.cy = baseH / 2;
     this.applyToStage();
   }
 
@@ -62,14 +73,14 @@ export class MapViewportController {
     if (!this.stageEl) return;
     const svg = this.stageEl.querySelector<SVGSVGElement>('.map-svg');
     if (!svg) return;
-    this.clampCamera();
-    const w = BASE_W / this.zoom;
-    const h = BASE_H / this.zoom;
+    const { baseW, baseH } = this.getBaseDims();
+    this.clampCamera(baseW, baseH);
+    const w = baseW / this.zoom;
+    const h = baseH / this.zoom;
     const x = this.cx - w / 2;
     const y = this.cy - h / 2;
     svg.setAttribute('viewBox', `${x.toFixed(1)} ${y.toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)}`);
 
-    // Keep text labels readable and reveal crisp detail when zoomed in
     this.stageEl.style.setProperty('--map-zoom', this.zoom.toFixed(2));
     this.stageEl.classList.toggle('map-zoomed-deep', this.zoom >= 1.65);
 
@@ -79,12 +90,12 @@ export class MapViewportController {
     }
   }
 
-  private clampCamera(): void {
+  private clampCamera(baseW: number, baseH: number): void {
     this.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, this.zoom));
-    const halfW = BASE_W / this.zoom / 2;
-    const halfH = BASE_H / this.zoom / 2;
-    this.cx = Math.max(halfW, Math.min(BASE_W - halfW, this.cx));
-    this.cy = Math.max(halfH, Math.min(BASE_H - halfH, this.cy));
+    const halfW = baseW / this.zoom / 2;
+    const halfH = baseH / this.zoom / 2;
+    this.cx = Math.max(halfW, Math.min(baseW - halfW, this.cx));
+    this.cy = Math.max(halfH, Math.min(baseH - halfH, this.cy));
   }
 
   private zoomAroundClientPoint(factor: number, clientX: number, clientY: number): void {
@@ -93,23 +104,23 @@ export class MapViewportController {
     const rect = svg.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
+    const { baseW, baseH } = this.getBaseDims();
     const oldZoom = this.zoom;
     const newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, oldZoom * factor));
     if (Math.abs(newZoom - oldZoom) < 0.001) return;
 
     const nx = (clientX - rect.left) / rect.width - 0.5;
     const ny = (clientY - rect.top) / rect.height - 0.5;
-    const worldX = this.cx + nx * (BASE_W / oldZoom);
-    const worldY = this.cy + ny * (BASE_H / oldZoom);
+    const worldX = this.cx + nx * (baseW / oldZoom);
+    const worldY = this.cy + ny * (baseH / oldZoom);
 
     this.zoom = newZoom;
-    this.cx = worldX - nx * (BASE_W / newZoom);
-    this.cy = worldY - ny * (BASE_H / newZoom);
+    this.cx = worldX - nx * (baseW / newZoom);
+    this.cy = worldY - ny * (baseH / newZoom);
     this.applyToStage();
   }
 
   private onPointerDown(e: PointerEvent): void {
-    // Do not hijack taps on overlay buttons
     const target = e.target as HTMLElement | null;
     if (target?.closest('button')) return;
 
@@ -147,8 +158,9 @@ export class MapViewportController {
       const rect = svg.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
 
-      const worldPerPxX = BASE_W / this.zoom / rect.width;
-      const worldPerPxY = BASE_H / this.zoom / rect.height;
+      const { baseW, baseH } = this.getBaseDims();
+      const worldPerPxX = baseW / this.zoom / rect.width;
+      const worldPerPxY = baseH / this.zoom / rect.height;
       this.cx -= dxPx * worldPerPxX;
       this.cy -= dyPx * worldPerPxY;
       if (Math.hypot(dxPx, dyPx) > 2.5) {
