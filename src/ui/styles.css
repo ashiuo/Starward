@@ -381,6 +381,10 @@ h3 {
   display: none;
 }
 
+.app-shell[data-ui-mode="contextual"] .important-banner-slot {
+  right: calc(min(350px, 42vw) + 22px + env(safe-area-inset-right, 0px));
+}
+
 .important-banner {
   pointer-events: auto;
   width: min(100%, 760px);
@@ -406,6 +410,7 @@ h3 {
 .banner-actions {
   display: flex;
   gap: 6px;
+  flex-shrink: 0;
 }
 
 .banner-btn {
@@ -670,6 +675,9 @@ button:disabled {
   min-height: 38px;
   padding: 6px 10px;
   font-size: 0.84rem;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.25;
 }
 
 .cap-strip {
@@ -1157,8 +1165,14 @@ button:disabled {
   justify-content: space-between;
   align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
   padding: 9px 0;
   border-top: 1px solid rgba(112, 168, 232, 0.16);
+}
+
+.row-item > :first-child {
+  min-width: 0;
+  flex: 1 1 200px;
 }
 
 .row-item:first-child {
@@ -1501,6 +1515,7 @@ button:disabled {
   z-index: var(--z-gate);
   display: grid;
   place-items: center;
+  overflow-y: auto;
   padding:
     calc(20px + env(safe-area-inset-top, 0px))
     calc(20px + env(safe-area-inset-right, 0px))
@@ -1642,24 +1657,14 @@ button:disabled {
 /* ==========================================================================
    RESPONSIVE ADAPTATION (SMALL & LARGE MOBILE LANDSCAPE, TABLETS, DESKTOP)
    ========================================================================== */
-@media (pointer: coarse) {
-  .hud-menu-btn,
-  .hud-alert-btn,
-  .map-edge-btn,
-  .overlay-back-btn,
-  .popup-close,
-  .nav-tile,
-  .drawer-actions button {
-    min-height: 44px;
-  }
-}
-
 @media (max-width: 960px) {
   .hud-bar {
     gap: 5px;
     padding: 3px 6px;
   }
-  .hud-telemetry {
+  .hud-left,
+  .hud-telemetry,
+  .hud-right {
     gap: 5px;
   }
   .hud-stat,
@@ -1671,7 +1676,7 @@ button:disabled {
     display: none;
   }
   .hud-loc-sub {
-    max-width: 118px;
+    max-width: 112px;
   }
   .popup-split,
   .node-hero,
@@ -1684,9 +1689,20 @@ button:disabled {
   }
 }
 
+@media (max-width: 860px) {
+  .hud-clock-btn {
+    display: none;
+  }
+  .hud-loc-sub {
+    max-width: 88px;
+  }
+}
+
 @media (max-height: 500px) {
   .hud-bar {
     top: max(4px, env(safe-area-inset-top, 0px));
+    left: max(6px, env(safe-area-inset-left, 0px));
+    right: max(6px, env(safe-area-inset-right, 0px));
     min-height: 36px;
     padding: 2px 6px;
   }
@@ -1720,25 +1736,27 @@ button:disabled {
     top: calc(max(4px, env(safe-area-inset-top, 0px)) + 40px);
   }
   .map-bottom-left {
+    left: max(8px, env(safe-area-inset-left, 0px));
     bottom: max(5px, env(safe-area-inset-bottom, 0px));
-    max-width: calc(100dvw - 140px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+    max-width: calc(100dvw - 156px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
   }
   .map-action-strip {
     padding: 3px 5px;
     gap: 4px;
   }
   .map-edge-btn {
-    min-height: 32px;
-    padding: 3px 8px;
+    min-height: 34px;
+    padding: 4px 8px;
     font-size: 0.74rem;
   }
   .map-zoom-controls {
+    right: max(8px, env(safe-area-inset-right, 0px));
     bottom: max(5px, env(safe-area-inset-bottom, 0px));
     padding: 3px;
   }
   .map-zoom-controls button {
-    min-height: 30px;
-    min-width: 30px;
+    min-height: 32px;
+    min-width: 32px;
     padding: 2px 7px;
     font-size: 0.76rem;
   }
@@ -1747,21 +1765,86 @@ button:disabled {
   }
   .context-sheet {
     top: calc(max(4px, env(safe-area-inset-top, 0px)) + 40px);
-    bottom: calc(max(5px, env(safe-area-inset-bottom, 0px)) + 42px);
+    right: max(8px, env(safe-area-inset-right, 0px));
+    bottom: calc(max(5px, env(safe-area-inset-bottom, 0px)) + 44px);
     width: min(315px, 44vw);
     padding: 10px 12px;
+  }
+  .app-shell[data-ui-mode="contextual"] .important-banner-slot {
+    right: calc(min(315px, 44vw) + 18px + env(safe-area-inset-right, 0px));
   }
   .popup-panel {
     padding: 12px 14px;
   }
 }
 
-@media (max-width: 680px) {
-  .hud-clock-btn {
+@media (max-width: 720px) {
+  .hud-bar {
+    left: max(6px, env(safe-area-inset-left, 0px));
+    right: max(6px, env(safe-area-inset-right, 0px));
+    gap: 4px;
+    padding: 2px 5px;
+  }
+  .hud-left,
+  .hud-telemetry,
+  .hud-right {
+    gap: 4px;
+  }
+  .hud-hide-xs {
     display: none;
   }
+  .hud-loc-btn {
+    padding: 2px 6px 2px 4px;
+    gap: 4px;
+  }
+  .hud-loc-sub {
+    max-width: 68px;
+  }
+  .hud-stat,
+  .hud-stat-btn {
+    padding: 2px 5px;
+    gap: 4px;
+  }
+  .speed-btn {
+    min-width: 22px;
+    padding: 2px 3px;
+    font-size: 0.68rem;
+  }
+  .hud-alert-btn,
+  .hud-menu-btn {
+    padding: 2px 8px;
+    gap: 4px;
+  }
   .context-sheet {
-    width: min(300px, 52vw);
+    width: min(286px, 44vw);
+  }
+  .app-shell[data-ui-mode="contextual"] .important-banner-slot {
+    right: calc(min(286px, 44vw) + 16px + env(safe-area-inset-right, 0px));
+  }
+  .transfer-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (pointer: coarse) {
+  .hud-alert-btn,
+  .hud-menu-btn {
+    min-height: 36px;
+  }
+  .map-edge-btn,
+  .map-zoom-controls button,
+  .drawer-close,
+  .overlay-back-btn,
+  .popup-close,
+  .nav-tile,
+  .drawer-actions button,
+  .banner-btn {
+    min-height: 42px;
+  }
+  .arrow-expand-btn,
+  .slider-arrow-btn {
+    min-height: 38px;
+    min-width: 38px;
   }
 }
 

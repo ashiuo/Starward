@@ -130,16 +130,22 @@ export class UIStateController {
     return false;
   }
 
-  openNavMenu(): PrimaryInterfaceState {
+  openNavMenu(gameState?: GameState): PrimaryInterfaceState {
+    if (this.isCriticalLocked(gameState)) {
+      return this.active;
+    }
     if (this.active.kind === 'navMenu') {
-      return this.closeToMap();
+      return this.closeToMap(gameState);
     }
     this.backStack = [];
     this.active = { kind: 'navMenu' };
     return this.active;
   }
 
-  selectContext(selection: Exclude<ContextSelection, null>): PrimaryInterfaceState {
+  selectContext(selection: Exclude<ContextSelection, null>, gameState?: GameState): PrimaryInterfaceState {
+    if (this.isCriticalLocked(gameState)) {
+      return this.active;
+    }
     // Selecting a map entity closes any open management popup or navMenu cleanly
     this.backStack = [];
     this.active = { kind: 'contextual', selection: { ...selection } };

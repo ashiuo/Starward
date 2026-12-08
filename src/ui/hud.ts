@@ -71,13 +71,13 @@ export function renderHudBar(
       </div>
 
       <button type="button" class="hud-stat-btn" data-action="open-popup" data-popup="ship" data-tab="facilities" title="Ship Hull &amp; Warp Readiness">
-        <span class="hud-stat-label">HULL·WRP</span>
+        <span class="hud-stat-label">HULL<span class="hud-hide-xs">·WRP</span></span>
         <span class="hud-stat-val num" data-bind="hull-warp">${Math.round(state.ship.hullHp)}/${state.ship.hullMax} · ${Math.floor(state.warpCharge)}%</span>
       </button>
 
       <button type="button" class="hud-stat-btn" data-action="open-popup" data-popup="ship" data-tab="power" title="Ship Power Network">
         <span class="hud-stat-label">PWR</span>
-        <span class="hud-stat-val num" style="color:${powerColor}" data-bind="power-readout">${powerSnap.deliveredMw}/${powerSnap.reactorEffectiveMw} MW · ${Math.round(powerSnap.reserveCurrent)}s</span>
+        <span class="hud-stat-val num" style="color:${powerColor}" data-bind="power-readout"><span data-bind="power-mw">${powerSnap.deliveredMw}/${powerSnap.reactorEffectiveMw} MW</span><span class="hud-hide-xs" data-bind="power-res"> · ${Math.round(powerSnap.reserveCurrent)}s</span></span>
       </button>
     </div>
 

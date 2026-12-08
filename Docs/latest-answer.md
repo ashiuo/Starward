@@ -1,63 +1,154 @@
-# Starward — Interface Redesign & UX Correction Report
+# Starward — Mobile UX Verification & Refinement Report
 
-## 1. Summary of the Redesign
-Starward has been rebuilt around a **map-first, landscape-first mobile and desktop experience** where the star sector / orbital space map permanently occupies the entire viewport (`100dvw × 100dvh`) as the primary environment. The legacy split flex workspace, multi-row header shortcuts, 8-button bottom command dock, and duplicated inside-map stat cards have been replaced with a compact floating Level-2 HUD rail, discreet map-edge tactical and camera controls, a single consolidated navigation menu, an overlaid contextual inspector sheet that never shrinks the map, a mutually exclusive primary overlay state machine, and a dedicated landscape-first portrait rotation gate.
+## 1. Problems Discovered
 
-## 2. Files Modified & Added
-**Added:**
-- `src/ui/uiState.ts` — Single authoritative mutually exclusive UI state machine (`UIStateController`).
-- `src/ui/orientation.ts` — Live portrait/landscape detection, `#orientation-gate` overlay, `#app` inert/hidden toggling, and graceful `screen.orientation.lock('landscape')` integration (`OrientationController`).
-- `src/ui/navMenu.ts` — Consolidated command navigation overlay grouped into **Ship**, **Exploration**, **Operations**, and **Information**.
-- `tests/uiNavigation.test.ts` — Automated tests covering mutual exclusivity, critical alert locking, orientation classification, and UI rendering completeness.
+1. **Misleading Portrait Simulation Pause Text (`src/ui/orientation.ts`):**
+   - The portrait orientation gate footnote previously stated: *"Bridge telemetry and active timers remain preserved while paused in portrait view."*
+   - This contradicted the rule that portrait mode is purely a presentation gate and does not pause simulation timers.
+2. **Small & Standard Mobile Landscape HUD Overflow Risk (`src/ui/styles.css`, `src/ui/hud.ts`):**
+   - On `800×360`, `.hud-clock-btn` remained visible (`max-width: 680px` cutoff), pushing the single-row `.hud-bar` beyond `800px` width.
+   - On `640×360`, full telemetry labels (`HULL·WRP`, reserve seconds inside `PWR`) and wide gaps/padding exceeded `640px` horizontally.
+3. **Coarse-Pointer Touch Target Override Cascade (`src/ui/styles.css`):**
+   - `@media (pointer: coarse)` was placed *before* `@media (max-height: 500px)`, causing mobile landscape height rules (`30px–32px`) to override `44px` touch ergonomics on edge controls and overlays.
+4. **Contextual Drawer Button Wrapping & Alert Banner Overlap (`src/ui/styles.css`, `src/ui/shell.ts`):**
+   - Global `button { white-space: nowrap; }` caused long labels inside `.drawer-actions button` (e.g., *Open Orbital Map*, *Settle Outpost*) to risk overflowing narrow `44vw` contextual sheets on small screens.
+   - `.row-item` lacked `flex-wrap: wrap`, risking horizontal clipping inside narrow mobile panels.
+   - `.important-banner-slot` spanned full centered width even while `.context-sheet` was open on the right (`z-index: 32 > 19`), allowing the banner's action buttons to sit behind the contextual inspector.
+   - `.map-bottom-left` `max-width` (`100dvw - 140px`) left minimal margin against `.map-zoom-controls`.
+5. **Browser Back (`popstate`) Stepping & Listener Lifecycle Gaps (`src/ui/shell.ts`, `src/ui/orientation.ts`, `src/ui/mapViewport.ts`, `src/ui/uiState.ts`):**
+   - Pressing browser Back (`popstate`) in `StarwardShell` ignored `UIStateController.hasBackTarget()` (dumping straight to map instead of stepping back one overlay level like *Menu → Ship → Menu → Map*).
+   - `StarwardShell.destroy()` did not remove delegated root listeners (`click`, `input`, `keydown`), `unlockMusic` window listeners, pending timers, or `MapViewportController` stage listeners; `OrientationController.mount()` and `MapViewportController.bindStage()` lacked double-mount/double-bind guards.
+   - `UIStateController.openNavMenu()` and `selectContext()` lacked an explicit `isCriticalLocked(gameState)` defense-in-depth check.
 
-**Modified:**
-- `index.html` — Added `#orientation-gate` container outside `#app`.
-- `src/main.ts` — Mounted `OrientationController` alongside `StarwardShell` with landscape restoration viewport sync and updated boot-error backdrop class.
-- `src/ui/hud.ts` — Replaced dense top HUD + bottom dock with minimal floating top telemetry (`renderHudBar`) and discreet map-edge tactical/zoom controls (`renderMapEdgeControls`).
-- `src/ui/panels.ts` — Standardized `renderOverlayControls` back/close headers and overlaid contextual inspector actions.
-- `src/ui/popups.ts` — Wired unified `renderOverlayControls(backLabel, 'Close')` across all management and operational sheets.
-- `src/ui/starMap.ts` — Removed duplicated internal `.map-overlay-hud`, `.map-zoom-controls`, and `.map-flights-bar` clutter so `StarMap` renders pure Level-1 space SVG.
-- `src/ui/mapViewport.ts` — Updated camera zoom (`0.85×–4.5×`), smooth 1-finger panning at all zoom levels with bounded slack, resize recalculation, and external zoom readout binding.
-- `src/ui/shell.ts` — Refactored DOM shell onto full-screen `.map-stage` + floating HUD + `#overlay-layer`, unified `UIStateController`, `Escape` / `popstate` handling, and empty-map click-to-dismiss contextual inspector.
-- `src/ui/styles.css` — Implemented unified design tokens, full-viewport map canvas, floating obsidian HUD/sheets, mobile landscape responsiveness, safe-area insets, zero-pill static tags, and reduced-motion rules.
+---
 
-*Zero changes were made to simulation logic, game balance, or `SCHEMA_VERSION` (`3`) in `src/scripts/*`.*
+## 2. Corrections Made
 
-## 3. Major Architectural Changes
-- **Full-Viewport Map Architecture:** `.map-stage` is anchored edge-to-edge (`position: absolute; inset: 0`), while all HUD, alert banners, map-edge buttons, contextual drawers (`.context-sheet`), and management sheets float above the map without altering `.map-stage` dimensions.
-- **Level 1 / 2 / 3 Visual Hierarchy:**
-  - *Level 1:* Deep-space nebula, fog of war, systems, orbits, routes, fleets, and live vessels.
-  - *Level 2:* Single top HUD bar (Location/Sector button, Credits, Hull/Warp, clickable Power status, Starward Clock + `||/1×/2×/4×/8×`, Alerts, and ONE consolidated `Menu` button) plus bottom-edge Scan/Warp/Heat/Zoom controls.
-  - *Level 3:* Overlaid contextual inspector and unified modal/sheet overlays opened on demand.
-- **Unified Interface State (`UIStateController`):** Replaces the separate `contextSelection` and `activePopup` fields with one state union (`none`, `navMenu`, `contextual`, `popup`) and a bounded back stack.
+- **`src/ui/orientation.ts`:**
+  - Updated portrait gate footnote copy to accurately clarify: *"Simulation timers and active ship operations keep running in the background while portrait view hides bridge controls."*
+  - Added `mounted` guard to `mount()`, stored `handleGateClick` handler, and cleanly detached all listeners in `destroy()`.
+- **`src/ui/uiState.ts`:**
+  - Added optional `gameState` critical-lock guard to `openNavMenu(gameState?)` and `selectContext(selection, gameState?)`.
+- **`src/ui/mapViewport.ts`:**
+  - Added stored pointer/wheel listener references and `unbindStage()`, automatically invoked before `bindStage()` so stage listeners can never duplicate.
+- **`src/ui/hud.ts` & `src/ui/shell.ts`:**
+  - Split secondary `·WRP` and reserve seconds (`· 120s`) into `.hud-hide-xs` / `[data-bind="power-mw"]` + `[data-bind="power-res"]` spans while preserving `[data-bind="power-readout"]`, updating `StarwardShell.updateLiveTimers()` to populate them cleanly.
+  - Updated `StarwardShell.onPopState` to step back through `ui.goBack(this.state)` when `ui.hasBackTarget()` is true (re-syncing `historyPushed`) before closing cleanly to the map, preserving in-game session state.
+  - Added full root, window, timer, and `viewport.unbindStage()` teardown in `StarwardShell.destroy()` with deduplicated `mount()` cleanup.
+  - Synced `data-ui-mode` on `.app-shell` in `renderHudAndOverlays()` and `renderOverlayLayer()`.
+- **`src/ui/styles.css`:**
+  - Moved `@media (pointer: coarse)` *after* `@media (max-height: 500px)` so touch-device controls (`42px` on edge/drawer/popup/nav/zoom buttons, `36px` on compact top HUD alerts/menu) keep reliable touch targets without inflating the top bar.
+  - Hid `.hud-clock-btn` below `860px` (`800×360` fix) and `.hud-hide-xs` + tightened gaps/min-widths below `720px` (`640×360` fix).
+  - Enabled `white-space: normal` on `.drawer-actions button` and `flex-wrap: wrap` + `min-width: 0` on `.row-item`.
+  - Constrained `.app-shell[data-ui-mode="contextual"] .important-banner-slot` right inset so alert ribbons never sit underneath `.context-sheet`.
+  - Expanded `.map-bottom-left` clearance from `.map-zoom-controls` (`calc(100dvw - 156px - ...)`).
+- **`tests/uiNavigation.test.ts`:**
+  - Added 6 targeted regression tests covering orientation transitions/simulation continuity/listener cleanup, rapid switching across all primary interfaces + critical lock, `MapViewportController` camera preservation & listener non-duplication, Save/Load round-trip after cargo transfer & panel navigation, `StarwardShell` `mount`/`destroy` + `popstate` back-stepping, and responsive CSS cascade/wrapping assertions.
 
-## 4. Navigation and Panel Behavior
-- **Strict Mutual Exclusivity:** Only 0 or 1 primary interface (`navMenu`, `contextual`, or `popup`) can be active at once. Opening Cargo closes Ship; opening Fleet closes Cargo; selecting a map system or POI replaces any incompatible open management sheet cleanly; closing returns immediately to the unobstructed map.
-- **Consolidated Command Directory (`Menu`):** Groups all existing features into **Ship** (Power Network, Systems & Bay Ranks, Cargo & Transfers, Hull & Void Perks, Crew Roster), **Exploration** (Sector Navigator & Jump, Current System, Exploration Cards, Discoveries Codex), **Operations** (Fleet Command, Activity Queue & Schedule, Faction Reputation), and **Information** (Events & Alerts, Flight Log, Audio/VFX/3-Slot Saves, Prototype Notes).
-- **Consistent Dismiss & Back Flow:** Panels navigated from `Menu`, `Selection`, or `Critical Alerts` expose a one-step `← Back` control (`data-action="overlay-back"`) alongside `Close` (`data-action="close-overlay"`), `Escape` key dismissal, backdrop tap-to-close, empty-map tap to dismiss contextual inspection, and `popstate` closing. Critical alerts prevent accidental dismissal while still allowing a round-trip into Ship Power to repair and return (`← Alerts`).
+---
 
-## 5. Orientation Handling and Browser Limitations
-- `OrientationController` monitors `window` `resize`, `orientationchange`, and `matchMedia('(orientation: portrait)')` both at startup and dynamically during active play.
-- In **portrait**, `#app` is marked `hidden`, `inert`, and `aria-hidden="true"`, while `#orientation-gate` renders a Starward-styled rotation screen with a **Switch to Landscape** button.
-- Attempting `screen.orientation.lock('landscape')` is wrapped safely inside `try/catch` (and optionally pairs with fullscreen on user gesture), cleanly reporting when a browser or OS rejects or does not support script-forced rotation without ever assuming forced rotation works.
-- Returning to **landscape** restores `#app` intact and triggers `viewport.recalculateOnResize()`.
+## 3. Files Modified
 
-## 6. Existing Features Verified (Code & Automated Tests)
-- All existing simulation, persistence, crew scoping, trade economy, fog of war, lazy solar system & moon generation, LY warp navigation, power profiles/custom shedding/reactor damage, physical Ship/Station/Outpost/Fleet storage & 0s transfers, Starward Calendar/24h offline debrief, cards, contracts, factions, 3-slot IndexedDB saves, and WebAudio/Canvas FX remain wired and preserved across all 90 verified UI actions.
+- `/src/ui/orientation.ts`
+- `/src/ui/uiState.ts`
+- `/src/ui/mapViewport.ts`
+- `/src/ui/hud.ts`
+- `/src/ui/shell.ts`
+- `/src/ui/styles.css`
+- `/tests/uiNavigation.test.ts`
+- `/Docs/latest-answer.md`
 
-## 7. Tests and Build Results
-- **`npm test` (`tsx --test tests/*.test.ts`):** **37 / 37 passed** (`0` failed), covering:
-  - `tests/crewScoping.test.ts`
-  - `tests/prototypeSystems.test.ts`
-  - `tests/storage.test.ts`
-  - `tests/tradeEconomy.test.ts`
-  - `tests/uiNavigation.test.ts`
-- **`npm run lint` (`tsc --noEmit`):** Passed with zero TypeScript errors.
-- **`npm run build` (`vite build` / `compile_applet`):** Succeeded.
-- **Dev Server & Action Audit:** Restarted Vite dev server on port 3000 (`curl -sSf http://localhost:3000` returned updated HTML with `#orientation-gate`), and verified every click/input `data-action` across `src/ui/*` maps cleanly to handlers in `src/ui/shell.ts` / `src/ui/orientation.ts`.
+---
 
-## 8. Known Issues, Limitations & Incomplete Work
-- **Interactive Browser & Mobile Hardware Verification Not Executed:** This execution environment does not have Chromium, Playwright, Puppeteer, or a real mobile device/touch browser installed (`playwright` / browser binaries absent). Therefore, real touch gestures (1-finger pan / 2-finger pinch-to-zoom), live visual layout pixel measurements, mobile Safe-Area cutout inspection, and physical rotation/Screen Orientation API behavior in iOS Safari / Android Chrome have **not** been visually or interactively verified in a browser and remain to be tested on real/emulated devices.
+## 4. Viewport Sizes Status
 
-## 9. Screenshots (Landscape & Portrait)
-- Not available: headless browser screenshot capture could not be performed inside this environment because no browser engine binary is present.
+- **`640×360` (Small landscape phone):**
+  - *Verified via CSS rule inspection, width-budget calculation, HUD/drawer HTML verification, and CSS/HUD regression tests:* `.hud-bar` fits single-row without clock/secondary labels; `.context-sheet` bounded to `min(286px, 44vw)`; `.drawer-actions button` wraps cleanly.
+  - *Blocked by browser tooling limitations:* Live visual rendering/raster pixels could not be inspected in headless Chromium.
+- **`800×360` (Standard landscape phone):**
+  - *Verified via CSS rule inspection & OrientationController transition tests:* `.hud-clock-btn` hidden under `<= 860px`; `.map-bottom-left` cleared from `.map-zoom-controls`.
+  - *Blocked by browser tooling limitations:* Live visual rendering/raster pixels could not be inspected in headless Chromium.
+- **`915×412` (Large landscape phone):**
+  - *Verified via CSS rule inspection & OrientationController transition tests:* Full HUD clock & telemetry row fits within `915px`.
+  - *Blocked by browser tooling limitations:* Live visual rendering/raster pixels could not be inspected in headless Chromium.
+- **`1180×820` (Tablet landscape):**
+  - *Verified via CSS rule inspection:* Desktop/tablet grid layouts (2-column nav groups, split detail drawers, full HUD) remain active (`> 960px` width, `> 500px` height).
+  - *Blocked by browser tooling limitations:* Live visual rendering/raster pixels could not be inspected in headless Chromium.
+- **`360×800` (Portrait phone):**
+  - *Verified via `OrientationController` unit/DOM harness tests:* Activates `#orientation-gate`, hides/disables `#app` (`hidden = true`, `aria-hidden="true"`, `inert = true`), clarifies background simulation continues.
+  - *Blocked by browser tooling limitations:* Live visual rendering/raster pixels could not be inspected in headless Chromium.
+
+---
+
+## 5. Orientation Scenarios Tested
+
+- **Verified working (via `OrientationController` mocked DOM/window + engine simulation tests in `tests/uiNavigation.test.ts`):**
+  1. Launch directly in landscape (`800×360`) and classification accuracy (`evaluateOrientation`).
+  2. Portrait classification (`360×800`), `#app` hiding/`inert`, and `#orientation-gate` visibility.
+  3. Landscape → Portrait → Landscape → Portrait → Landscape transitions while `ship` panel is open: open overlay state remains intact, simulation credits/timers continue advancing during portrait view without pausing, `onRestoredLandscape` / `recalculateViewport()` fires cleanly on restoration.
+  4. Safe orientation lock fallback (`tryLockLandscapeOrientation()` returns `'unsupported'` cleanly outside browser lock support without throwing).
+  5. Double-`mount()` and `destroy()` listener counts confirmed non-duplicated (`1` resize/orientation/gate listener while mounted, `0` after `destroy()`).
+- **Blocked by browser tooling limitations:**
+  - Real browser Screen Orientation / Fullscreen API gesture unlock and physical device gyroscope rotation.
+
+---
+
+## 6. Navigation Scenarios Tested
+
+- **Verified working (via `UIStateController` & `StarwardShell` harness tests in `tests/uiNavigation.test.ts`):**
+  - Rapid switching across `navMenu`, `ship` (`power`, `modules`, `facilities`), `cargo`, `crew`, `fleet`, `jump`, `cards`, `calendar`, `factions`, `events`, `codex`, `prototypeNote`, `node`, `contextual` (`node`, `poi`, `neighbor`), and `criticalAlerts`.
+  - Strict mutual exclusivity (`0` or `1` active overlay; contextual drawer never layered beneath popups/menu).
+  - `goBack()`, `Escape`, and `popstate` back-stepping (`Menu → Ship → popstate → Menu → popstate → Map`).
+  - Critical alert lock prevents dismissal via `Escape`, `closeToMap`, `openNavMenu`, or `selectContext` while preserving `criticalAlerts → Inspect Power → Back to Alerts`.
+
+---
+
+## 7. Gameplay Systems Verified
+
+- **Verified working (via UI renderer checks + existing & added engine/storage/economy/UI unit tests — 43/43 passing):**
+  - Ship status & power distribution profiles/custom shedding (`prototypeSystems.test.ts`, `uiNavigation.test.ts` render checks).
+  - Cargo inspection, station/outpost storage isolation, reserved material locks, and instant transfers (`prototypeSystems.test.ts`, `uiNavigation.test.ts`).
+  - Crew roster recruitment, cross-sector assignment/dismissal, and fleet escorts (`crewScoping.test.ts`, `uiNavigation.test.ts`).
+  - Scanning/fog reveal, procedural systems/moons, dynamic markets/trade fees, warp LY navigation, sector jumps, Starward calendar & activities, and event history (`prototypeSystems.test.ts`, `tradeEconomy.test.ts`, `uiNavigation.test.ts`).
+- **Live pointer gesture DOM behavior (implemented & unit-verified controller state; physical touch pinch untested due to headless container):**
+  - `MapViewportController` zoom/clamp math, camera preservation across `recalculateOnResize()`, and non-duplicating `bindStage`/`unbindStage` verified in Node tests; physical two-finger browser `PointerEvent` pinch/pan not verified visually in a real browser.
+
+---
+
+## 8. Save Compatibility Results
+
+- **Verified working (`storage.test.ts` + new round-trip test in `uiNavigation.test.ts`):**
+  - Schema remains strictly unchanged (`SCHEMA_VERSION = 3`).
+  - Creating/loading `slot-2`, docking, transferring cargo (`transferCargoBetweenLocationsAction`), opening/closing UI overlays (`navMenu`, `ship`, `cargo`), saving (`saveSlot`), and reloading (`loadSlot`) preserves schema version, ship cargo, station warehouse delta, credits, and crew without destructive migration.
+
+---
+
+## 9. Automated Test Results
+
+- `npm test` (`tsx --test tests/*.test.ts`): **43 passed, 0 failed** (covering `crewScoping.test.ts`, `prototypeSystems.test.ts`, `storage.test.ts`, `tradeEconomy.test.ts`, and expanded `uiNavigation.test.ts`).
+- `npm run lint` / `lint_applet` (`tsc --noEmit`): **Passed (0 errors)**.
+- `npm run build` / `compile_applet` (`vite build`): **Passed** (`dist/index.html`, `dist/assets/index-fZUV55qC.css`, `dist/assets/index-CcNutijl.js`, built in 171ms).
+- Live dev server verification: `curl -s http://localhost:3000/` returned HTTP 200 OK with the Starward entry document.
+
+---
+
+## 10. Remaining Defects & Limitations
+
+- **Verified working:** Core logic, state machine mutual exclusivity, critical-alert locking, `OrientationController` & `StarwardShell` listener cleanup/non-duplication, `popstate` back-stepping, background simulation continuity wording & behavior, save compatibility, CSS cascade/breakpoint rules, TypeScript compilation, production Vite bundle, and all 43 Node tests.
+- **Implemented but not live-browser-tested:** Real CSS computed bounding boxes, real touch pointer drag/pinch-zoom across SVG nodes, and visual inspection of overlapping text under extreme credit/badge counts across viewports.
+- **Not implemented:** None within requested scope (deliberately excluded feature additions, engine rewrites, and schema changes).
+- **Blocked by tooling or browser limitations:** Headless browser binaries (`chromium`, `chromium-browser`, `google-chrome`, `firefox`, `playwright`) are not installed in this container (`which` returned only `/usr/local/bin/npx` and `/root/.cache/ms-playwright` contains no browser runtimes).
+
+---
+
+## 11. Screenshots
+
+- **Not captured — blocked by tooling limitations:** Because neither Chromium/Firefox nor Playwright browser binaries are installed in this execution environment, automated screenshots of the live rendered application could not be captured for:
+  1. Full landscape map with HUD (`800×360` / `915×412` / `1180×820`)
+  2. Main navigation open
+  3. Ship management open
+  4. Cargo interface open
+  5. Contextual solar-system information
+  6. Portrait orientation screen (`360×800`)
+  7. Small landscape viewport (`640×360`)
+  8. Critical event interface

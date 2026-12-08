@@ -20,6 +20,16 @@ export class MapViewportController {
   private stageEl: HTMLElement | null = null;
   private zoomReadoutEl: HTMLElement | null = null;
 
+  private readonly onStagePointerDown = (e: PointerEvent) => this.onPointerDown(e);
+  private readonly onStagePointerMove = (e: PointerEvent) => this.onPointerMove(e);
+  private readonly onStagePointerUp = (e: PointerEvent) => this.onPointerUp(e);
+  private readonly onStageWheel = (e: WheelEvent) => {
+    if (!this.stageEl || !this.stageEl.contains(e.target as Node)) return;
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+    this.zoomAroundClientPoint(factor, e.clientX, e.clientY);
+  };
+
   private getBaseDims(): { baseW: number; baseH: number } {
     const svg = this.stageEl?.querySelector<SVGSVGElement>('.map-svg');
     const bw = Number(svg?.dataset.baseW || DEFAULT_BASE_W);
@@ -31,21 +41,27 @@ export class MapViewportController {
   }
 
   bindStage(stageEl: HTMLElement): void {
+    this.unbindStage();
     this.stageEl = stageEl;
-    stageEl.addEventListener('pointerdown', (e) => this.onPointerDown(e));
-    stageEl.addEventListener('pointermove', (e) => this.onPointerMove(e));
-    stageEl.addEventListener('pointerup', (e) => this.onPointerUp(e));
-    stageEl.addEventListener('pointercancel', (e) => this.onPointerUp(e));
-    stageEl.addEventListener(
-      'wheel',
-      (e) => {
-        if (!stageEl.contains(e.target as Node)) return;
-        e.preventDefault();
-        const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
-        this.zoomAroundClientPoint(factor, e.clientX, e.clientY);
-      },
-      { passive: false },
-    );
+    stageEl.addEventListener('pointerdown', this.onStagePointerDown);
+    stageEl.addEventListener('pointermove', this.onStagePointerMove);
+    stageEl.addEventListener('pointerup', this.onStagePointerUp);
+    stageEl.addEventListener('pointercancel', this.onStagePointerUp);
+    stageEl.addEventListener('wheel', this.onStageWheel, { passive: false });
+  }
+
+  unbindStage(): void {
+    if (!this.stageEl) return;
+    this.stageEl.removeEventListener('pointerdown', this.onStagePointerDown);
+    this.stageEl.removeEventListener('pointermove', this.onStagePointerMove);
+    this.stageEl.removeEventListener('pointerup', this.onStagePointerUp);
+    this.stageEl.removeEventListener('pointercancel', this.onStagePointerUp);
+    this.stageEl.removeEventListener('wheel', this.onStageWheel);
+    this.pointers.clear();
+    this.pointerStart.clear();
+    this.lastPinchDist = 0;
+    this.dragMoved = false;
+    this.stageEl = null;
   }
 
   setZoomReadoutElement(el: HTMLElement | null): void {

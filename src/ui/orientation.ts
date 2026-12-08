@@ -88,6 +88,7 @@ export class OrientationController {
   private current: OrientationKind = 'landscape';
   private lockMessage = '';
   private mediaQuery: MediaQueryList | null = null;
+  private mounted = false;
   private destroyed = false;
 
   private readonly handleViewportChange = () => {
@@ -98,6 +99,12 @@ export class OrientationController {
     this.sync();
   };
 
+  private readonly handleGateClick = (ev: MouseEvent) => {
+    const btn = (ev.target as HTMLElement | null)?.closest('[data-action="attempt-landscape-lock"]');
+    if (!btn) return;
+    void this.requestLandscapeLockFromGesture();
+  };
+
   constructor(options: OrientationControllerOptions) {
     this.appRoot = options.appRoot;
     this.gateEl = options.gateEl;
@@ -105,14 +112,15 @@ export class OrientationController {
   }
 
   mount(): void {
+    if (this.mounted) {
+      this.sync();
+      return;
+    }
+    this.mounted = true;
+    this.destroyed = false;
     this.renderGateHtml();
 
-    this.gateEl.addEventListener('click', (ev) => {
-      const btn = (ev.target as HTMLElement | null)?.closest('[data-action="attempt-landscape-lock"]');
-      if (!btn) return;
-      void this.requestLandscapeLockFromGesture();
-    });
-
+    this.gateEl.addEventListener('click', this.handleGateClick);
     window.addEventListener('resize', this.handleViewportChange, { passive: true });
     window.addEventListener('orientationchange', this.handleViewportChange, { passive: true });
     if (typeof window.matchMedia === 'function') {
@@ -134,9 +142,12 @@ export class OrientationController {
 
   destroy(): void {
     this.destroyed = true;
+    this.mounted = false;
+    this.gateEl.removeEventListener('click', this.handleGateClick);
     window.removeEventListener('resize', this.handleViewportChange);
     window.removeEventListener('orientationchange', this.handleViewportChange);
     this.mediaQuery?.removeEventListener?.('change', this.handleMediaChange);
+    this.mediaQuery = null;
   }
 
   getCurrentOrientation(): OrientationKind {
@@ -181,7 +192,9 @@ export class OrientationController {
         this.lockMessage = '';
         this.updateGateNote();
         window.requestAnimationFrame(() => {
-          this.onRestoredLandscape?.();
+          if (!this.destroyed) {
+            this.onRestoredLandscape?.();
+          }
         });
       }
     }
@@ -233,7 +246,7 @@ export class OrientationController {
           <button type="button" class="primary" data-action="attempt-landscape-lock">Switch to Landscape</button>
         </div>
         <div class="orientation-footnote">
-          Bridge telemetry and active timers remain preserved while paused in portrait view.
+          Simulation timers and active ship operations keep running in the background while portrait view hides bridge controls.
         </div>
       </div>
     `;

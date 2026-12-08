@@ -110,6 +110,7 @@ export class StarwardShell {
   private viewport = new MapViewportController();
   private historyPushed = false;
 
+  private appShellEl!: HTMLElement;
   private hudEl!: HTMLElement;
   private bannerEl!: HTMLElement;
   private mapEl!: HTMLElement;
@@ -117,6 +118,22 @@ export class StarwardShell {
   private overlayLayerEl!: HTMLElement;
   private warpBannerEl!: HTMLElement;
   private toastEl!: HTMLElement;
+  private mountedRoot: HTMLElement | null = null;
+
+  private readonly onRootClick = (ev: MouseEvent) => this.handleClick(ev);
+  private readonly onRootInput = (ev: Event) => this.handleInput(ev);
+  private readonly onRootKeyDown = (ev: KeyboardEvent) => {
+    if (ev.key === 'Enter' || ev.key === ' ') {
+      const target = (ev.target as HTMLElement | null)?.closest('[data-action]') as HTMLElement | null;
+      if (target && target.tagName !== 'BUTTON') {
+        ev.preventDefault();
+        target.click();
+      }
+    }
+  };
+  private readonly onUnlockMusic = () => {
+    musicSynth.unlockAndStart();
+  };
 
   private readonly onWindowKeyDown = (ev: KeyboardEvent) => {
     if (ev.key === 'Escape') {
@@ -139,7 +156,12 @@ export class StarwardShell {
         this.showToast('Acknowledge critical alerts to resume command.');
         return;
       }
-      this.ui.closeToMap(this.state);
+      if (this.ui.hasBackTarget()) {
+        this.ui.goBack(this.state);
+        this.syncOverlayHistoryState();
+      } else {
+        this.ui.closeToMap(this.state);
+      }
       this.renderHudAndOverlays();
     }
   };
@@ -149,8 +171,11 @@ export class StarwardShell {
   }
 
   mount(root: HTMLElement): void {
+    this.destroy();
+    this.mountedRoot = root;
+
     root.innerHTML = `
-      <div class="app-shell">
+      <div class="app-shell" data-ui-mode="none">
         <main class="map-stage" id="map-stage" aria-label="Star Sector Map"></main>
         <header class="hud-bar" id="hud-bar"></header>
         <div class="important-banner-slot" id="important-banner" hidden></div>
@@ -161,6 +186,7 @@ export class StarwardShell {
       <div id="toast" hidden role="status" aria-live="polite"></div>
     `;
 
+    this.appShellEl = root.querySelector('.app-shell')!;
     this.hudEl = root.querySelector('#hud-bar')!;
     this.bannerEl = root.querySelector('#important-banner')!;
     this.mapEl = root.querySelector('#map-stage')!;
@@ -174,23 +200,12 @@ export class StarwardShell {
     fx.setVfxEnabled(this.state.vfxEnabled);
     musicSynth.configure(this.state.musicEnabled, this.state.musicTrack, this.state.musicVolume);
 
-    const unlockMusic = () => {
-      musicSynth.unlockAndStart();
-    };
-    window.addEventListener('pointerdown', unlockMusic, { once: true });
-    window.addEventListener('keydown', unlockMusic, { once: true });
+    window.addEventListener('pointerdown', this.onUnlockMusic, { once: true });
+    window.addEventListener('keydown', this.onUnlockMusic, { once: true });
 
-    root.addEventListener('click', (ev) => this.handleClick(ev));
-    root.addEventListener('input', (ev) => this.handleInput(ev));
-    root.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter' || ev.key === ' ') {
-        const target = (ev.target as HTMLElement | null)?.closest('[data-action]') as HTMLElement | null;
-        if (target && target.tagName !== 'BUTTON') {
-          ev.preventDefault();
-          target.click();
-        }
-      }
-    });
+    root.addEventListener('click', this.onRootClick);
+    root.addEventListener('input', this.onRootInput);
+    root.addEventListener('keydown', this.onRootKeyDown);
 
     window.addEventListener('keydown', this.onWindowKeyDown);
     window.addEventListener('popstate', this.onPopState);
@@ -200,6 +215,17 @@ export class StarwardShell {
   }
 
   destroy(): void {
+    window.clearTimeout(this.toastTimer);
+    window.clearTimeout(this.warpBannerTimer);
+    this.viewport.unbindStage();
+    if (this.mountedRoot) {
+      this.mountedRoot.removeEventListener('click', this.onRootClick);
+      this.mountedRoot.removeEventListener('input', this.onRootInput);
+      this.mountedRoot.removeEventListener('keydown', this.onRootKeyDown);
+      this.mountedRoot = null;
+    }
+    window.removeEventListener('pointerdown', this.onUnlockMusic);
+    window.removeEventListener('keydown', this.onUnlockMusic);
     window.removeEventListener('keydown', this.onWindowKeyDown);
     window.removeEventListener('popstate', this.onPopState);
   }
@@ -340,13 +366,19 @@ export class StarwardShell {
     const hullWarpEl = this.hudEl.querySelector('[data-bind="hull-warp"]');
     const clockEl = this.hudEl.querySelector('[data-bind="sim-clock"]');
     const powerEl = this.hudEl.querySelector('[data-bind="power-readout"]');
+    const powerMwEl = this.hudEl.querySelector('[data-bind="power-mw"]');
+    const powerResEl = this.hudEl.querySelector('[data-bind="power-res"]');
 
     if (crEl) crEl.textContent = formatNum(this.state.credits);
     if (ipsEl) ipsEl.textContent = `+${formatNum(passiveCreditsPerSec(this.state))}/s`;
     if (clockEl) clockEl.textContent = formatStarwardClock(this.state.calendar.simTimeMs);
-    if (powerEl) {
+    if (powerMwEl || powerResEl || powerEl) {
       const pSnap = evaluatePowerNetwork(this.state);
-      powerEl.textContent = `${pSnap.deliveredMw}/${pSnap.reactorEffectiveMw} MW · ${Math.round(pSnap.reserveCurrent)}s`;
+      if (powerMwEl) powerMwEl.textContent = `${pSnap.deliveredMw}/${pSnap.reactorEffectiveMw} MW`;
+      if (powerResEl) powerResEl.textContent = ` · ${Math.round(pSnap.reserveCurrent)}s`;
+      if (!powerMwEl && powerEl) {
+        powerEl.textContent = `${pSnap.deliveredMw}/${pSnap.reactorEffectiveMw} MW · ${Math.round(pSnap.reserveCurrent)}s`;
+      }
     }
     if (hullWarpEl) {
       hullWarpEl.textContent = `${Math.round(this.state.ship.hullHp)}/${this.state.ship.hullMax} · ${Math.floor(this.state.warpCharge)}%`;
@@ -421,11 +453,13 @@ export class StarwardShell {
       this.bannerEl.innerHTML = '';
     }
     this.renderOverlayLayer(now);
+    this.appShellEl.dataset.uiMode = this.ui.getActive().kind;
   }
 
   private renderOverlayLayer(now = Date.now()): void {
     const active = this.ui.getActive();
     this.overlayLayerEl.dataset.mode = active.kind;
+    this.appShellEl.dataset.uiMode = active.kind;
 
     if (active.kind === 'none') {
       this.overlayLayerEl.hidden = true;
@@ -640,8 +674,12 @@ export class StarwardShell {
 
     switch (action) {
       case 'toggle-nav-menu': {
+        if (this.ui.isCriticalLocked(this.state)) {
+          this.showToast('Acknowledge critical alerts to resume command.');
+          return;
+        }
         fx.playTone('click', this.state.sfxEnabled);
-        this.ui.openNavMenu();
+        this.ui.openNavMenu(this.state);
         this.syncOverlayHistoryState();
         this.renderAll(now);
         return;
@@ -650,6 +688,7 @@ export class StarwardShell {
       case 'overlay-back': {
         fx.playTone('click', this.state.sfxEnabled);
         this.ui.goBack(this.state);
+        this.syncOverlayHistoryState();
         this.renderAll(now);
         return;
       }
@@ -693,7 +732,7 @@ export class StarwardShell {
       case 'select-node': {
         fx.playTone('click', this.state.sfxEnabled);
         const nodeId = Number(trigger.dataset.node ?? 0);
-        this.ui.selectContext({ kind: 'node', nodeId });
+        this.ui.selectContext({ kind: 'node', nodeId }, this.state);
         this.syncOverlayHistoryState();
         this.renderAll(now);
         return;
@@ -702,7 +741,7 @@ export class StarwardShell {
       case 'select-neighbor': {
         fx.playTone('click', this.state.sfxEnabled);
         const markerId = trigger.dataset.marker ?? '';
-        this.ui.selectContext({ kind: 'neighbor', markerId });
+        this.ui.selectContext({ kind: 'neighbor', markerId }, this.state);
         this.syncOverlayHistoryState();
         this.renderAll(now);
         return;
@@ -712,7 +751,7 @@ export class StarwardShell {
         fx.playTone('click', this.state.sfxEnabled);
         const nodeId = Number(trigger.dataset.node ?? 0);
         const poiId = trigger.dataset.poi ?? '';
-        this.ui.selectContext({ kind: 'poi', nodeId, poiId });
+        this.ui.selectContext({ kind: 'poi', nodeId, poiId }, this.state);
         this.syncOverlayHistoryState();
         this.renderAll(now);
         return;
