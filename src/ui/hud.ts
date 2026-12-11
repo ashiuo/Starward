@@ -5,8 +5,9 @@ import {
   formatDuration,
   formatNum,
   getScannerRangeLy,
-  passiveCreditsPerSec,
+  maxCargoCapacity,
   radarCooldownSec,
+  usedCargoWeight,
 } from '../scripts/state';
 import type { GameState, SimSpeed } from '../scripts/types';
 import type { PrimaryInterfaceState } from './uiState';
@@ -20,7 +21,8 @@ export function renderHudBar(
   activeSystemNodeId: number | null,
   activeInterface: PrimaryInterfaceState = { kind: 'none' },
 ): string {
-  const ips = passiveCreditsPerSec(state);
+  const cargoUsed = usedCargoWeight(state);
+  const cargoMax = maxCargoCapacity(state);
   const curNode = state.sector.nodes.find((n) => n.id === state.currentNodeId) || state.sector.nodes[0];
   const activeSystemNode = activeSystemNodeId !== null ? state.sector.nodes.find((n) => n.id === activeSystemNodeId) : null;
 
@@ -67,12 +69,16 @@ export function renderHudBar(
       <div class="hud-stat">
         <span class="hud-stat-label">CR</span>
         <span class="hud-stat-val sd num" data-bind="cr">${formatNum(state.credits)}</span>
-        <span class="hud-stat-rate num" data-bind="ips">+${formatNum(ips)}/s</span>
       </div>
+
+      <button type="button" class="hud-stat-btn" data-action="open-popup" data-popup="cargo" title="Ship Cargo Hold">
+        <span class="hud-stat-label">HOLD</span>
+        <span class="hud-stat-val num" data-bind="cargo-hold">${cargoUsed}<span class="hud-hide-xs">/${cargoMax}t</span></span>
+      </button>
 
       <button type="button" class="hud-stat-btn" data-action="open-popup" data-popup="ship" data-tab="facilities" title="Ship Hull &amp; Warp Readiness">
         <span class="hud-stat-label">HULL<span class="hud-hide-xs">·WRP</span></span>
-        <span class="hud-stat-val num" data-bind="hull-warp">${Math.round(state.ship.hullHp)}/${state.ship.hullMax} · ${Math.floor(state.warpCharge)}%</span>
+        <span class="hud-stat-val num" data-bind="hull-warp">${Math.round(state.ship.hullHp)}/${state.ship.hullMax}<span class="hud-hide-xs"> · ${Math.floor(state.warpCharge)}%</span></span>
       </button>
 
       <button type="button" class="hud-stat-btn" data-action="open-popup" data-popup="ship" data-tab="power" title="Ship Power Network">
@@ -143,7 +149,6 @@ export function renderMapEdgeControls(
   const remSec = Math.max(0, Math.ceil((state.lastScanTime + cdMs - now) / 1000));
   const scannerPowered = isModulePowered(state, 'scanner');
   const scanReady = scannerPowered && remSec <= 0;
-  const warpReady = state.warpCharge >= 50;
   const scanLabel = activeSystemNodeId !== null ? 'System Sweep' : 'Radar Scan';
   const passivePct = Math.round((state.passiveScanProgress || 0) * 100);
   const scanRangeLy = getScannerRangeLy(state);
@@ -152,7 +157,7 @@ export function renderMapEdgeControls(
     activeSystemNodeId !== null
       ? `<button type="button" class="map-edge-btn accent-outline" data-action="exit-system">← Sector Map</button>
          <button type="button" class="map-edge-btn" data-action="start-sweep-cards" data-node="${activeSystemNodeId}">Patrol Cards</button>`
-      : curNode.entered
+      : curNode.entered && !state.shipTravel
         ? `<button type="button" class="map-edge-btn accent-outline" data-action="enter-system" data-node="${curNode.id}">Enter ${escapeHtml(curNode.name)}</button>`
         : '';
 
@@ -192,9 +197,6 @@ export function renderMapEdgeControls(
         ${navEdgeBtn}
         <button type="button" class="map-edge-btn ${scanReady ? 'primary' : ''}" data-action="radar-scan" data-bind="scan-btn" data-system-label="${scanLabel}" ${scanReady ? '' : 'disabled'}>
           ${!scannerPowered ? `${scanLabel} (No Pwr)` : remSec <= 0 ? scanLabel : `${scanLabel} (${formatDuration(remSec)})`}
-        </button>
-        <button type="button" class="map-edge-btn ${warpReady ? 'void-btn' : ''}" data-action="warp-pulse" data-bind="warp-btn" ${warpReady ? '' : 'disabled'}>
-          Warp (${Math.floor(state.warpCharge)}%)
         </button>
         <button type="button" class="map-edge-btn ${heatOverlay ? 'warn-active' : ''}" data-action="toggle-heat" title="Toggle Market Heat Overlay">
           ${heatOverlay ? 'Heat On' : 'Heat'}

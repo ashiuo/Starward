@@ -43,18 +43,17 @@ export function generateSingleCard(
       const gid = pickMineralForTier(rng, depth, miningLevel, miningPool);
       const def = getGoodDef(gid);
       const qty = Math.max(1, (gid === 'voidium' || gid === 'aetherium' ? 1 : 2) + Math.floor(miningLevel / 2));
-      const cr = Math.round(18 + depth * 12 + rng() * 18);
+      const data = Math.max(2, def.refineData);
       return {
         id,
         family,
         title: `${def.name} Vein`,
         subtitle: `Mineral Strike · ${def.rarity}`,
-        detail: `Clean extraction pocket yielding ${qty}x ${def.name} and ${cr} Credits in refined dust.`,
+        detail: `Clean extraction pocket yielding ${qty}x ${def.name} and +${data} Research Data.`,
         floorRiskPct: 0,
         goodId: gid,
         goodQty: qty,
-        credits: cr,
-        data: Math.max(2, def.refineData),
+        data,
       };
     }
 
@@ -72,7 +71,6 @@ export function generateSingleCard(
       floorRiskPct: 0,
       goodId: gid,
       goodQty: qty,
-      credits: 22 + depth * 10,
       data,
     };
   }
@@ -80,19 +78,17 @@ export function generateSingleCard(
   if (family === 'contact') {
     const typeRoll = rng();
     if (typeRoll < 0.45) {
-      const cr = 45 + depth * 22;
-      const data = 5 + depth * 2;
+      const data = 6 + depth * 2;
       return {
         id,
         family,
         title: 'Free-Trader Relay',
         subtitle: 'Friendly Contact',
-        detail: `Merchant courier pays +${cr} Credits and trades orbital telemetry (+${data} Data).`,
+        detail: `Merchant courier shares spare rations/water and orbital telemetry (+${data} Data).`,
         floorRiskPct: 0,
-        credits: cr,
         data,
         goodId: rng() < 0.5 ? 'rations' : 'water',
-        goodQty: 1,
+        goodQty: 2,
       };
     }
     if (typeRoll < 0.8) {
@@ -105,7 +101,6 @@ export function generateSingleCard(
         subtitle: 'Science Contact',
         detail: `Unlocks encrypted astrogation data (+${data} Data${dm > 0 ? ', +1 Dark Matter' : ''}).`,
         floorRiskPct: 0,
-        credits: 25 + depth * 8,
         data,
         dm,
       };
@@ -115,9 +110,8 @@ export function generateSingleCard(
       family,
       title: 'Refinery Escort Bonus',
       subtitle: 'Guild Contact',
-      detail: 'Guild convoy shares refined Sparklight and Credits for clearing the lane.',
+      detail: 'Guild convoy shares refined Sparklight cargo for clearing the lane.',
       floorRiskPct: 0,
-      credits: 40 + depth * 16,
       goodId: 'sparklight',
       goodQty: 1,
       data: 4 + depth,
@@ -137,7 +131,6 @@ export function generateSingleCard(
       floorRiskPct: INITIAL_PRICES.minFloorRiskPct,
       goodId: pickMineralForTier(rng, depth + 1, miningLevel, miningPool),
       goodQty: 1,
-      credits: 34 + depth * 14,
       data: 7 + depth * 2,
       hullRisk,
       crewHpRisk,
@@ -157,13 +150,12 @@ export function generateSingleCard(
     floorRiskPct: INITIAL_PRICES.minFloorRiskPct + 6,
     goodId: 'ferronium',
     goodQty: 2,
-    credits: 55 + depth * 24,
     data: 6 + depth * 2,
     dm: depth >= 2 && rng() < 0.28 ? 1 : 0,
     hullRisk,
     crewHpRisk: 10 + depth * 2,
     tacticSafeLabel: 'Deter / Outrun (Hardpoints + Traits blunt hit)',
-    tacticBoldLabel: 'Counter-Salvage (Win Credits + Ferronium, risk Hull hit)',
+    tacticBoldLabel: 'Counter-Salvage (Seize Ferronium + Data, risk Hull hit)',
   };
 }
 

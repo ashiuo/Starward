@@ -64,9 +64,11 @@ import {
   createFreshState,
   formatDuration,
   formatNum,
+  getFlagshipSectorPosition,
   getScannerRangeLy,
-  passiveCreditsPerSec,
+  maxCargoCapacity,
   radarCooldownSec,
+  usedCargoWeight,
 } from '../scripts/state';
 import { deleteSlot, listSaveSlots, loadSlot, SAVE_SLOTS, saveSlot, setActiveSlotId } from '../scripts/storage';
 import type {
@@ -109,6 +111,9 @@ export class StarwardShell {
   private lastClick = { x: 0, y: 0 };
   private viewport = new MapViewportController();
   private historyPushed = false;
+  private visualShipPos: { x: number; y: number; headingDeg: number } | null = null;
+  private shipRafId = 0;
+  private lastShipRafMs = 0;
 
   private appShellEl!: HTMLElement;
   private hudEl!: HTMLElement;
@@ -196,7 +201,9 @@ export class StarwardShell {
     this.toastEl = root.querySelector('#toast')!;
 
     this.viewport.bindStage(this.mapEl);
+    this.viewport.setLongPressHandler((ev) => this.handleMapLongPress(ev));
     this.viewport.setZoomReadoutElement(this.mapEdgeEl);
+    this.syncVisualShipFromState(true);
     fx.setVfxEnabled(this.state.vfxEnabled);
     musicSynth.configure(this.state.musicEnabled, this.state.musicTrack, this.state.musicVolume);
 
@@ -212,11 +219,14 @@ export class StarwardShell {
 
     void this.refreshSlotSummaries();
     this.renderAll();
+    this.ensureShipAnimationLoop();
   }
 
   destroy(): void {
+    this.stopShipAnimationLoop();
     window.clearTimeout(this.toastTimer);
     window.clearTimeout(this.warpBannerTimer);
+    this.viewport.setLongPressHandler(null);
     this.viewport.unbindStage();
     if (this.mountedRoot) {
       this.mountedRoot.removeEventListener('click', this.onRootClick);
@@ -360,9 +370,119 @@ export class StarwardShell {
     }
   }
 
+  private isReducedMotion(): boolean {
+    return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  }
+
+  private normalizeAngleDeg(deg: number): number {
+    let a = ((deg + 180) % 360 + 360) % 360 - 180;
+    return a;
+  }
+
+  private lerpAngleDeg(fromDeg: number, toDeg: number, alpha: number): number {
+    const diff = this.normalizeAngleDeg(toDeg - fromDeg);
+    return this.normalizeAngleDeg(fromDeg + diff * alpha);
+  }
+
+  private computeLiveShipTarget(now = Date.now()): { x: number; y: number; headingDeg: number; inTransit: boolean } {
+    const base = getFlagshipSectorPosition(this.state);
+    const travel = this.state.shipTravel;
+    if (!travel || this.state.calendar.speed === 0 || this.state.calendar.pausedByCriticalEvent) {
+      return base;
+    }
+    const simScale = Math.max(0.5, Math.min(4, this.state.calendar.speed));
+    const subTickRealMs = Math.max(0, Math.min(1000, now - (this.state.lastTick || now)));
+    const projectedElapsed = Math.min(travel.durationMs, travel.elapsedMs + subTickRealMs * simScale);
+    const t = Math.max(0, Math.min(1, projectedElapsed / Math.max(1, travel.durationMs)));
+    return {
+      x: travel.fromX + (travel.toX - travel.fromX) * t,
+      y: travel.fromY + (travel.toY - travel.fromY) * t,
+      headingDeg: travel.headingDeg,
+      inTransit: true,
+    };
+  }
+
+  private syncVisualShipFromState(snap = false): void {
+    const target = this.computeLiveShipTarget();
+    if (snap || !this.visualShipPos || this.isReducedMotion()) {
+      this.visualShipPos = { x: target.x, y: target.y, headingDeg: target.headingDeg };
+    }
+    this.applyVisualShipToDom();
+  }
+
+  private applyVisualShipToDom(): void {
+    if (!this.mapEl || this.activeSystemNodeId !== null || !this.visualShipPos) return;
+    const shipEl = this.mapEl.querySelector?.('.flagship-sprite[data-flagship="sector"]') as SVGGElement | null;
+    if (!shipEl) return;
+    const { x, y, headingDeg } = this.visualShipPos;
+    shipEl.setAttribute('transform', `translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${headingDeg.toFixed(1)})`);
+    const trail = this.mapEl.querySelector?.('.ship-flight-trail') as SVGLineElement | null;
+    if (trail) {
+      trail.setAttribute('x2', x.toFixed(1));
+      trail.setAttribute('y2', y.toFixed(1));
+    }
+  }
+
+  private ensureShipAnimationLoop(): void {
+    if (this.shipRafId || !this.mountedRoot) return;
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return;
+    if (this.isReducedMotion()) {
+      this.syncVisualShipFromState(true);
+      return;
+    }
+    const target = this.computeLiveShipTarget();
+    const needsAnim = Boolean(this.state.shipTravel) || Boolean(
+      this.visualShipPos &&
+        (Math.hypot(target.x - this.visualShipPos.x, target.y - this.visualShipPos.y) > 0.35 ||
+          Math.abs(this.normalizeAngleDeg(target.headingDeg - this.visualShipPos.headingDeg)) > 0.6),
+    );
+    if (!needsAnim) return;
+
+    this.lastShipRafMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const tick = (rafNow: number) => {
+      this.shipRafId = 0;
+      if (!this.mountedRoot) return;
+      const dt = Math.min(0.1, Math.max(0.004, (rafNow - this.lastShipRafMs) / 1000));
+      this.lastShipRafMs = rafNow;
+
+      const liveTarget = this.computeLiveShipTarget(Date.now());
+      if (this.isReducedMotion() || !this.visualShipPos) {
+        this.visualShipPos = { x: liveTarget.x, y: liveTarget.y, headingDeg: liveTarget.headingDeg };
+      } else {
+        const posAlpha = 1 - Math.exp(-14 * dt);
+        const rotAlpha = 1 - Math.exp(-10 * dt);
+        this.visualShipPos = {
+          x: this.visualShipPos.x + (liveTarget.x - this.visualShipPos.x) * posAlpha,
+          y: this.visualShipPos.y + (liveTarget.y - this.visualShipPos.y) * posAlpha,
+          headingDeg: this.lerpAngleDeg(this.visualShipPos.headingDeg, liveTarget.headingDeg, rotAlpha),
+        };
+      }
+      this.applyVisualShipToDom();
+
+      const settled =
+        !this.state.shipTravel &&
+        Math.hypot(liveTarget.x - this.visualShipPos.x, liveTarget.y - this.visualShipPos.y) <= 0.35 &&
+        Math.abs(this.normalizeAngleDeg(liveTarget.headingDeg - this.visualShipPos.headingDeg)) <= 0.6;
+      if (settled) {
+        this.visualShipPos = { x: liveTarget.x, y: liveTarget.y, headingDeg: liveTarget.headingDeg };
+        this.applyVisualShipToDom();
+        return;
+      }
+      this.shipRafId = window.requestAnimationFrame(tick);
+    };
+    this.shipRafId = window.requestAnimationFrame(tick);
+  }
+
+  private stopShipAnimationLoop(): void {
+    if (this.shipRafId && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(this.shipRafId);
+    }
+    this.shipRafId = 0;
+  }
+
   updateLiveTimers(now = Date.now()): void {
     const crEl = this.hudEl.querySelector('[data-bind="cr"]');
-    const ipsEl = this.hudEl.querySelector('[data-bind="ips"]');
+    const cargoHoldEl = this.hudEl.querySelector('[data-bind="cargo-hold"]');
     const hullWarpEl = this.hudEl.querySelector('[data-bind="hull-warp"]');
     const clockEl = this.hudEl.querySelector('[data-bind="sim-clock"]');
     const powerEl = this.hudEl.querySelector('[data-bind="power-readout"]');
@@ -370,7 +490,9 @@ export class StarwardShell {
     const powerResEl = this.hudEl.querySelector('[data-bind="power-res"]');
 
     if (crEl) crEl.textContent = formatNum(this.state.credits);
-    if (ipsEl) ipsEl.textContent = `+${formatNum(passiveCreditsPerSec(this.state))}/s`;
+    if (cargoHoldEl) {
+      cargoHoldEl.innerHTML = `${usedCargoWeight(this.state)}<span class="hud-hide-xs">/${maxCargoCapacity(this.state)}t</span>`;
+    }
     if (clockEl) clockEl.textContent = formatStarwardClock(this.state.calendar.simTimeMs);
     if (powerMwEl || powerResEl || powerEl) {
       const pSnap = evaluatePowerNetwork(this.state);
@@ -381,7 +503,7 @@ export class StarwardShell {
       }
     }
     if (hullWarpEl) {
-      hullWarpEl.textContent = `${Math.round(this.state.ship.hullHp)}/${this.state.ship.hullMax} · ${Math.floor(this.state.warpCharge)}%`;
+      hullWarpEl.innerHTML = `${Math.round(this.state.ship.hullHp)}/${this.state.ship.hullMax}<span class="hud-hide-xs"> · ${Math.floor(this.state.warpCharge)}%</span>`;
     }
 
     const passiveEl = this.mapEdgeEl.querySelector('[data-bind="passive-scan"]');
@@ -403,12 +525,9 @@ export class StarwardShell {
       scanBtn.textContent = !powered ? `${label} (No Pwr)` : remSec <= 0 ? label : `${label} (${formatDuration(remSec)})`;
     }
 
-    const warpBtn = this.mapEdgeEl.querySelector('[data-bind="warp-btn"]') as HTMLButtonElement | null;
-    if (warpBtn) {
-      const ready = this.state.warpCharge >= 50;
-      warpBtn.disabled = !ready;
-      warpBtn.className = `map-edge-btn ${ready ? 'void-btn' : ''}`;
-      warpBtn.textContent = `Warp (${Math.floor(this.state.warpCharge)}%)`;
+    this.ensureShipAnimationLoop();
+    if (!this.shipRafId) {
+      this.syncVisualShipFromState(this.isReducedMotion());
     }
 
     const crafts = this.mapEl.querySelectorAll<SVGGElement>('.live-craft');
@@ -565,6 +684,8 @@ export class StarwardShell {
       now,
     );
     this.viewport.applyToStage();
+    this.syncVisualShipFromState(false);
+    this.ensureShipAnimationLoop();
     this.renderOverlayLayer(now);
   }
 
@@ -620,24 +741,160 @@ export class StarwardShell {
   private async wipeSaveSlot(slotId: SaveSlotId): Promise<void> {
     const now = Date.now();
     try {
-      await deleteSlot(slotId);
+      const fresh = createFreshState(slotId, now);
       if (slotId === this.state.slotId) {
-        const fresh = createFreshState(slotId, now);
+        const preserved = {
+          sfxEnabled: this.state.sfxEnabled,
+          vfxEnabled: this.state.vfxEnabled,
+          musicEnabled: this.state.musicEnabled,
+          musicTrack: this.state.musicTrack,
+          musicVolume: this.state.musicVolume,
+        };
+        await deleteSlot(slotId);
+        Object.assign(fresh, preserved);
         await saveSlot(fresh, now);
         this.state = fresh;
         this.activeSystemNodeId = null;
+        this.shipTab = 'power';
+        this.codexTab = 'discoveries';
+        this.heatOverlay = false;
+        this.tradeSliderQty = 1;
+        this.radarAnimAt = 0;
+        this.eventFilters = { severity: 'all', category: 'all', cycle: 'all' };
+        this.stopShipAnimationLoop();
+        this.visualShipPos = null;
         this.viewport.reset();
+        fx.setVfxEnabled(this.state.vfxEnabled);
         musicSynth.configure(this.state.musicEnabled, this.state.musicTrack, this.state.musicVolume);
         fx.triggerWarpStreak();
+      } else {
+        await deleteSlot(slotId);
       }
       this.ui.closeToMap(this.state);
       await this.refreshSlotSummaries();
       this.renderAll(now);
-      this.showToast(`Wiped ${slotId.replace('slot-', 'Slot ')} — Captain & fresh frontier commissioned.`);
+      this.showToast(`Wiped ${slotId.replace('slot-', 'Slot ')} — fresh frontier initialized at 0 CR.`);
     } catch (err) {
       await this.refreshSlotSummaries();
       this.reportStorageError(`Could not wipe ${slotId.replace('slot-', 'Slot ')}`, err, true);
     }
+  }
+
+  private async resetCurrentGame(): Promise<void> {
+    const now = Date.now();
+    const slotId = this.state.slotId;
+    const prefs = {
+      sfxEnabled: this.state.sfxEnabled,
+      vfxEnabled: this.state.vfxEnabled,
+      musicEnabled: this.state.musicEnabled,
+      musicTrack: this.state.musicTrack,
+      musicVolume: this.state.musicVolume,
+    };
+    try {
+      await deleteSlot(slotId);
+      const fresh = createFreshState(slotId, now);
+      Object.assign(fresh, prefs);
+      await saveSlot(fresh, now);
+      this.state = fresh;
+      this.activeSystemNodeId = null;
+      this.shipTab = 'power';
+      this.codexTab = 'discoveries';
+      this.heatOverlay = false;
+      this.tradeSliderQty = 1;
+      this.radarAnimAt = 0;
+      this.eventFilters = { severity: 'all', category: 'all', cycle: 'all' };
+      this.stopShipAnimationLoop();
+      this.visualShipPos = null;
+      this.ui.closeToMap(this.state);
+      this.viewport.reset();
+      fx.setVfxEnabled(this.state.vfxEnabled);
+      musicSynth.configure(this.state.musicEnabled, this.state.musicTrack, this.state.musicVolume);
+      await this.refreshSlotSummaries();
+      this.renderAll(now);
+      this.showToast('Game reset — fresh frontier started with 0 credits and empty holds.');
+    } catch (err) {
+      await this.refreshSlotSummaries();
+      this.reportStorageError('Could not reset game', err, true);
+    }
+  }
+
+  private handleMapLongPress(ev: { clientX: number; clientY: number; worldX: number; worldY: number; target: Element | null }): void {
+    if (this.ui.isCriticalLocked(this.state)) {
+      this.showToast('Acknowledge critical alerts to resume command.');
+      return;
+    }
+
+    const now = Date.now();
+    const hitActionEl = ev.target?.closest?.('[data-action]') as HTMLElement | null;
+
+    if (hitActionEl?.dataset.action === 'select-node') {
+      const nodeId = Number(hitActionEl.dataset.node ?? 0);
+      fx.playTone('scan', this.state.sfxEnabled);
+      this.ui.selectContext({ kind: 'node', nodeId }, this.state);
+      this.syncOverlayHistoryState();
+      this.renderHudAndOverlays(now);
+      return;
+    }
+
+    if (hitActionEl?.dataset.action === 'select-neighbor') {
+      const markerId = hitActionEl.dataset.marker ?? '';
+      fx.playTone('scan', this.state.sfxEnabled);
+      this.ui.selectContext({ kind: 'neighbor', markerId }, this.state);
+      this.syncOverlayHistoryState();
+      this.renderHudAndOverlays(now);
+      return;
+    }
+
+    if (hitActionEl?.dataset.action === 'select-poi') {
+      const nodeId = Number(hitActionEl.dataset.node ?? 0);
+      const poiId = hitActionEl.dataset.poi ?? '';
+      fx.playTone('scan', this.state.sfxEnabled);
+      this.ui.selectContext({ kind: 'poi', nodeId, poiId }, this.state);
+      this.syncOverlayHistoryState();
+      this.renderHudAndOverlays(now);
+      return;
+    }
+
+    if (this.activeSystemNodeId === null) {
+      const nearestNode = this.state.sector.nodes
+        .filter((n) => n.revealed)
+        .find((n) => Math.hypot(n.x - ev.worldX, n.y - ev.worldY) <= n.size + 18);
+      if (nearestNode) {
+        fx.playTone('scan', this.state.sfxEnabled);
+        this.ui.selectContext({ kind: 'node', nodeId: nearestNode.id }, this.state);
+        this.syncOverlayHistoryState();
+        this.renderHudAndOverlays(now);
+        return;
+      }
+
+      const nearestMarker = (this.state.sector.neighborMarkers || [])
+        .filter((m) => m.discovered)
+        .find((m) => Math.hypot(m.x - ev.worldX, m.y - ev.worldY) <= 20);
+      if (nearestMarker) {
+        fx.playTone('scan', this.state.sfxEnabled);
+        this.ui.selectContext({ kind: 'neighbor', markerId: nearestMarker.id }, this.state);
+        this.syncOverlayHistoryState();
+        this.renderHudAndOverlays(now);
+        return;
+      }
+    } else {
+      const sysNode = this.state.sector.nodes.find((n) => n.id === this.activeSystemNodeId);
+      const nearestPoi = sysNode?.system?.pois
+        .filter((p) => !p.consumed)
+        .find((p) => Math.hypot(p.x - ev.worldX, p.y - ev.worldY) <= Math.max(16, p.size + 14));
+      if (sysNode && nearestPoi) {
+        fx.playTone('scan', this.state.sfxEnabled);
+        this.ui.selectContext({ kind: 'poi', nodeId: sysNode.id, poiId: nearestPoi.id }, this.state);
+        this.syncOverlayHistoryState();
+        this.renderHudAndOverlays(now);
+        return;
+      }
+    }
+
+    fx.playTone('scan', this.state.sfxEnabled);
+    this.ui.selectContext({ kind: 'empty', worldX: ev.worldX, worldY: ev.worldY }, this.state);
+    this.syncOverlayHistoryState();
+    this.renderHudAndOverlays(now);
   }
 
   private handleClick(ev: MouseEvent): void {
@@ -760,12 +1017,12 @@ export class StarwardShell {
       case 'warp-system': {
         const nodeId = Number(trigger.dataset.node ?? 0);
         const out = warpToSystem(this.state, nodeId, now);
-        if (this.state.currentNodeId === nodeId) {
-          this.activeSystemNodeId = nodeId;
+        if (this.state.shipTravel?.toNodeId === nodeId) {
+          this.activeSystemNodeId = null;
           this.ui.closeToMap(this.state);
-          this.viewport.reset();
         }
         this.applyOutcomes([out]);
+        this.ensureShipAnimationLoop();
         return;
       }
 
@@ -1404,6 +1661,27 @@ export class StarwardShell {
       case 'confirm-reset-slot': {
         const slot = (trigger.dataset.slot as SaveSlotId) || this.state.slotId;
         void this.wipeSaveSlot(slot);
+        return;
+      }
+
+      case 'ask-reset-game': {
+        this.ui.openPopup(
+          {
+            type: 'confirm',
+            title: 'Reset Game to Fresh Start?',
+            message:
+              'This permanently erases your current mission progression, credits, resources, cargo inventories, fleet, and discoveries back to zero. Audio and display preferences remain intact.',
+            confirmAction: 'confirm-reset-game',
+          },
+          { pushBack: true },
+        );
+        this.syncOverlayHistoryState();
+        this.renderOverlayLayer(now);
+        return;
+      }
+
+      case 'confirm-reset-game': {
+        void this.resetCurrentGame();
         return;
       }
     }

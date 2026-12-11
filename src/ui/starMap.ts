@@ -4,6 +4,7 @@ import { calculateDistanceLy } from '../scripts/procedural';
 import { mulberry32 } from '../scripts/rng';
 import {
   formatDuration,
+  getFlagshipSectorPosition,
   getScannerRangeLy,
   getWarpDriveSpecs,
 } from '../scripts/state';
@@ -289,12 +290,12 @@ function renderSystemOrbitalMap(
     })
     .join('');
 
-  const flagshipHere = state.currentNodeId === node.id;
+  const flagshipHere = state.currentNodeId === node.id && !state.shipTravel;
   const mooredPoi = flagshipHere && state.currentPoiId ? activePois.find((p) => p.id === state.currentPoiId) : undefined;
   const shipX = mooredPoi ? mooredPoi.x + mooredPoi.size + 14 : cx + 52;
   const shipY = mooredPoi ? mooredPoi.y - 12 : cy - 28;
   const flagshipSysSvg = flagshipHere
-    ? `<g transform="translate(${shipX},${shipY}) rotate(-22)" aria-label="Flagship">
+    ? `<g class="flagship-sprite" data-flagship="system" data-x="${shipX}" data-y="${shipY}" data-heading="-22" transform="translate(${shipX},${shipY}) rotate(-22)" aria-label="Flagship">
          <circle cx="0" cy="0" r="14" fill="rgba(100,244,223,0.12)" stroke="rgba(100,244,223,0.45)" stroke-dasharray="2 2"/>
          ${shipSpriteSvg('crew')}
        </g>`
@@ -407,10 +408,27 @@ export function renderStarMap(
     }
   }
 
+  const shipPos = getFlagshipSectorPosition(state);
+  const travel = state.shipTravel;
+  const travelTrajectorySvg = travel
+    ? `<g class="ship-flight-group" aria-hidden="true">
+         <line class="ship-flight-vector" x1="${travel.fromX.toFixed(1)}" y1="${travel.fromY.toFixed(1)}" x2="${travel.toX.toFixed(1)}" y2="${travel.toY.toFixed(1)}" stroke="rgba(100,244,223,0.35)" stroke-width="1.5" stroke-dasharray="5 5"/>
+         <line class="craft-trail ship-flight-trail" x1="${travel.fromX.toFixed(1)}" y1="${travel.fromY.toFixed(1)}" x2="${shipPos.x.toFixed(1)}" y2="${shipPos.y.toFixed(1)}" stroke="#64f4df" stroke-opacity="0.72"/>
+       </g>`
+    : '';
+
+  const flagshipSectorSvg = `
+    <g class="flagship-sprite" data-flagship="sector" data-x="${shipPos.x.toFixed(1)}" data-y="${shipPos.y.toFixed(1)}" data-heading="${shipPos.headingDeg.toFixed(1)}" data-in-transit="${shipPos.inTransit ? 'true' : 'false'}" transform="translate(${shipPos.x.toFixed(1)},${shipPos.y.toFixed(1)}) rotate(${shipPos.headingDeg.toFixed(1)})" aria-label="Flagship">
+      <circle cx="0" cy="0" r="${shipPos.inTransit ? 14 : 11}" fill="rgba(100,244,223,0.12)" stroke="rgba(100,244,223,${shipPos.inTransit ? '0.68' : '0.32'})" stroke-width="1" stroke-dasharray="2 2"/>
+      ${shipSpriteSvg('crew')}
+    </g>
+  `;
+
   const nodesSvg = revealedNodes
     .map((node: SectorNode) => {
       const mission = missions.find((m) => m.scope === 'sector' && m.nodeId === node.id);
-      const isFlagshipHere = node.id === curNode.id;
+      const isFlagshipHere = node.id === curNode.id && !travel;
+      const isInboundTarget = Boolean(travel && travel.toNodeId === node.id);
       const isSelected = selection?.kind === 'node' && selection.nodeId === node.id;
       const hasAnomaly = node.charted && node.anomaly && !node.anomaly.resolved;
       const distLy = calculateDistanceLy(curNode.x, curNode.y, node.x, node.y);
@@ -435,17 +453,15 @@ export function renderStarMap(
         ? heat.hotSummary
         : isFlagshipHere
           ? 'FLAGSHIP HERE'
-          : mission
-            ? `${mission.kind === 'crew' ? 'CREW' : 'PROBE'} ${formatDuration((mission.endTime - now) / 1000)}`
-            : hasAnomaly
-              ? 'ANOMALY READY'
-              : node.entered
-                ? `${distLy} LY · CHARTED`
-                : `${distLy} LY · SIGNAL`;
-
-      const flagshipDocked = isFlagshipHere
-        ? `<g transform="translate(${node.x + 17},${node.y - 14}) rotate(-24)">${shipSpriteSvg('crew')}</g>`
-        : '';
+          : isInboundTarget
+            ? 'EN ROUTE'
+            : mission
+              ? `${mission.kind === 'crew' ? 'CREW' : 'PROBE'} ${formatDuration((mission.endTime - now) / 1000)}`
+              : hasAnomaly
+                ? 'ANOMALY READY'
+                : node.entered
+                  ? `${distLy} LY · CHARTED`
+                  : `${distLy} LY · SIGNAL`;
 
       return `
         <g class="map-node ${isSelected ? 'selected' : ''}" tabindex="0" role="button" aria-label="${escapeHtml(node.name)}" data-action="select-node" data-node="${node.id}">
@@ -457,7 +473,6 @@ export function renderStarMap(
           ${ringSvg}
           <circle class="node-core" cx="${node.x}" cy="${node.y}" r="${node.size}" fill="${node.color}" stroke="${node.entered ? '#ffffff' : 'rgba(255,255,255,0.52)'}" stroke-width="${node.entered ? 1.8 : 1.1}" style="color:${node.color}"/>
           ${configBadge}
-          ${flagshipDocked}
           <text class="node-label" x="${node.x}" y="${node.y + node.size + 17}" text-anchor="middle">${escapeHtml(node.name)}</text>
           <text class="node-sublabel" x="${node.x}" y="${node.y + node.size + 28}" text-anchor="middle">${escapeHtml(statusLabel)}</text>
         </g>
@@ -543,12 +558,14 @@ export function renderStarMap(
       <circle cx="${curNode.x}" cy="${curNode.y}" r="${scanRadiusPx}" fill="none" stroke="rgba(100,244,223,0.22)" stroke-width="1.1" stroke-dasharray="4 6"/>
       <circle cx="${curNode.x}" cy="${curNode.y}" r="${warpRadiusPx}" fill="none" stroke="rgba(183,140,255,0.28)" stroke-width="1.1" stroke-dasharray="7 5"/>
       ${edgesSvg}
+      ${travelTrajectorySvg}
       ${navVectorSvg}
       ${radarPulseSvg}
       ${nodesSvg}
       ${neighborsSvg}
       ${craftsSvg}
       ${fleetSvg}
+      ${flagshipSectorSvg}
     </svg>
   `;
 }

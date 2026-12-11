@@ -59,6 +59,7 @@ import {
   dehydrateSector,
   fleetDeployCost,
   formatNum,
+  getFlagshipSectorPosition,
   getScannerPower,
   getScannerRangeLy,
   getSystemStationBonus,
@@ -70,7 +71,6 @@ import {
   maxCrewSlots,
   maxFleetSlots,
   maxOfficerSlots,
-  passiveCreditsPerSec,
   passiveDataPerMin,
   radarCooldownSec,
   sectorJumpDarkMatterPreview,
@@ -226,26 +226,19 @@ function completeSectorMission(state: GameState, mission: ActiveMission, now: nu
   const node = state.sector.nodes.find((n) => n.id === mission.nodeId);
   if (!node) return {};
 
-  const ips = passiveCreditsPerSec(state);
   const crew = mission.crewId ? state.crew.find((c) => c.id === mission.crewId) : undefined;
   const skills = getShipSkillPools(state);
   const traits = aggregateShipTraitEffects(state.crew);
   const isFirstChart = !node.charted;
 
-  let roleYieldMult = 1 + skills.trade * 0.02;
   let roleDataMult = (1 + skills.medical * 0.03) * traits.dataMult;
   if (crew) {
     const lvMult = 1 + (crew.level - 1) * 0.14;
-    if (crew.role === 'Prospector') roleYieldMult += 0.28 * lvMult;
     if (crew.role === 'Medic') roleDataMult += 0.32 * lvMult;
-    if (crew.role === 'Pilot') roleYieldMult += 0.14 * lvMult;
   } else {
-    roleYieldMult += (state.ship.scannerLevel - 1) * 0.18;
     roleDataMult += (state.ship.scannerLevel - 1) * 0.22;
   }
 
-  const firstBonus = isFirstChart ? 1.45 : 0.78;
-  const crGain = Math.max(20, Math.round(ips * mission.durationSec * 1.35 * node.rewardMult * roleYieldMult * firstBonus));
   const dataGain = Math.max(
     4,
     Math.round((5 + node.riskTier * 4 + state.sector.depth * 2) * roleDataMult * (isFirstChart ? 1.35 : 0.75)),
@@ -259,8 +252,6 @@ function completeSectorMission(state: GameState, mission: ActiveMission, now: nu
     state.lifetimeDarkMatter += dmGain;
   }
 
-  state.credits += crGain;
-  state.lifetimeCredits += crGain;
   state.data += dataGain;
   node.revealed = true;
   node.charted = true;
@@ -298,7 +289,7 @@ function completeSectorMission(state: GameState, mission: ActiveMission, now: nu
   const anomalyText = node.anomaly && !node.anomaly.resolved ? ' · Anomaly detected!' : '';
   const revealText = newlyRevealed.length > 0 ? ` · Revealed ${newlyRevealed.map((n) => n.name).join(', ')}` : '';
 
-  const summary = `${mission.kind === 'crew' && crew ? crew.name : 'Recon Probe'} charted ${node.name} (+${formatNum(crGain)} CR, +${dataGain} Data${cargoText}${dmText})${levelUpText}${anomalyText}`;
+  const summary = `${mission.kind === 'crew' && crew ? crew.name : 'Recon Probe'} charted ${node.name} (+${dataGain} Data${cargoText}${dmText})${levelUpText}${anomalyText}`;
   addFeed(state, summary, now);
   if (isFirstChart) {
     addDiscovery(state, `Charted ${node.name}`, `${node.biome} · Multiplier x${node.rewardMult}${revealText}`, now);
@@ -308,7 +299,7 @@ function completeSectorMission(state: GameState, mission: ActiveMission, now: nu
     toast: summary,
     burstColor: node.color,
     sound: 'success',
-    floatText: `+${formatNum(crGain)} CR · +${dataGain} Data${dmGain > 0 ? ` · +${dmGain} DM` : ''}`,
+    floatText: `+${dataGain} Data${dmGain > 0 ? ` · +${dmGain} DM` : ''}`,
   };
 }
 
@@ -317,24 +308,19 @@ function completeSystemMission(state: GameState, mission: ActiveMission, now: nu
   const poi = node?.system?.pois.find((p) => p.id === mission.poiId);
   if (!node || !poi) return {};
 
-  const ips = passiveCreditsPerSec(state);
   const crew = mission.crewId ? state.crew.find((c) => c.id === mission.crewId) : undefined;
   const stationMult = getSystemStationBonus(node);
   const skills = getShipSkillPools(state);
   const traits = aggregateShipTraitEffects(state.crew);
 
-  let roleYieldMult = (1 + (poi.kind === 'asteroids' ? skills.mining * 0.04 : 0)) * (poi.kind === 'asteroids' ? traits.miningMult : 1);
   let roleDataMult = (1 + skills.medical * 0.03) * traits.dataMult;
   if (crew) {
     const lvMult = 1 + (crew.level - 1) * 0.14;
-    if (crew.role === 'Prospector') roleYieldMult += 0.32 * lvMult;
     if (crew.role === 'Medic') roleDataMult += 0.32 * lvMult;
   } else {
-    roleYieldMult += (state.ship.scannerLevel - 1) * 0.18;
     roleDataMult += (state.ship.scannerLevel - 1) * 0.2;
   }
 
-  const crGain = Math.max(12, Math.round(ips * mission.durationSec * 1.15 * poi.yieldMult * stationMult * roleYieldMult));
   const dataGain = Math.max(2, Math.round(poi.dataBonus * stationMult * roleDataMult));
   let dmGain = 0;
   if (poi.dmBonus > 0 && (!poi.persistent || poi.lastHarvestedAt === 0)) {
@@ -343,8 +329,6 @@ function completeSystemMission(state: GameState, mission: ActiveMission, now: nu
     state.lifetimeDarkMatter += dmGain;
   }
 
-  state.credits += crGain;
-  state.lifetimeCredits += crGain;
   state.data += dataGain;
   poi.lastHarvestedAt = now;
 
@@ -366,7 +350,7 @@ function completeSystemMission(state: GameState, mission: ActiveMission, now: nu
     grantCrewXp(crew, 10 + state.sector.depth * 2);
   }
 
-  const summary = `${mission.kind === 'crew' && crew ? crew.name : 'Probe'} surveyed ${poi.name} (+${formatNum(crGain)} CR, +${dataGain} Data${cargoMsg}${dmGain > 0 ? `, +${dmGain} DM` : ''})`;
+  const summary = `${mission.kind === 'crew' && crew ? crew.name : 'Probe'} surveyed ${poi.name} (+${dataGain} Data${cargoMsg}${dmGain > 0 ? `, +${dmGain} DM` : ''})`;
   addFeed(state, summary, now);
 
   if (!poi.persistent && poi.kind === 'encounter') {
@@ -383,7 +367,7 @@ function completeSystemMission(state: GameState, mission: ActiveMission, now: nu
     toast: summary,
     burstColor: poi.color,
     sound: 'success',
-    floatText: `+${formatNum(crGain)} CR · +${dataGain} Data${cargoMsg}`,
+    floatText: `+${dataGain} Data${cargoMsg}`,
   };
 }
 
@@ -516,20 +500,48 @@ function stepPassiveScanning(state: GameState, simDeltaSec: number, realNow: num
   return found;
 }
 
+function completeFlagshipArrival(state: GameState, now: number): EngineActionOutcome | null {
+  const travel = state.shipTravel;
+  if (!travel) return null;
+  const target = state.sector.nodes.find((n) => n.id === travel.toNodeId);
+  const distLy = calculateDistanceLy(travel.fromX, travel.fromY, travel.toX, travel.toY);
+  state.shipTravel = null;
+  if (!target) return null;
+
+  const wasEntered = Boolean(target.entered && target.system.stars.length > 0);
+  ensureNodeSystem(target, state.sector.depth, state.sector.seed);
+  state.currentNodeId = target.id;
+  state.currentPoiId = null;
+
+  discoverNeighborMarkersInRange(state, target, 1.35);
+
+  const msg = wasEntered
+    ? `Arrived at ${target.name} (${distLy} LY · ${target.system.classification}).`
+    : `First arrival at ${target.name} (${distLy} LY): ${target.system.classification} mapped!`;
+  addFeed(state, msg, now);
+  emitEvent(state, {
+    severity: 'routine',
+    category: 'exploration',
+    title: `Arrived at ${target.name}`,
+    detail: `Completed ${distLy} LY flight (${target.system.classification}).`,
+    realTimeMs: now,
+  });
+  return {
+    toast: msg,
+    sound: 'success',
+    burstColor: target.color,
+    floatText: `ARRIVED · ${target.name.toUpperCase()}`,
+  };
+}
+
 export function advanceSimulation(state: GameState, now = Date.now()): EngineActionOutcome[] {
   const outcomes: EngineActionOutcome[] = [];
   const elapsedSec = Math.max(0, Math.min(8 * 3600, (now - state.lastTick) / 1000));
   state.lastTick = now;
 
-  const enginesOn = isModulePowered(state, 'engines');
   const prevCritCount = getUnacknowledgedCriticalEvents(state).length;
 
   if (elapsedSec > 0) {
-    const ips = passiveCreditsPerSec(state) * (enginesOn ? 1 : 0.2);
-    const earned = ips * elapsedSec;
-    state.credits += earned;
-    state.lifetimeCredits += earned;
-
     const dataRate = passiveDataPerMin(state) / 60;
     if (dataRate > 0) {
       state.data += dataRate * elapsedSec;
@@ -548,8 +560,20 @@ export function advanceSimulation(state: GameState, now = Date.now()): EngineAct
     // Tick dynamic supply-chain markets across sector hubs & stations
     tickSectorMarkets(state, elapsedSec, now);
 
-    // Advance Starward Calendar, Power Network & Timed Facility Activities when not paused
+    // Advance Starward Calendar, Power Network, Timed Facility Activities & Continuous Ship Flight when not paused
     if (state.calendar && state.calendar.speed > 0 && !state.calendar.pausedByCriticalEvent) {
+      if (state.shipTravel) {
+        const flightRate = Math.min(4, state.calendar.speed);
+        state.shipTravel.elapsedMs = Math.min(
+          state.shipTravel.durationMs,
+          state.shipTravel.elapsedMs + elapsedSec * 1000 * flightRate,
+        );
+        if (state.shipTravel.elapsedMs >= state.shipTravel.durationMs) {
+          const arrivalOutcome = completeFlagshipArrival(state, now);
+          if (arrivalOutcome) outcomes.push(arrivalOutcome);
+        }
+      }
+
       const simDeltaMs = realMsToStarwardMs(elapsedSec * 1000, state.calendar.speed);
       if (simDeltaMs > 0) {
         const prevSim = state.calendar.simTimeMs;
@@ -691,15 +715,18 @@ export function applyOfflineProgress(
 
   // Offline always progresses at 1x speed (never 2x/4x/8x)
   const totalSimMs = realSecToStarwardMsAt1x(cappedRealSec);
-  const creditsBefore = state.credits;
   const dataBefore = state.data;
 
-  const creditsGain = passiveCreditsPerSec(state) * cappedRealSec;
   const dataGain = (passiveDataPerMin(state) / 60) * cappedRealSec;
-  state.credits += creditsGain;
-  state.lifetimeCredits += creditsGain;
   state.data += dataGain;
   state.warpCharge = 100;
+
+  if (state.shipTravel) {
+    state.shipTravel.elapsedMs = Math.min(state.shipTravel.durationMs, state.shipTravel.elapsedMs + cappedRealSec * 1000);
+    if (state.shipTravel.elapsedMs >= state.shipTravel.durationMs) {
+      completeFlagshipArrival(state, now);
+    }
+  }
 
   // Step through up to 24 chunks for deterministic reserve/activity progression
   const steps = Math.max(1, Math.min(24, Math.ceil(cappedRealSec / 3600)));
@@ -745,7 +772,7 @@ export function applyOfflineProgress(
     completedActivities,
     runningActivities,
     cancelledScheduled,
-    creditsEarned: Math.round(state.credits - creditsBefore),
+    creditsEarned: 0,
     dataEarned: Number((state.data - dataBefore).toFixed(1)),
     passiveSystemsFound,
   };
@@ -772,12 +799,8 @@ export function runRadarScan(
 
   state.lastScanTime = now;
   const traits = aggregateShipTraitEffects(state.crew);
-  const ips = passiveCreditsPerSec(state);
   const bonusData = Math.round((INITIAL_PRICES.radarScanBonusDataBase + state.ship.scannerLevel * 2 + state.sector.depth) * traits.dataMult);
-  const bonusCr = Math.round(ips * (INITIAL_PRICES.radarScanBonusCreditSecMult + state.ship.scannerLevel * 2));
   state.data += bonusData;
-  state.credits += bonusCr;
-  state.lifetimeCredits += bonusCr;
 
   if (activeSystemNodeId !== null) {
     const sysNode = state.sector.nodes.find((n) => n.id === activeSystemNodeId);
@@ -853,14 +876,14 @@ export function runRadarScan(
   const msg =
     remainingHidden > 0
       ? `Sweep complete (+${bonusData} Data). ${remainingHidden} uncharted signal(s) lie beyond ${rangeLy} LY range — warp outward or upgrade Scanner.`
-      : `Deep sweep extracted +${formatNum(bonusCr)} CR & +${bonusData} Research Data.`;
+      : `Deep sweep extracted +${bonusData} Research Data.`;
   addFeed(state, msg, now);
   return {
     toast: msg,
     burstColor: '#64f4df',
     sound: 'scan',
     radarPulse: true,
-    floatText: `+${formatNum(bonusCr)} CR · +${bonusData} Data`,
+    floatText: `+${bonusData} Data`,
   };
 }
 
@@ -869,7 +892,6 @@ export function activateWarpPulse(state: GameState, now = Date.now()): EngineAct
     return { toast: `Warp Capacitor needs at least ${INITIAL_PRICES.warpPulseMinCharge}% charge.`, sound: 'warn' };
   }
 
-  const spentFactor = state.warpCharge >= 95 ? 1.5 : 1;
   state.warpCharge = 0;
 
   let boostedCount = 0;
@@ -879,23 +901,17 @@ export function activateWarpPulse(state: GameState, now = Date.now()): EngineAct
     boostedCount++;
   }
 
-  const crBurst = Math.round(
-    passiveCreditsPerSec(state) * 18 * spentFactor * (1 + (state.ship.capacitorLevel - 1) * 0.2),
-  );
-  state.credits += crBurst;
-  state.lifetimeCredits += crBurst;
-
   const msg =
     boostedCount > 0
-      ? `Warp Pulse fired! +${formatNum(crBurst)} CR & accelerated ${boostedCount} expedition(s).`
-      : `Warp Pulse fired! Harvested +${formatNum(crBurst)} CR from cosmic drift.`;
+      ? `Warp Pulse fired! Accelerated ${boostedCount} active expedition(s).`
+      : 'Warp Pulse fired! Capacitor discharged cleanly.';
   addFeed(state, msg, now);
   return {
     toast: msg,
     sound: 'jump',
     warpStreak: true,
     burstColor: '#b78cff',
-    floatText: `WARP PULSE +${formatNum(crBurst)} CR`,
+    floatText: 'WARP PULSE',
   };
 }
 
@@ -1312,7 +1328,7 @@ export function settlePlanetOutpost(
   shiftReputation(state, poi.hub.faction, 8);
   const msg = `Settled Frontier Outpost on ${poi.name}! Local Outpost Storage & Fabrication active.`;
   addFeed(state, msg, now);
-  addDiscovery(state, `Outpost Founded: ${poi.name}`, `${poi.hub.archetype} hub outpost generating Credits & Data.`, now);
+  addDiscovery(state, `Outpost Founded: ${poi.name}`, `${poi.hub.archetype} hub outpost generating Research Data.`, now);
   emitEvent(state, {
     severity: 'important',
     category: 'construction',
@@ -1344,21 +1360,13 @@ export function dockAtStation(state: GameState, nodeId: number, poiId: string, n
   const hullHealed = Math.min(state.ship.hullMax - state.ship.hullHp, 25 + lv * 12);
   state.ship.hullHp += hullHealed;
 
-  const crMult = spec === 'Refinery' || spec === 'Mining' ? 1.45 : 1;
-  const dataBonus = spec === 'Research' ? 7 + lv * 3 : 3 + lv;
-  const crGain = Math.round(passiveCreditsPerSec(state) * (9 + lv * 4) * crMult);
-
-  state.credits += crGain;
-  state.lifetimeCredits += crGain;
-  state.data += dataBonus;
-
-  const msg = `Docked at ${poi.name} Mk.${lv} (+${formatNum(crGain)} CR, +${dataBonus} Data, +${warpGain}% Warp${hullHealed > 0 ? `, +${Math.round(hullHealed)} Hull HP` : ''})`;
+  const msg = `Docked at ${poi.name} Mk.${lv} (+${warpGain}% Warp${hullHealed > 0 ? `, +${Math.round(hullHealed)} Hull HP` : ''})`;
   addFeed(state, msg, now);
   return {
     toast: msg,
     sound: 'success',
     burstColor: '#64f4df',
-    floatText: `+${formatNum(crGain)} CR · +${warpGain}% Warp`,
+    floatText: hullHealed > 0 ? `+${Math.round(hullHealed)} HP · +${warpGain}% Warp` : `+${warpGain}% Warp`,
   };
 }
 
@@ -1386,7 +1394,7 @@ export function claimSystemStation(state: GameState, nodeId: number, poiId: stri
   poi.station.claimed = true;
   shiftReputation(state, poi.station.faction, 8);
 
-  const msg = `Claimed ${poi.name} (${poi.station.specialty})! Warehouse unlocked + passive Credits.`;
+  const msg = `Claimed ${poi.name} (${poi.station.specialty})! Warehouse unlocked.`;
   addFeed(state, msg, now);
   addDiscovery(state, `Claimed ${poi.name}`, `${poi.station.specialty} station & Warehouse brought under Starward ownership.`, now);
   return { toast: msg, sound: 'success', burstColor: '#9ec5ff', floatText: 'STATION CLAIMED' };
@@ -2041,15 +2049,11 @@ export function quickCollectSmallPoi(
     return { toast: 'Only drifting Deposits can be tractor-collected directly.', sound: 'warn' };
   }
 
-  const ips = passiveCreditsPerSec(state);
   const stationMult = getSystemStationBonus(node);
   const traits = aggregateShipTraitEffects(state.crew);
-  const crGain = Math.max(14, Math.round(ips * INITIAL_PRICES.systemPoi.depositCrSecMult * poi.yieldMult * stationMult * 0.65));
   const dataGain = Math.max(2, Math.round(poi.dataBonus * stationMult * traits.dataMult));
   const dmGain = poi.dmBonus || 0;
 
-  state.credits += crGain;
-  state.lifetimeCredits += crGain;
   state.data += dataGain;
   if (dmGain > 0) {
     state.darkMatter += dmGain;
@@ -2059,9 +2063,9 @@ export function quickCollectSmallPoi(
   poi.consumed = true;
 
   const cargoText = oreQty > 0 ? `, +${oreQty}x ${state.sector.depth >= 2 ? 'Sparklight' : 'Stardust Ore'}` : '';
-  const msg = `Collected ${poi.name}: +${formatNum(crGain)} CR, +${dataGain} Data${cargoText}${dmGain > 0 ? `, +${dmGain} DM` : ''}`;
+  const msg = `Collected ${poi.name}: +${dataGain} Data${cargoText}${dmGain > 0 ? `, +${dmGain} DM` : ''}`;
   addFeed(state, msg, now);
-  return { toast: msg, popup: null, burstColor: poi.color, sound: 'success', floatText: `+${formatNum(crGain)} CR${cargoText}` };
+  return { toast: msg, popup: null, burstColor: poi.color, sound: 'success', floatText: `+${dataGain} Data${cargoText}` };
 }
 
 export function resolveAnomalyChoice(
@@ -2085,14 +2089,10 @@ export function resolveAnomalyChoice(
 
   node.anomaly.resolved = true;
 
-  const ips = passiveCreditsPerSec(state);
   const mult = success ? 1 : 0.45;
-  const crGain = Math.round(ips * choice.creditsMult * node.rewardMult * mult * 0.25);
   const dataGain = Math.max(2, Math.round(choice.dataReward * mult * traits.dataMult));
   const dmGain = success ? choice.dmReward : 0;
 
-  state.credits += crGain;
-  state.lifetimeCredits += crGain;
   state.data += dataGain;
   if (dmGain > 0) {
     state.darkMatter += dmGain;
@@ -2115,7 +2115,7 @@ export function resolveAnomalyChoice(
     ? choice.logText
     : `Containment rippled during the maneuver on ${node.name}, forcing an early extraction with partial telemetry.`;
 
-  addFeed(state, `${title}: +${formatNum(crGain)} CR, +${dataGain} Data${dmGain > 0 ? `, +${dmGain} DM` : ''}`, now);
+  addFeed(state, `${title}: +${dataGain} Data${dmGain > 0 ? `, +${dmGain} DM` : ''}`, now);
   addDiscovery(state, title, summary, now);
 
   return {
@@ -2127,10 +2127,10 @@ export function resolveAnomalyChoice(
       title,
       summary,
       stats: [
-        { label: 'Credits', value: `+${formatNum(crGain)}` },
         { label: 'Cargo', value: cargoText },
         { label: 'Research Data', value: `+${dataGain}` },
         { label: 'Dark Matter', value: dmGain > 0 ? `+${dmGain}` : '0' },
+        { label: 'Result', value: success ? 'Clean Recovery' : 'Turbulent Surge' },
       ],
     },
   };
@@ -2269,6 +2269,7 @@ export function executeSectorJump(state: GameState, now = Date.now()): EngineAct
   state.sector = nextSector;
   state.currentNodeId = 0;
   state.currentPoiId = 'poi-base-0';
+  state.shipTravel = null;
   state.passiveScanProgress = 0;
   state.sectorsByDepth[nextDepth] = dehydrateSector(nextSector);
   state.contracts = [
@@ -2326,6 +2327,7 @@ export function visitUnlockedSector(state: GameState, targetDepth: number, now =
   state.sector = hydrateSector(delta);
   state.currentNodeId = 0;
   state.currentPoiId = null;
+  state.shipTravel = null;
   state.contracts = [
     ...state.contracts.filter((c) => c.status === 'active'),
     ...generateFactionContracts(targetDepth, state.sector.seed),
@@ -2357,12 +2359,18 @@ export function warpToSystem(state: GameState, targetNodeId: number, now = Date.
   }
 
   const curNode = state.sector.nodes.find((n) => n.id === state.currentNodeId) || state.sector.nodes[0];
-  if (target.id === curNode.id) {
+  if (state.shipTravel && state.shipTravel.toNodeId === target.id) {
+    return { toast: `Flagship already en route to ${target.name}.`, sound: 'click' };
+  }
+  if (!state.shipTravel && target.id === curNode.id) {
     ensureNodeSystem(target, state.sector.depth, state.sector.seed);
     return { toast: `Flagship already stationed at ${target.name}.`, sound: 'click' };
   }
 
-  const distLy = calculateDistanceLy(curNode.x, curNode.y, target.x, target.y);
+  const pos = getFlagshipSectorPosition(state);
+  const toX = target.x + 17;
+  const toY = target.y - 14;
+  const distLy = calculateDistanceLy(pos.x, pos.y, target.x, target.y);
   const specs = getWarpDriveSpecs(state);
   if (distLy > specs.maxRangeLy) {
     return {
@@ -2382,31 +2390,36 @@ export function warpToSystem(state: GameState, targetNodeId: number, now = Date.
 
   state.warpCharge = Math.max(0, state.warpCharge - chargeCost);
   state.powerNetwork.reserve.current = Math.max(0, Number((state.powerNetwork.reserve.current - reserveCost).toFixed(2)));
-
-  const wasEntered = Boolean(target.entered && target.system.stars.length > 0);
-  ensureNodeSystem(target, state.sector.depth, state.sector.seed);
-  state.currentNodeId = target.id;
   state.currentPoiId = null;
 
-  discoverNeighborMarkersInRange(state, target, 1.35);
+  const headingDeg = Number(((Math.atan2(toY - pos.y, toX - pos.x) * 180) / Math.PI).toFixed(1));
+  const speedMult = Math.max(1, Math.min(2, shipCruiseSpeedMult(state)));
+  const durationMs = Math.round(Math.max(1400, Math.min(6200, (distLy * 280) / speedMult)));
 
-  const msg = wasEntered
-    ? `Warped ${distLy} LY to ${target.name} (${target.system.classification}).`
-    : `First entry into ${target.name} (${distLy} LY): ${target.system.classification} mapped!`;
+  const rerouted = Boolean(state.shipTravel);
+  state.shipTravel = {
+    scope: 'sector',
+    fromNodeId: state.currentNodeId,
+    toNodeId: target.id,
+    fromX: pos.x,
+    fromY: pos.y,
+    toX,
+    toY,
+    elapsedMs: 0,
+    durationMs,
+    headingDeg,
+  };
+
+  const msg = rerouted
+    ? `Rerouted flagship toward ${target.name} (${distLy} LY).`
+    : `Launched flagship toward ${target.name} (${distLy} LY transit).`;
   addFeed(state, msg, now);
-  emitEvent(state, {
-    severity: 'routine',
-    category: 'exploration',
-    title: `Warped to ${target.name}`,
-    detail: `Traveled ${distLy} LY (${target.system.classification}).`,
-    realTimeMs: now,
-  });
   return {
     toast: msg,
-    sound: 'jump',
+    sound: 'launch',
     warpStreak: true,
     burstColor: target.color,
-    floatText: `WARP ${distLy} LY → ${target.name.toUpperCase()}`,
+    floatText: `COURSE SET → ${target.name.toUpperCase()}`,
   };
 }
 
@@ -2440,6 +2453,7 @@ export function warpToNeighborSector(state: GameState, markerId: string, now = D
   state.sector = nextSector;
   state.currentNodeId = 0;
   state.currentPoiId = 'poi-base-0';
+  state.shipTravel = null;
   state.passiveScanProgress = 0;
   state.sectorsByDepth[nextDepth] = dehydrateSector(nextSector);
   state.contracts = [
@@ -2470,6 +2484,9 @@ export function exploreCelestialBody(
   poiId: string,
   now = Date.now(),
 ): EngineActionOutcome {
+  if (state.shipTravel) {
+    return { toast: 'Flagship is currently in transit — wait until arrival to survey surface targets.', sound: 'warn' };
+  }
   if (state.currentNodeId !== nodeId) {
     const dest = state.sector.nodes.find((n) => n.id === nodeId);
     return { toast: `Warp your Flagship to ${dest?.name || 'this system'} first to survey surface targets.`, sound: 'warn' };
@@ -2485,9 +2502,6 @@ export function exploreCelestialBody(
 
   const dataGain = firstTime ? Math.max(4, poi.dataBonus) : 2;
   state.data += dataGain;
-  const crGain = firstTime ? Math.round(18 * poi.yieldMult) : 8;
-  state.credits += crGain;
-  state.lifetimeCredits += crGain;
 
   const sampleGood: GoodId = poi.kind === 'moon' ? 'stardust_ore' : poi.hub ? 'water' : 'ferronium';
   let storeMsg = '';
@@ -2507,7 +2521,7 @@ export function exploreCelestialBody(
   }
 
   const title = `${firstTime ? 'Explored' : 'Re-Surveyed'} ${poi.name}`;
-  addFeed(state, `${title}: +${dataGain} Data, +${crGain} CR${storeMsg}.`, now);
+  addFeed(state, `${title}: +${dataGain} Data${storeMsg}.`, now);
   if (firstTime) {
     emitEvent(state, {
       severity: 'routine',
@@ -2518,7 +2532,7 @@ export function exploreCelestialBody(
     });
   }
   return {
-    toast: `${title} (+${dataGain} Data, +${crGain} CR${storeMsg}).`,
+    toast: `${title} (+${dataGain} Data${storeMsg}).`,
     sound: 'success',
     burstColor: poi.color,
     floatText: `+${dataGain} Data`,

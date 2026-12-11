@@ -32,6 +32,12 @@ export function isSamePrimaryInterface(a: PrimaryInterfaceState, b: PrimaryInter
     if (a.selection.kind === 'poi' && b.selection.kind === 'poi') {
       return a.selection.nodeId === b.selection.nodeId && a.selection.poiId === b.selection.poiId;
     }
+    if (a.selection.kind === 'empty' && b.selection.kind === 'empty') {
+      return (
+        Math.round(a.selection.worldX) === Math.round(b.selection.worldX) &&
+        Math.round(a.selection.worldY) === Math.round(b.selection.worldY)
+      );
+    }
     return false;
   }
   if (a.kind === 'popup' && b.kind === 'popup') {

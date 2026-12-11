@@ -31,7 +31,6 @@ import {
   maxCrewSlots,
   maxFleetSlots,
   maxOfficerSlots,
-  passiveCreditsPerSec,
   passiveDataPerMin,
   radarCooldownSec,
   sectorJumpDarkMatterPreview,
@@ -352,18 +351,21 @@ function renderNodePopup(state: GameState, nodeId: number, now: number, backLabe
         `
         : '';
 
-    const isHere = state.currentNodeId === node.id;
+    const isHere = state.currentNodeId === node.id && !state.shipTravel;
+    const isInbound = state.shipTravel?.toNodeId === node.id;
     body = `
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
         ${
-          !isHere
+          !isHere && !isInbound
             ? `<button type="button" class="primary" style="flex:1" data-action="warp-system" data-node="${node.id}">
-                 Warp &amp; Enter ${escapeHtml(node.name)}
+                 Fly to ${escapeHtml(node.name)}
                </button>`
-            : ''
+            : isInbound
+              ? `<button type="button" style="flex:1" disabled>In Transit to ${escapeHtml(node.name)}</button>`
+              : ''
         }
-        <button type="button" class="${isHere ? 'primary' : ''}" style="flex:1" data-action="enter-system" data-node="${node.id}" ${node.entered || isHere ? '' : 'disabled'}>
-          ${node.entered || isHere ? `Open ${escapeHtml(node.name)} Orbital Map` : 'System Unentered — Warp First'}
+        <button type="button" class="${isHere ? 'primary' : ''}" style="flex:1" data-action="enter-system" data-node="${node.id}" ${(node.entered || isHere) && !state.shipTravel ? '' : 'disabled'}>
+          ${node.entered || isHere ? `Open ${escapeHtml(node.name)} Orbital Map` : 'Arrive First to Enter Orbit'}
         </button>
       </div>
       ${anomalySection}
@@ -512,13 +514,13 @@ function renderSystemPoiPopup(
       const outpostCard = hub.outpostSettled
         ? `<div class="stat-tile" style="margin:10px 0">
              <span>Frontier Outpost Active</span>
-             <b>+${(INITIAL_PRICES.outpost.passiveCreditsPerSec * (1 + state.sector.depth * 0.2) * (hub.outpostCrewId ? 1.55 : 1)).toFixed(1)} CR/s · +${(INITIAL_PRICES.outpost.passiveDataPerMin * (hub.outpostCrewId ? 1.4 : 1)).toFixed(1)} Data/min</b>
-             <div class="dim" style="margin-top:4px">${hub.outpostCrewId ? 'Governor stationed (+55% yield)' : 'Unassigned — assign Crew in Crew Roster for +55% output'}</div>
+             <b>+${(INITIAL_PRICES.outpost.passiveDataPerMin * (hub.outpostCrewId ? 1.4 : 1)).toFixed(1)} Data/min</b>
+             <div class="dim" style="margin-top:4px">${hub.outpostCrewId ? 'Governor stationed (+40% Data yield)' : 'Unassigned — assign Crew in Crew Roster for +40% Data output'}</div>
            </div>`
         : `<div class="row-item">
              <div>
                <b>Settle Permanent Outpost</b>
-               <div class="dim">Passive Credits &amp; Data · ${INITIAL_PRICES.outpost.settleCredits} CR, ${INITIAL_PRICES.outpost.settleRations} Rations, ${INITIAL_PRICES.outpost.settleWater} Water</div>
+               <div class="dim">Research Relay (+Data/min) · ${INITIAL_PRICES.outpost.settleCredits} CR, ${INITIAL_PRICES.outpost.settleRations} Rations, ${INITIAL_PRICES.outpost.settleWater} Water</div>
              </div>
              <button type="button" class="${canSettle ? 'primary' : ''}" data-action="settle-outpost" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${canSettle ? '' : 'disabled'}>Settle Outpost</button>
            </div>`;
@@ -696,7 +698,7 @@ function renderSystemPoiPopup(
         <div class="row-item" style="border-top:0;padding-top:4px">
           <div>
             <b>Dock, Repair Hull &amp; Recharge</b>
-            <div class="dim">Restores Hull HP, +Warp Charge &amp; collects ${st.specialty} dividends</div>
+            <div class="dim">Restores Hull HP &amp; +Warp Charge at ${st.specialty} Station</div>
           </div>
           <button type="button" class="${dockRem <= 0 ? 'primary' : ''}" data-action="dock-station" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${dockRem > 0 ? 'disabled' : ''}>
             ${dockRem > 0 ? `Recharge (${dockRem}s)` : 'Dock Now'}
@@ -706,13 +708,13 @@ function renderSystemPoiPopup(
           st.claimed
             ? `<div class="stat-tile" style="margin:8px 0">
                  <span>Station Owned (${st.specialty}) · Warehouse Ready</span>
-                 <b>+${(INITIAL_PRICES.station.passiveCreditsPerSecPerRank * st.level * (st.assignedCrewId ? 1.55 : 1)).toFixed(1)} CR/s${st.specialty === 'Research' ? ` · +${4 * st.level} Data/min` : ''}</b>
-                 <div class="dim">${st.assignedCrewId ? 'Commander stationed (+55% yield)' : 'Unassigned — assign Crew in Crew Roster for +55% output'}</div>
+                 <b>Warehouse &amp; Refinery Operational${st.specialty === 'Research' ? ` · +${4 * st.level} Data/min` : ''}</b>
+                 <div class="dim">${st.assignedCrewId ? 'Commander stationed' : 'Unassigned — assign Crew in Crew Roster'}</div>
                </div>`
             : `<div class="row-item">
                  <div>
                    <b>Claim Station Ownership</b>
-                   <div class="dim">Passive Credits + Warehouse Vault · ${INITIAL_PRICES.station.claimCredits} CR + ${INITIAL_PRICES.station.claimData} Data + ${INITIAL_PRICES.station.claimFerronium}x Ferronium</div>
+                   <div class="dim">Unlock Warehouse Vault &amp; +15% System Yield · ${INITIAL_PRICES.station.claimCredits} CR + ${INITIAL_PRICES.station.claimData} Data + ${INITIAL_PRICES.station.claimFerronium}x Ferronium</div>
                  </div>
                  <button type="button" class="${canClaim ? 'primary' : ''}" data-action="claim-station" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${canClaim ? '' : 'disabled'}>Claim</button>
                </div>`
@@ -797,7 +799,7 @@ function renderSystemPoiPopup(
       ${
         poi.kind === 'deposit'
           ? `<div class="row-item">
-               <div><b>Tractor-Beam Harvest</b><div class="dim">Instant Credits, Research Data &amp; Ore</div></div>
+               <div><b>Tractor-Beam Harvest</b><div class="dim">Research Data &amp; Mineral Ore</div></div>
                <button type="button" class="primary" data-action="quick-collect-poi" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}">Collect Now</button>
              </div>`
           : ''
@@ -910,11 +912,11 @@ function renderCardsPopup(state: GameState, backLabel?: string | null): { html: 
         </div>
         <button type="button" class="choice-card" data-action="resolve-card-tactic" data-tactic="safe">
           <b>${escapeHtml(drawn.tacticSafeLabel || 'Safe Evasion')}</b>
-          <span class="dim">Mitigated Hull risk (min ${Math.max(INITIAL_PRICES.minFloorRiskPct, drawn.floorRiskPct)}% floor) · Partial Credit/Data salvage</span>
+          <span class="dim">Mitigated Hull risk (min ${Math.max(INITIAL_PRICES.minFloorRiskPct, drawn.floorRiskPct)}% floor) · Partial Mineral/Data salvage</span>
         </button>
         <button type="button" class="choice-card" data-action="resolve-card-tactic" data-tactic="bold">
           <b>${escapeHtml(drawn.tacticBoldLabel || 'Bold Push')}</b>
-          <span class="dim">145% Credits &amp; full Mineral haul · High chance of Hull &amp; Crew stress</span>
+          <span class="dim">Full Mineral &amp; Data haul · High chance of Hull &amp; Crew stress</span>
         </button>
       </div>
     `;
@@ -1156,7 +1158,7 @@ function renderShipPopup(
   const warpSpecs = getWarpDriveSpecs(state);
 
   const bays: Array<{ key: ShipBayKey; name: string; desc: string; lv: number; deepDetail: string }> = [
-    { key: 'drive', name: 'Helios Drive', desc: '+30% passive Credits/s, +14% flight speed', lv: state.ship.driveLevel, deepDetail: 'Primary fusion thrusters. Accelerates every sector expedition and cuts transit times.' },
+    { key: 'drive', name: 'Helios Drive', desc: '+14% flight speed &amp; cruise response', lv: state.ship.driveLevel, deepDetail: 'Primary fusion thrusters. Accelerates every sector expedition and cuts transit times.' },
     { key: 'cargo', name: 'Cargo Hold Bay', desc: '+14t Cargo capacity & +1 Trade pool per rank', lv: state.ship.cargoLevel, deepDetail: 'Pressurized cargo pods letting you haul heavy -ium minerals or hoard commodities.' },
     { key: 'quarters', name: 'Crew Quarters', desc: '+2 Max Crew Berths per rank (starts at 4)', lv: state.ship.quartersLevel, deepDetail: 'Habitat bunks expanding enlisted Crew slots beyond the starter 4-crew hull limit.' },
     { key: 'officers', name: 'Officer Cabins', desc: '+1 Max Officer Slot & helps unlock Fleet', lv: state.ship.officersLevel, deepDetail: 'Command suites allowing more Officers with double Traits and Fleet Commander duties.' },
@@ -1206,7 +1208,7 @@ function renderShipPopup(
     .join('');
 
   const perks: Array<{ key: 'warpDrive' | 'deepSensors' | 'probeBay' | 'crewQuarters'; name: string; desc: string }> = [
-    { key: 'warpDrive', name: 'Void Drive Harmonics', desc: '+22% Credits output, +2.2 LY Warp Range & +12% speed' },
+    { key: 'warpDrive', name: 'Void Drive Harmonics', desc: '+2.2 LY Warp Range &amp; +12% flight speed' },
     { key: 'deepSensors', name: 'Quantum Deep Sensors', desc: '+1.5 LY Scan Range, +20 Power & -0.8s sweep cooldown' },
     { key: 'probeBay', name: 'Auxiliary Probe Rack', desc: '+1 permanent Recon Probe slot' },
     { key: 'crewQuarters', name: 'Void Crew Berths', desc: '+1 permanent Crew capacity slot' },
@@ -1248,13 +1250,18 @@ function renderShipPopup(
           <div class="dim" style="font-size:0.74rem;text-align:center;margin-top:4px">Tap ship bays or ▶ arrows</div>
         </div>
         <div class="stat-grid" style="margin:0">
-          <div class="stat-tile"><span>Scanner</span><b class="num">${scanRangeLy} LY · ${scanPower} Pwr</b></div>
+          <div class="stat-tile"><span>Hull Integrity</span><b class="num">${Math.round(state.ship.hullHp)}/${state.ship.hullMax}</b></div>
           <div class="stat-tile"><span>Warp Range</span><b class="num">${warpSpecs.maxRangeLy} LY Max</b></div>
-          <div class="stat-tile"><span>Warp Eff</span><b class="num">C x${warpSpecs.chargeEfficiency} · E x${warpSpecs.energyEfficiency}</b></div>
+          <div class="stat-tile"><span>Scanner</span><b class="num">${scanRangeLy} LY · ${scanPower} Pwr</b></div>
           <div class="stat-tile"><span>Cruise · Probes</span><b class="num">x${shipCruiseSpeedMult(state)} · ${maxActiveProbes(state)}</b></div>
         </div>
       </div>
-      ${bayHtml}
+      <details class="disclosure-panel" open>
+        <summary>Systems &amp; Bay Ranks (${bays.length} Ship Bays)</summary>
+        <div class="disclosure-body">
+          ${bayHtml}
+        </div>
+      </details>
     `;
   } else {
     bodyHtml = `
@@ -1650,6 +1657,17 @@ function renderCodexPopup(
         ${errorNotice}
         ${slotRows}
       </div>
+
+      <div class="entity-card" style="margin-top:14px;border-color:rgba(255,122,122,0.45)">
+        <div class="popup-kicker" style="color:var(--danger)">Reset Game Data</div>
+        <div class="row-item" style="border-top:0;padding:4px 0 0">
+          <div>
+            <b>Reset Game to Fresh Start</b>
+            <div class="dim">Erases current mission progress, credits, resources, cargo, and discoveries back to zero while keeping audio &amp; display settings.</div>
+          </div>
+          <button type="button" class="danger" data-action="ask-reset-game">Reset Game</button>
+        </div>
+      </div>
     `;
   }
 
@@ -1658,15 +1676,15 @@ function renderCodexPopup(
     html: `
       <div class="popup-head">
         <div>
-          <div class="popup-kicker">Ship Archive</div>
-          <h2>Codex, Music &amp; Saves</h2>
+          <div class="popup-kicker">Ship Archive &amp; Settings</div>
+          <h2>Codex, Settings &amp; Saves</h2>
         </div>
         ${renderOverlayControls(backLabel, 'Close')}
       </div>
       <div class="tab-strip">
         <button type="button" class="${codexTab === 'discoveries' ? 'active' : ''}" data-action="codex-tab" data-tab="discoveries">Discoveries</button>
         <button type="button" class="${codexTab === 'feed' ? 'active' : ''}" data-action="codex-tab" data-tab="feed">Flight Log</button>
-        <button type="button" class="${codexTab === 'settings' ? 'active' : ''}" data-action="codex-tab" data-tab="settings">Music &amp; Saves</button>
+        <button type="button" class="${codexTab === 'settings' ? 'active' : ''}" data-action="codex-tab" data-tab="settings">Settings &amp; Saves</button>
       </div>
       ${inner}
     `,

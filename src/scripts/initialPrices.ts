@@ -6,8 +6,8 @@ export const INITIAL_PRICES = {
   targetFps: 30,
 
   // Starter Economy (1 permanent Captain + up to 2 Officers + 4 Enlisted Crew base caps)
-  starterCredits: 220,
-  starterData: 20,
+  starterCredits: 0,
+  starterData: 0,
   starterDarkMatter: 0,
   starterCrewCount: 1,
   starterProbes: 2,
@@ -52,8 +52,8 @@ export const INITIAL_PRICES = {
     orderCycleSec: 26,
   },
 
-  // Passive Helios Drive & Warp Capacitor
-  baseCreditsPerSec: 2.2,
+  // Helios Drive & Warp Capacitor (no passive credit printing)
+  baseCreditsPerSec: 0,
   driveLevelOutputMult: 1.3,
   warpChargePerSecBase: 2.8,
   warpChargePerCapLevel: 0.55,
@@ -108,7 +108,7 @@ export const INITIAL_PRICES = {
     dockCooldownSec: 20,
     dockWarpChargeGain: 24,
     systemYieldPerLevel: 0.2,
-    passiveCreditsPerSecPerRank: 1.8,
+    passiveCreditsPerSecPerRank: 0,
   },
 
   // Planet Habitable Outposts
@@ -116,7 +116,7 @@ export const INITIAL_PRICES = {
     settleCredits: 135,
     settleRations: 2,
     settleWater: 2,
-    passiveCreditsPerSec: 1.4,
+    passiveCreditsPerSec: 0,
     passiveDataPerMin: 3.5,
   },
 

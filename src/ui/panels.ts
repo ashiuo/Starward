@@ -38,12 +38,11 @@ import { calculateDistanceLy } from '../scripts/procedural';
 import {
   formatDuration,
   formatNum,
+  getFlagshipSectorPosition,
   getScannerPower,
   getScannerRangeLy,
   getWarpDriveSpecs,
-  hullTierUpgradeCost,
   maxCargoCapacity,
-  passiveCreditsPerSec,
   usedCargoWeight,
 } from '../scripts/state';
 import type {
@@ -94,6 +93,41 @@ export function renderContextDrawerHtml(
   const scanRangeLy = getScannerRangeLy(state);
   const warpPowered = evaluatePowerNetwork(state).activeModules.includes('warpDrive');
 
+  const shipPos = getFlagshipSectorPosition(state);
+
+  if (selection.kind === 'empty') {
+    const distLy = calculateDistanceLy(shipPos.x, shipPos.y, selection.worldX, selection.worldY);
+    const revealedNodes = state.sector.nodes.filter((n) => n.revealed);
+    const nearest = revealedNodes
+      .map((n) => ({ node: n, dist: calculateDistanceLy(n.x, n.y, selection.worldX, selection.worldY) }))
+      .sort((a, b) => a.dist - b.dist)[0];
+
+    return `
+      <div class="drawer-head">
+        <div>
+          <div class="popup-kicker">Deep Space Telemetry</div>
+          <h3>Sector Coordinates</h3>
+        </div>
+        <button type="button" class="drawer-close" data-action="close-overlay" aria-label="Close inspector">✕</button>
+      </div>
+      <div class="stat-grid" style="grid-template-columns:1fr 1fr">
+        <div class="stat-tile"><span>Sector Grid</span><b class="num">${Math.round(selection.worldX)}, ${Math.round(selection.worldY)}</b></div>
+        <div class="stat-tile"><span>From Flagship</span><b class="num">${distLy} LY</b></div>
+        <div class="stat-tile"><span>Radar Reach</span><b class="num" style="color:${distLy <= scanRangeLy ? 'var(--accent)' : 'var(--dim)'}">${distLy <= scanRangeLy ? 'Within Scan' : `${scanRangeLy} LY Max`}</b></div>
+        <div class="stat-tile"><span>Warp Reach</span><b class="num" style="color:${distLy <= warpSpecs.maxRangeLy ? 'var(--accent)' : 'var(--warn)'}">${distLy <= warpSpecs.maxRangeLy ? 'In Warp Range' : `${warpSpecs.maxRangeLy} LY Max`}</b></div>
+      </div>
+      <p class="dim" style="font-size:0.82rem">Open space inside <b>${escapeHtml(state.sector.name)}</b>. ${nearest ? `Nearest revealed beacon: <b>${escapeHtml(nearest.node.name)}</b> (${nearest.dist} LY away).` : ''}</p>
+      <div class="drawer-actions">
+        ${
+          nearest
+            ? `<button type="button" class="primary" data-action="select-node" data-node="${nearest.node.id}">Inspect Nearest: ${escapeHtml(nearest.node.name)}</button>`
+            : ''
+        }
+        <button type="button" data-action="radar-scan">Run Radar Scan (${scanRangeLy} LY)</button>
+      </div>
+    `;
+  }
+
   if (selection.kind === 'neighbor') {
     const marker = state.sector.neighborMarkers?.find((m) => m.id === selection.markerId);
     if (!marker || !marker.discovered) return '';
@@ -129,10 +163,11 @@ export function renderContextDrawerHtml(
   if (selection.kind === 'node') {
     const node = state.sector.nodes.find((n) => n.id === selection.nodeId);
     if (!node || !node.revealed) return '';
-    const isHere = node.id === curNode.id;
-    const distLy = calculateDistanceLy(curNode.x, curNode.y, node.x, node.y);
+    const isHere = node.id === curNode.id && !state.shipTravel;
+    const isInbound = state.shipTravel?.toNodeId === node.id;
+    const distLy = calculateDistanceLy(shipPos.x, shipPos.y, node.x, node.y);
     const inWarpRange = distLy <= warpSpecs.maxRangeLy;
-    const canWarp = !isHere && warpPowered && inWarpRange;
+    const canWarp = !isHere && !isInbound && warpPowered && inWarpRange;
     const sys = node.system;
     const configLabel =
       sys.centralConfig === 'black_hole'
@@ -145,11 +180,13 @@ export function renderContextDrawerHtml(
 
     const warpDisabledReason = isHere
       ? 'Flagship currently stationed in this system.'
-      : !warpPowered
-        ? 'Warp Drive offline (check Ship Power Priority).'
-        : !inWarpRange
-          ? `Too far: ${distLy} LY > ${warpSpecs.maxRangeLy} LY max range. Hop via closer system or upgrade Warp Drive.`
-          : '';
+      : isInbound
+        ? 'Flagship currently flying toward this system.'
+        : !warpPowered
+          ? 'Warp Drive offline (check Ship Power Priority).'
+          : !inWarpRange
+            ? `Too far: ${distLy} LY > ${warpSpecs.maxRangeLy} LY max range. Hop via closer system or upgrade Warp Drive.`
+            : '';
 
     const moonsCount = node.entered ? sys.pois.filter((p) => p.kind === 'moon').length : node.moons;
     const stationPoi = node.entered ? sys.pois.find((p) => p.kind === 'base' && p.station) : undefined;
@@ -177,23 +214,23 @@ export function renderContextDrawerHtml(
         <button type="button" class="drawer-close" data-action="close-overlay" aria-label="Close inspector">✕</button>
       </div>
       <div class="stat-grid" style="grid-template-columns:1fr 1fr">
-        <div class="stat-tile"><span>Distance</span><b class="num">${isHere ? '0.0 LY (Here)' : `${distLy} LY`}</b></div>
+        <div class="stat-tile"><span>Distance</span><b class="num">${isHere ? '0.0 LY (Here)' : isInbound ? `${distLy} LY (Inbound)` : `${distLy} LY`}</b></div>
         <div class="stat-tile"><span>Warp Range</span><b class="num" style="color:${inWarpRange ? 'var(--accent)' : 'var(--warn)'}">${warpSpecs.maxRangeLy} LY max</b></div>
-        <div class="stat-tile"><span>System State</span><b>${node.entered ? 'Entered' : 'Discovered'}</b></div>
-        <div class="stat-tile"><span>Satellites</span><b>${node.entered ? `${sys.pois.filter((p) => p.kind === 'planet').length}P · ${moonsCount}M` : 'Lazy on entry'}</b></div>
+        <div class="stat-tile"><span>System State</span><b>${isInbound ? 'Approaching' : node.entered ? 'Entered' : 'Discovered'}</b></div>
+        <div class="stat-tile"><span>Satellites</span><b>${node.entered ? `${sys.pois.filter((p) => p.kind === 'planet').length}P · ${moonsCount}M` : 'Uncharted'}</b></div>
       </div>
       ${warpDisabledReason && !isHere ? `<div class="warn-callout">${escapeHtml(warpDisabledReason)}</div>` : ''}
       ${anomHtml}
       <div class="drawer-actions">
         ${
-          !isHere
+          !isHere && !isInbound
             ? `<button type="button" class="${canWarp ? 'primary' : ''}" data-action="warp-system" data-node="${node.id}" ${canWarp ? '' : 'disabled'}>
-                 Warp &amp; Enter (${distLy} LY)
+                 Fly to ${escapeHtml(node.name)} (${distLy} LY)
                </button>`
             : ''
         }
-        <button type="button" class="${isHere ? 'primary' : ''}" data-action="enter-system" data-node="${node.id}" ${node.entered || isHere ? '' : 'disabled'} title="${node.entered ? 'Open Orbital System Map' : 'Warp here first to generate and enter this system'}">
-          ${node.entered || isHere ? `Open ${escapeHtml(node.name)} Orbital Map` : 'System Unentered — Warp First'}
+        <button type="button" class="${isHere ? 'primary' : ''}" data-action="enter-system" data-node="${node.id}" ${(node.entered || isHere) && !state.shipTravel ? '' : 'disabled'} title="${node.entered ? 'Open Orbital System Map' : 'Arrive here first to enter this system'}">
+          ${isHere ? `Open ${escapeHtml(node.name)} Orbital Map` : node.entered && !state.shipTravel ? `Open ${escapeHtml(node.name)} Orbital Map` : 'Arrive First to Enter Orbit'}
         </button>
         ${
           stationPoi && isHere
@@ -387,9 +424,6 @@ export function renderPowerSectionHtml(state: GameState): string {
         <div style="font-size:0.82rem">${escapeHtml(snap.bottleneckSummary)}</div>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
-        <button type="button" class="danger" style="min-height:32px;padding:4px 9px;font-size:0.78rem" data-action="sim-reactor-hit" data-dmg="45" title="Test partial & critical reactor damage states">
-          Test Reactor Hit (+45%)
-        </button>
         ${
           net.reactor.damagePct > 0
             ? `<button type="button" class="primary" style="min-height:32px;padding:4px 9px;font-size:0.78rem" data-action="start-activity" data-recipe="ship_reactor_repair" data-node="${curNode.id}" ${curStation ? `data-poi="${escapeHtml(curStation.id)}"` : ''} data-offset="0">
@@ -404,26 +438,18 @@ export function renderPowerSectionHtml(state: GameState): string {
       <div class="stat-tile">
         <span>Reactor Output</span>
         <b class="num">${snap.reactorEffectiveMw} / ${snap.reactorMaxMw} MW</b>
-        <div class="dim" style="font-size:0.74rem">Damage ${Math.round(net.reactor.damagePct)}% · ${net.reactor.offlineReason === 'none' ? 'Online' : net.reactor.offlineReason.replace('_', ' ').toUpperCase()}</div>
       </div>
       <div class="stat-tile">
-        <span>Distributor Cap</span>
+        <span>Distributor Delivered</span>
         <b class="num">${snap.deliveredMw} / ${snap.distributorCapMw} MW</b>
-        <div class="dim" style="font-size:0.74rem">Total Module Demand: ${snap.totalDemandMw} MW</div>
       </div>
       <div class="stat-tile">
         <span>Reserve Storage</span>
         <b class="num">${Math.round(snap.reserveCurrent)} / ${snap.reserveMax} MWs</b>
-        <div class="dim" style="font-size:0.74rem">Net Rate: ${snap.reserveNetRateMw >= 0 ? '+' : ''}${snap.reserveNetRateMw} MW/s</div>
-      </div>
-      <div class="stat-tile">
-        <span>Reliability / Eff</span>
-        <b class="num">Rel Mk.${net.reactor.reliabilityLevel} · Eff Mk.${net.reactor.efficiencyLevel}</b>
-        <div class="dim" style="font-size:0.74rem">Mitigates core hits &amp; reserve drain</div>
       </div>
     </div>
 
-    <div class="popup-kicker">Power Priority Profile (Automatic Load Shedding Order)</div>
+    <div class="popup-kicker">Power Priority Profile (Load Shedding)</div>
     <div class="tab-strip" style="margin-bottom:10px">
       ${profiles
         .map(
@@ -432,59 +458,69 @@ export function renderPowerSectionHtml(state: GameState): string {
         .join('')}
     </div>
     <div class="dim" style="font-size:0.79rem;margin-bottom:10px">
-      ${net.activeProfile === 'custom' ? 'Custom priority order active — use ▲/▼ arrows below to reorder load shedding priority.' : escapeHtml(POWER_PROFILES[net.activeProfile].desc)}
+      ${net.activeProfile === 'custom' ? 'Custom priority order active — expand module order below to adjust.' : escapeHtml(POWER_PROFILES[net.activeProfile].desc)}
     </div>
 
-    ${snap.allocations
-      .map((a) => {
-        const meta = POWER_MODULES[a.id];
-        return `
-          <div class="row-item" style="padding:8px 0">
-            <div style="min-width:0">
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                <span class="rank-badge num">#${a.priorityRank}</span>
-                <b>${escapeHtml(a.name)}</b>
-                <span class="state-chip ${a.powered ? 'on' : meta.criticalIfUnpowered ? 'crit' : 'off'}">
-                  ${a.powered ? 'POWERED' : 'SHED'}
-                </span>
-                <span class="dim num">${a.demandMw} MW</span>
+    <details class="disclosure-panel" ${net.activeProfile === 'custom' || snap.bottleneck !== 'none' ? 'open' : ''}>
+      <summary>Module Power Allocation &amp; Priority Order (${snap.allocations.filter((a) => a.powered).length}/${snap.allocations.length} Active · Rel Mk.${net.reactor.reliabilityLevel})</summary>
+      <div class="disclosure-body">
+        <div class="dim" style="font-size:0.76rem;margin-bottom:6px">Total Demand: ${snap.totalDemandMw} MW · Reserve Net: ${snap.reserveNetRateMw >= 0 ? '+' : ''}${snap.reserveNetRateMw} MW/s · Eff Mk.${net.reactor.efficiencyLevel}</div>
+        ${snap.allocations
+          .map((a) => {
+            const meta = POWER_MODULES[a.id];
+            return `
+              <div class="row-item" style="padding:8px 0">
+                <div style="min-width:0">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <span class="rank-badge num">#${a.priorityRank}</span>
+                    <b>${escapeHtml(a.name)}</b>
+                    <span class="state-chip ${a.powered ? 'on' : meta.criticalIfUnpowered ? 'crit' : 'off'}">
+                      ${a.powered ? 'POWERED' : 'SHED'}
+                    </span>
+                    <span class="dim num">${a.demandMw} MW</span>
+                  </div>
+                  <div class="dim" style="font-size:0.77rem">${escapeHtml(a.shutdownReason || meta.summary)}</div>
+                </div>
+                <div style="display:flex;gap:4px">
+                  <button type="button" style="min-height:30px;padding:2px 8px;font-size:0.76rem" data-action="move-power-prio" data-module="${a.id}" data-dir="-1" ${a.priorityRank === 1 ? 'disabled' : ''}>▲</button>
+                  <button type="button" style="min-height:30px;padding:2px 8px;font-size:0.76rem" data-action="move-power-prio" data-module="${a.id}" data-dir="1" ${a.priorityRank === snap.allocations.length ? 'disabled' : ''}>▼</button>
+                </div>
               </div>
-              <div class="dim" style="font-size:0.77rem">${escapeHtml(a.shutdownReason || meta.summary)}</div>
-            </div>
-            <div style="display:flex;gap:4px">
-              <button type="button" style="min-height:30px;padding:2px 8px;font-size:0.76rem" data-action="move-power-prio" data-module="${a.id}" data-dir="-1" ${a.priorityRank === 1 ? 'disabled' : ''}>▲</button>
-              <button type="button" style="min-height:30px;padding:2px 8px;font-size:0.76rem" data-action="move-power-prio" data-module="${a.id}" data-dir="1" ${a.priorityRank === snap.allocations.length ? 'disabled' : ''}>▼</button>
-            </div>
-          </div>
-        `;
-      })
-      .join('')}
+            `;
+          })
+          .join('')}
+      </div>
+    </details>
 
-    <div class="popup-kicker" style="margin-top:14px">Ship &amp; Power Modular Upgrades (Material From Ship Cargo Only)</div>
-    ${ACTIVITY_RECIPES.filter((r) => r.locationKind === 'ship')
-      .map((r) => {
-        const el = evaluateRecipeEligibility(state, r, curStation, stCaps, true);
-        const mats = Object.entries(r.materials)
-          .map(([gid, q]) => `${q}x ${getGoodDef(gid as GoodId).name}`)
-          .join(', ');
-        return `
-          <div class="row-item">
-            <div>
-              <b>${escapeHtml(r.title)}</b> <span class="dim num">(${formatStarwardDuration(r.durationSimMs)})</span>
-              <div class="dim" style="font-size:0.78rem">${escapeHtml(r.description)}</div>
-              <div class="dim" style="font-size:0.76rem;color:${el.canStartNow ? 'var(--accent)' : 'var(--warn)'}">
-                Cost: ${r.creditsCost} CR${r.dataCost ? ` + ${r.dataCost} Data` : ''} + ${mats || 'None'} ·
-                ${el.canStartNow ? 'Ready in Ship Cargo' : escapeHtml(el.missingReasons[0] || '')}
+    <details class="disclosure-panel" style="margin-top:10px">
+      <summary>Ship &amp; Power Modular Upgrades (${ACTIVITY_RECIPES.filter((r) => r.locationKind === 'ship').length} Available)</summary>
+      <div class="disclosure-body">
+        ${ACTIVITY_RECIPES.filter((r) => r.locationKind === 'ship')
+          .map((r) => {
+            const el = evaluateRecipeEligibility(state, r, curStation, stCaps, true);
+            const mats = Object.entries(r.materials)
+              .map(([gid, q]) => `${q}x ${getGoodDef(gid as GoodId).name}`)
+              .join(', ');
+            return `
+              <div class="row-item">
+                <div>
+                  <b>${escapeHtml(r.title)}</b> <span class="dim num">(${formatStarwardDuration(r.durationSimMs)})</span>
+                  <div class="dim" style="font-size:0.78rem">${escapeHtml(r.description)}</div>
+                  <div class="dim" style="font-size:0.76rem;color:${el.canStartNow ? 'var(--accent)' : 'var(--warn)'}">
+                    Cost: ${r.creditsCost} CR${r.dataCost ? ` + ${r.dataCost} Data` : ''} + ${mats || 'None'} ·
+                    ${el.canStartNow ? 'Ready in Ship Cargo' : escapeHtml(el.missingReasons[0] || '')}
+                  </div>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <button type="button" class="${el.canStartNow ? 'primary' : ''}" data-action="start-activity" data-recipe="${r.id}" data-node="${curNode.id}" ${curStation ? `data-poi="${escapeHtml(curStation.id)}"` : ''} data-offset="0" ${el.canStartNow ? '' : 'disabled'}>Start Now</button>
+                  <button type="button" data-action="start-activity" data-recipe="${r.id}" data-node="${curNode.id}" ${curStation ? `data-poi="${escapeHtml(curStation.id)}"` : ''} data-offset="${STARWARD_HOUR_MS}" ${el.canScheduleFuture ? '' : 'disabled'}>+1h Sched</button>
+                </div>
               </div>
-            </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap">
-              <button type="button" class="${el.canStartNow ? 'primary' : ''}" data-action="start-activity" data-recipe="${r.id}" data-node="${curNode.id}" ${curStation ? `data-poi="${escapeHtml(curStation.id)}"` : ''} data-offset="0" ${el.canStartNow ? '' : 'disabled'}>Start Now</button>
-              <button type="button" data-action="start-activity" data-recipe="${r.id}" data-node="${curNode.id}" ${curStation ? `data-poi="${escapeHtml(curStation.id)}"` : ''} data-offset="${STARWARD_HOUR_MS}" ${el.canScheduleFuture ? '' : 'disabled'}>+1h Sched</button>
-            </div>
-          </div>
-        `;
-      })
-      .join('')}
+            `;
+          })
+          .join('')}
+      </div>
+    </details>
   `;
 }
 
@@ -503,7 +539,6 @@ export function renderCargoTransfersPopupHtml(
     otherViews[0] ||
     null;
 
-  const hullCost = hullTierUpgradeCost(state.ship.hullTier);
   const cargoPct = Math.round((usedCargoWeight(state) / Math.max(1, maxCargoCapacity(state))) * 100);
 
   const renderInvColumn = (label: string, view: typeof shipView | null, counterpartKey: string | null, dirToCounterpart: 'ship->other' | 'other->ship') => {
@@ -608,13 +643,6 @@ export function renderCargoTransfersPopupHtml(
       <div class="transfer-grid">
         ${renderInvColumn('Source / Ship', shipView, chosenOther?.key || null, 'ship->other')}
         ${renderInvColumn('Destination Facility / Ship', chosenOther, chosenOther ? shipView.key : null, 'other->ship')}
-      </div>
-
-      <div class="entity-card" style="margin-top:12px;border-style:dashed;border-color:rgba(183,140,255,0.45)">
-        <div class="popup-kicker" style="color:var(--purple)">Concept Preview · Logistics Automation</div>
-        <div class="dim" style="font-size:0.82rem">
-          Automated shuttle drones &amp; inter-station haulers (using Energy and Pilot assignment) are <b>planned for a post-prototype release</b> and not simulated yet. Right now every transfer happens instantaneously when your Flagship docks in the same system. Ship upgrades draw exclusively from Flagship Cargo (e.g. Hull Tier ${state.ship.hullTier + 1} needs ${hullCost.ferronium}x Ferronium here).
-        </div>
       </div>
     `,
   };
@@ -840,9 +868,6 @@ export function renderEventsHistoryPopupHtml(
             )
             .join('')}
         </div>
-        <button type="button" class="void-btn" style="min-height:32px;padding:4px 10px;font-size:0.78rem" data-action="trigger-sample-events">
-          Trigger Sample Events (Dev)
-        </button>
       </div>
 
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
@@ -911,7 +936,7 @@ export function renderOfflineSummaryPopupHtml(state: GameState): { html: string;
             <div class="stat-grid">
               <div class="stat-tile"><span>Real Time Away</span><b class="num">${formatDuration(sum.elapsedRealSec)}</b><div class="dim" style="font-size:0.74rem">${sum.elapsedRealSec > sum.cappedRealSec ? 'Capped at 24h max' : 'Full interval simulated'}</div></div>
               <div class="stat-tile"><span>Starward Elapsed</span><b class="num">${formatStarwardDuration(sum.elapsedSimMs)}</b></div>
-              <div class="stat-tile"><span>Passive Gains</span><b class="num">+${formatNum(sum.creditsEarned)} CR · +${sum.dataEarned} Data</b></div>
+              <div class="stat-tile"><span>Passive Gains</span><b class="num">+${sum.dataEarned} Data</b></div>
               <div class="stat-tile"><span>Passive Scans</span><b class="num">${sum.passiveSystemsFound} System(s)</b></div>
             </div>
             ${

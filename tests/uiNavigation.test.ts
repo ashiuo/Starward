@@ -139,9 +139,10 @@ test('Scenario A, E, F: Minimal HUD, consolidated NavMenu, pure SVG Map, and ove
   assert.equal(mapHtml.includes('map-overlay-hud'), false);
 
   const navMenuHtml = renderNavMenuHtml(state, null);
-  for (const requiredPopup of ['ship', 'cargo', 'crew', 'jump', 'cards', 'fleet', 'calendar', 'factions', 'events', 'codex', 'prototypeNote']) {
+  for (const requiredPopup of ['ship', 'cargo', 'crew', 'jump', 'cards', 'fleet', 'calendar', 'factions', 'events', 'codex']) {
     assert.ok(navMenuHtml.includes(`data-popup="${requiredPopup}"`), `Menu missing route to ${requiredPopup}`);
   }
+  assert.equal(navMenuHtml.includes('data-popup="prototypeNote"'), false);
 
   const contextHtml = renderContextDrawerHtml(state, { kind: 'node', nodeId: 0 }, NOW);
   assert.ok(contextHtml.includes('data-action="close-overlay"'));
@@ -269,7 +270,7 @@ test('Portrait orientation gate clarifies background simulation, preserves open 
     const gameState = createFreshState('slot-1', NOW);
     const ui = new UIStateController();
     ui.openPopup({ type: 'ship', tab: 'power' });
-    const creditsBefore = gameState.credits;
+    const simTimeBefore = gameState.calendar.simTimeMs;
 
     // Landscape -> Portrait (360x800)
     vw = 360;
@@ -284,9 +285,10 @@ test('Portrait orientation gate clarifies background simulation, preserves open 
     assert.equal(fakeGate.hidden, false);
     assert.equal(docEl.dataset.orientation, 'portrait');
 
-    // Simulation continues progressing in portrait (gate does not pause sim)
+    // Simulation continues progressing in portrait (gate does not pause sim), with 0 free credits
     advanceSimulation(gameState, NOW + 3000);
-    assert.ok(gameState.credits > creditsBefore);
+    assert.ok(gameState.calendar.simTimeMs > simTimeBefore);
+    assert.equal(gameState.credits, 0);
     assert.equal(ui.getActivePopup()?.type, 'ship');
 
     // Portrait -> Landscape (640x360) -> Portrait -> Landscape (915x412)

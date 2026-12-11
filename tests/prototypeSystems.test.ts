@@ -85,6 +85,10 @@ test('Lazy deterministic solar system generation supports single, binary, ternar
   assert.equal(target.system.pois.length, 0);
 
   const warpRes = warpToSystem(state, target.id, NOW);
+  assert.ok(state.shipTravel !== null, 'warpToSystem should initiate continuous transit');
+  assert.equal(state.currentNodeId, 0, 'flagship must not teleport synchronously on departure');
+  advanceSimulation(state, NOW + 10_000);
+  assert.equal(state.shipTravel, null);
   assert.equal(state.currentNodeId, target.id);
   assert.equal(target.entered, true);
   assert.ok(target.system.pois.length > 0, warpRes.toast);

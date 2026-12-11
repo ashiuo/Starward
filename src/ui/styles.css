@@ -986,6 +986,66 @@ button:disabled {
   opacity: 0.78;
 }
 
+.flagship-sprite {
+  pointer-events: none;
+  will-change: transform;
+}
+
+.map-longpress-ring {
+  position: absolute;
+  width: 54px;
+  height: 54px;
+  margin-left: -27px;
+  margin-top: -27px;
+  border-radius: 999px;
+  border: 2px solid var(--accent);
+  background: radial-gradient(circle, rgba(100, 244, 223, 0.22) 0%, rgba(100, 244, 223, 0) 70%);
+  box-shadow: 0 0 18px rgba(100, 244, 223, 0.45);
+  pointer-events: none;
+  z-index: 6;
+  animation: longPressPulse 0.62s var(--ease-out) forwards;
+}
+
+.disclosure-panel {
+  border: 1px solid rgba(112, 168, 232, 0.22);
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  padding: 2px 12px;
+}
+
+.disclosure-panel > summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 10px 2px;
+  font: 600 0.84rem "Chakra Petch", sans-serif;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.disclosure-panel > summary::-webkit-details-marker {
+  display: none;
+}
+
+.disclosure-panel > summary::after {
+  content: "▸";
+  font-size: 0.9rem;
+  color: var(--dim);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.disclosure-panel[open] > summary::after {
+  transform: rotate(90deg);
+}
+
+.disclosure-body {
+  padding-bottom: 10px;
+  border-top: 1px solid rgba(112, 168, 232, 0.16);
+}
+
 /* ==========================================================================
    MANAGEMENT PANEL CARDS, TABLES & CONTROLS
    ========================================================================== */
@@ -1651,6 +1711,21 @@ button:disabled {
   100% {
     opacity: 0;
     transform: translate(-50%, -46px) scale(0.96);
+  }
+}
+
+@keyframes longPressPulse {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.45);
+  }
+  70% {
+    opacity: 0.88;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.25);
   }
 }
 

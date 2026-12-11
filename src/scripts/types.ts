@@ -496,11 +496,25 @@ export interface DiscoveryEntry {
   timestamp: number;
 }
 
+export interface ShipTravelState {
+  scope: 'sector';
+  fromNodeId: number;
+  toNodeId: number;
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  elapsedMs: number;
+  durationMs: number;
+  headingDeg: number;
+}
+
 export type ContextSelection =
   | null
   | { kind: 'node'; nodeId: number }
   | { kind: 'neighbor'; markerId: string }
-  | { kind: 'poi'; nodeId: number; poiId: string; subTab?: 'overview' | 'trade' | 'contracts' | 'facility' | 'outpost' };
+  | { kind: 'poi'; nodeId: number; poiId: string; subTab?: 'overview' | 'trade' | 'contracts' | 'facility' | 'outpost' }
+  | { kind: 'empty'; worldX: number; worldY: number };
 
 export type PopupKind =
   | null
@@ -540,6 +554,7 @@ export interface CompactSavePayload {
   unlockedSectorDepth: number;
   currentNodeId?: number;
   currentPoiId?: string | null;
+  shipTravel?: ShipTravelState | null;
   passiveScanProgress?: number;
   currentSector: SectorDelta;
   sectorsByDepth: Record<number, SectorDelta>;
@@ -598,6 +613,7 @@ export interface GameState {
   unlockedSectorDepth: number;
   currentNodeId: number;
   currentPoiId: string | null;
+  shipTravel: ShipTravelState | null;
   passiveScanProgress: number;
   sector: StarSector;
   sectorsByDepth: Record<number, SectorDelta>;

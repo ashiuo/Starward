@@ -73,9 +73,9 @@ export function renderNavMenuHtml(state: GameState, activeSystemNodeId: number |
         <div class="nav-group-title">Ship</div>
         <div class="nav-tile-grid">
           ${menuItem(
-            'Power Network',
-            `${powerSnap.deliveredMw}/${powerSnap.reactorEffectiveMw} MW · ${powerSnap.bottleneck === 'none' ? 'Nominal' : powerSnap.bottleneck.replace('_', ' ')}`,
-            'data-action="open-popup" data-popup="ship" data-tab="power"',
+            'Flagship &amp; Systems',
+            `Tier ${state.ship.hullTier} · Hull ${Math.round(state.ship.hullHp)}/${state.ship.hullMax} · ${powerSnap.deliveredMw}/${powerSnap.reactorEffectiveMw} MW`,
+            'data-action="open-popup" data-popup="ship" data-tab="modules"',
             powerSnap.bottleneck === 'reactor_offline' || powerSnap.bottleneck === 'reserve_empty'
               ? 'danger'
               : powerSnap.bottleneck !== 'none'
@@ -83,20 +83,9 @@ export function renderNavMenuHtml(state: GameState, activeSystemNodeId: number |
                 : 'accent',
           )}
           ${menuItem(
-            'Systems &amp; Bay Ranks',
-            `Hull ${Math.round(state.ship.hullHp)}/${state.ship.hullMax} · Tier ${state.ship.hullTier}`,
-            'data-action="open-popup" data-popup="ship" data-tab="modules"',
-          )}
-          ${menuItem(
             'Cargo &amp; Transfers',
             `${cargoUsed}/${cargoMax}t Hold · 0s Dock Transfer`,
             'data-action="open-popup" data-popup="cargo"',
-          )}
-          ${menuItem(
-            'Hull &amp; Void Perks',
-            `${formatNum(state.darkMatter)} DM · Evolve &amp; Repair`,
-            'data-action="open-popup" data-popup="ship" data-tab="facilities"',
-            'void',
           )}
           ${menuItem(
             'Crew Roster',
@@ -180,14 +169,9 @@ export function renderNavMenuHtml(state: GameState, activeSystemNodeId: number |
             'data-action="open-popup" data-popup="codex" data-codex-tab="feed"',
           )}
           ${menuItem(
-            'Audio, VFX &amp; 3-Slot Saves',
-            `Slot ${state.slotId.replace('slot-', '')} Active · IndexedDB`,
+            'Settings, Reset &amp; Saves',
+            `Slot ${state.slotId.replace('slot-', '')} Active · Audio &amp; Reset`,
             'data-action="open-popup" data-popup="codex" data-codex-tab="settings"',
-          )}
-          ${menuItem(
-            'Prototype Notes',
-            'Systems &amp; Scope Reference',
-            'data-action="open-popup" data-popup="prototypeNote"',
           )}
         </div>
       </section>

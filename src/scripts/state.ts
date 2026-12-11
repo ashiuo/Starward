@@ -26,6 +26,7 @@ import type {
   SectorNode,
   ShipBayKey,
   ShipSystems,
+  ShipTravelState,
   StarSector,
 } from './types';
 
@@ -148,34 +149,32 @@ export function stationUpgradeCost(level: number): { credits: number; data: numb
   };
 }
 
-export function passiveCreditsPerSec(state: GameState): number {
-  const driveBase =
-    INITIAL_PRICES.baseCreditsPerSec * Math.pow(INITIAL_PRICES.driveLevelOutputMult, state.ship.driveLevel - 1);
+export function passiveCreditsPerSec(_state: GameState): number {
+  return 0;
+}
 
-  const engineerBonus = state.crew
-    .filter((c) => c.role === 'Engineer' && c.assignment.kind === 'ship')
-    .reduce((acc, c) => acc + 0.18 * (1 + (c.level - 1) * 0.12), 0);
-
-  const chartedCount = Math.max(0, state.sector.nodes.filter((n) => n.charted).length - 1);
-
-  let facilityCredits = 0;
-  for (const node of state.sector.nodes) {
-    for (const poi of node.system.pois) {
-      if (poi.station?.claimed) {
-        const crewBoost = poi.station.assignedCrewId ? 1.55 : 1;
-        const specBoost = poi.station.specialty === 'Mining' || poi.station.specialty === 'Refinery' ? 1.3 : 1;
-        facilityCredits += INITIAL_PRICES.station.passiveCreditsPerSecPerRank * poi.station.level * crewBoost * specBoost;
-      }
-      if (poi.hub?.outpostSettled) {
-        const crewBoost = poi.hub.outpostCrewId ? 1.55 : 1;
-        facilityCredits += INITIAL_PRICES.outpost.passiveCreditsPerSec * (1 + state.sector.depth * 0.2) * crewBoost;
-      }
-    }
+export function getFlagshipSectorPosition(state: GameState): {
+  x: number;
+  y: number;
+  headingDeg: number;
+  inTransit: boolean;
+} {
+  if (state.shipTravel) {
+    const t = Math.max(0, Math.min(1, state.shipTravel.elapsedMs / Math.max(1, state.shipTravel.durationMs)));
+    return {
+      x: state.shipTravel.fromX + (state.shipTravel.toX - state.shipTravel.fromX) * t,
+      y: state.shipTravel.fromY + (state.shipTravel.toY - state.shipTravel.fromY) * t,
+      headingDeg: state.shipTravel.headingDeg,
+      inTransit: true,
+    };
   }
-
-  const sectorBonus = 1 + chartedCount * 0.11 + (state.sector.depth - 1) * 0.16;
-  const voidBonus = 1 + (state.voidPerks.warpDrive || 0) * 0.22;
-  return Number((driveBase * (1 + engineerBonus) * sectorBonus * voidBonus + facilityCredits).toFixed(2));
+  const curNode = state.sector.nodes.find((n) => n.id === state.currentNodeId) || state.sector.nodes[0];
+  return {
+    x: (curNode?.x ?? 450) + 17,
+    y: (curNode?.y ?? 260) - 14,
+    headingDeg: -24,
+    inTransit: false,
+  };
 }
 
 export function passiveDataPerMin(state: GameState): number {
@@ -347,12 +346,7 @@ export function createFreshState(slotId: SaveSlotId = 'slot-1', now = Date.now()
     warpCharge: 100,
     lastScanTime: 0,
     lastPayrollAt: now,
-    cargo: {
-      rations: 3,
-      water: 3,
-      stardust_ore: 2,
-      ferronium: 2,
-    },
+    cargo: {},
     shipReservedCargo: {},
     reputation: {
       league: 10,
@@ -362,6 +356,7 @@ export function createFreshState(slotId: SaveSlotId = 'slot-1', now = Date.now()
     unlockedSectorDepth: 1,
     currentNodeId: 0,
     currentPoiId: 'poi-base-0',
+    shipTravel: null,
     passiveScanProgress: 0,
     sector,
     sectorsByDepth: {},
@@ -425,7 +420,7 @@ export function createFreshState(slotId: SaveSlotId = 'slot-1', now = Date.now()
     feed: [
       {
         time: now,
-        text: `Captain ${captain.name} commissioned at Helios Anchor in ${sector.name} (${INITIAL_PRICES.starterCredits} CR).`,
+        text: `Captain ${captain.name} commissioned at Helios Anchor in ${sector.name} (0 CR).`,
       },
     ],
     sfxEnabled: true,
@@ -667,6 +662,7 @@ export function dehydrateState(state: GameState, now = Date.now()): CompactSaveP
     unlockedSectorDepth: state.unlockedSectorDepth,
     currentNodeId: state.currentNodeId,
     currentPoiId: state.currentPoiId,
+    ...(state.shipTravel ? { shipTravel: { ...state.shipTravel } } : {}),
     passiveScanProgress: state.passiveScanProgress,
     currentSector: curDelta,
     sectorsByDepth: allSectors,
@@ -752,6 +748,35 @@ export function hydrateState(raw: unknown, slotIdFallback: SaveSlotId = 'slot-1'
     : 0;
   ensureNodeSystem(sector.nodes[currentNodeId], sector.depth, sector.seed);
 
+  let shipTravel: ShipTravelState | null = null;
+  if (obj.shipTravel && typeof obj.shipTravel === 'object') {
+    const st = obj.shipTravel;
+    const destOk = sector.nodes.some((n) => n.id === st.toNodeId && n.revealed);
+    if (
+      st.scope === 'sector' &&
+      destOk &&
+      Number.isFinite(st.fromX) &&
+      Number.isFinite(st.fromY) &&
+      Number.isFinite(st.toX) &&
+      Number.isFinite(st.toY) &&
+      Number.isFinite(st.durationMs) &&
+      st.durationMs > 0
+    ) {
+      shipTravel = {
+        scope: 'sector',
+        fromNodeId: Number.isInteger(st.fromNodeId) ? st.fromNodeId : currentNodeId,
+        toNodeId: st.toNodeId,
+        fromX: st.fromX,
+        fromY: st.fromY,
+        toX: st.toX,
+        toY: st.toY,
+        elapsedMs: Math.max(0, Math.min(st.durationMs, Number(st.elapsedMs) || 0)),
+        durationMs: st.durationMs,
+        headingDeg: Number.isFinite(st.headingDeg) ? st.headingDeg : -24,
+      };
+    }
+  }
+
   return {
     schemaVersion: SCHEMA_VERSION,
     slotId,
@@ -773,6 +798,7 @@ export function hydrateState(raw: unknown, slotIdFallback: SaveSlotId = 'slot-1'
     unlockedSectorDepth: Math.max(1, Math.floor(Number(obj.unlockedSectorDepth) || sector.depth)),
     currentNodeId,
     currentPoiId: typeof obj.currentPoiId === 'string' || obj.currentPoiId === null ? obj.currentPoiId : null,
+    shipTravel,
     passiveScanProgress: Math.max(0, Math.min(1, Number(obj.passiveScanProgress) || 0)),
     sector,
     sectorsByDepth: obj.sectorsByDepth && typeof obj.sectorsByDepth === 'object' ? obj.sectorsByDepth : { [sector.depth]: obj.currentSector },
