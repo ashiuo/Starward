@@ -1,0 +1,13 @@
+I read `Docs/recovery 01.md` (**Recovery Task 01: Rebuild the Flight, Approach, Docking and Undocking Foundation**) and inspected how flight, orbital positioning, docking, and engine checks currently work across the codebase.
+
+### Summary of `Docs/recovery 01.md`
+- **Scope:** Replace instant/UI-only station and orbital behavior with a coherent two-scale flight model (sector warp vs. continuous local star-system movement), real approach/docking/undocking state transitions, and authoritative engine-side location/range/docking enforcement—while preserving the Vanilla TypeScript + Vite + DOM/SVG architecture, save-slot compatibility (`SCHEMA_VERSION`), and existing progression/economy.
+- **Required Deliverables:** Real local flight + approach/docking/undocking mechanics, engine validation across station/POI services, automated tests covering all listed scenarios (`npm test`, `npm run lint`, `npm run build`), and `Docs/recovery-task-01-flight-and-docking-report.md`.
+
+### Current Baseline Findings (Part 1 Investigation)
+- **Sector Warp (`warpToSystem`, `advanceSimulation`, `completeFlagshipArrival`):** Functional for sector-level transit (`shipTravel` with `scope: 'sector'`, smoothed between ticks in `shell.ts` via `computeLiveShipTarget` / `ensureShipAnimationLoop`). However, arrival clears `currentPoiId = null` with no local coordinates inside the star system.
+- **Local System Movement:** Missing. `renderSystemOrbitalMap` (`src/ui/starMap.ts`) places the flagship statically at fixed offsets (`cx + 52, cy - 28` or next to `currentPoiId`), with no local flight state, destination course, travel, or approach range.
+- **Docking & Undocking (`dockAtStation`):** Incomplete and non-persistent. `dockAtStation` (`src/scripts/engine.ts`) only applies hull/warp recovery on a cooldown; it does not verify system presence, `!shipTravel`, or docking range, never sets any docked POI/state (`currentPoiId` stays `null`), and has no undock action.
+- **Engine-Level Location Validation:** Mostly absent. Stage 1 disables remote/transit buttons in UI renderers (`panels.ts`, `popups.ts`), and `logistics.ts` checks `currentNodeId === node.id` (without checking `shipTravel` or docking/proximity), while engine functions (`buyHubGood`, `sellHubGood`, `depositWarehouseGood`, `withdrawWarehouseGood`, `claimSystemStation`, `upgradeSystemStation`, `refineMineralAtStation`, `acceptFactionContract`, `settlePlanetOutpost`, `quickCollectSmallPoi`, `startCardRun`, `resolveAnomalyChoice`, `startFacilityActivityAction`) currently execute even if called from another system, mid-transit, or outside range.
+
+Would you like me to go ahead and implement Recovery Task 01 (`Docs/recovery 01.md`) now?
