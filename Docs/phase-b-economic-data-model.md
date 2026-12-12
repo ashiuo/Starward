@@ -1,0 +1,467 @@
+# Starward — Phase B: Economic Data Model & Architecture Specification
+
+**Status:** Design Only (no runtime code or schema version changes in Phase B)  
+**Source Documents:** `Docs/latest-prompt.md` (Phase B Spec), `Docs/phase-a-economy-audit.md` (Phase A Audit)  
+**Target Stack:** Vanilla TypeScript + Vite + DOM/SVG (`src/scripts/*`)
+
+---
+
+## 1. Architectural Guardrails & Continuity
+
+This architecture preserves Starward's existing Vanilla TypeScript, Vite, DOM/SVG, and deterministic delta-save foundations while replacing non-physical loops with persistent, source-backed economics:
+
+1. **Same engine, no second economy:** All new data structures extend `src/scripts/types.ts`, `src/scripts/goods.ts`, `src/scripts/logistics.ts`, `src/scripts/economy.ts`, `src/scripts/procedural.ts`, `src/scripts/activities.ts`, and `src/scripts/state.ts`. Existing `quoteTrade` pricing ladders, cargo reservation semantics, and `CalendarAndSimState` remain core pillars.
+2. **No orbital mechanics:** Planets, moons, stations, and asteroid belts stay at fixed `(x, y)` system coordinates (`SystemPoi.orbitRadius`, `angleDeg`, `x`, `y`).
+3. **Identifier preservation:** Every existing `GoodId`, `FactionId`, `StationSpecialty`, `HubArchetype`, and `FacilityCapability` identifier remains valid so existing schema v3 saves load cleanly.
+4. **Strict boundary:** No type, function, or schema edits are executed in Phase B; interfaces below are implementation-ready architectural blueprints for Phases C–F.
+
+```
+[Deterministic Geology] ──(Survey)──► [Discovered NaturalDeposit]
+                                               │
+                                    (Extraction Facility + Energy + Upkeep)
+                                               ▼
+[Facility Input Buffer] ──(ProductionRecipe + Job on Starward SimTime)──► [Facility Output Buffer]
+                                                                                 │
+                 ┌───────────────────────────────────────────────────────────────┘
+                 ▼ (Hauling / Logistics Transfer — never auto-teleported to global pool)
+     [Outpost / Station Warehouse] ◄──(Flagship Cargo / Fleet)──► [Local Commercial Market]
+```
+
+---
+
+## 2. Goods Catalogue & Taxonomy
+
+### 2.1 Classification Taxonomy
+
+Replace the coarse `GoodCategory = 'good' | 'mineral'` split with a 6-class taxonomy (`EconomicClass`) while retaining `legacyCategory: 'good' | 'mineral'` for UI/save backwards compatibility:
+
+1. `raw_resource`: Primary planetary, lunar, atmospheric, aqueous, agricultural, or asteroid extractions (`raw_resource` items can only enter the world from deposits, belts, or farms).
+2. `intermediate_material`: Refined metals, industrial chemicals, precision alloys, and opto-electronic substrates manufactured from raw inputs.
+3. `finished_good`: Complex manufactured end-products ready for colony demand or specialized distribution.
+4. `consumable`: Goods consumed directly by crews, stations, or colonies for survival, morale, health, or life support.
+5. `component_equipment`: Modular industrial/ship hardware installed in shipyards, stations, outposts, and facility maintenance.
+6. `special_non_cargo`: Account-level balances (`credits`, `data`, `darkMatter`) — **never** physical cargo, weight `0`, excluded from `MarketState.stock` and `LocationInventoryView`.
+
+Goods may also carry optional `roleTags` (e.g., `'life_support'`, `'medical'`, `'structural'`, `'exotic'`, `'reagent'`) when a raw resource also serves a life-support role (e.g., `water`).
+
+### 2.2 Complete Proposed Goods Catalogue (16 Physical + 3 Non-Cargo)
+
+#### A. Existing 11 Physical Goods (Preserved IDs)
+
+| Stable ID | Classification | Physical Cargo | Weight | Purpose | Primary Production Source / Recipe |
+| --- | --- | --- | --- | --- | --- |
+| `stardust_ore` | `raw_resource` | Yes | `1` | Bulk silicate-iron ore & aggregate feedstock | Planet/moon crustal **Mine** or **Asteroid Belt** extraction |
+| `water` | `raw_resource` *(tag: `life_support`)* | Yes | `1` | Crew hydration, hydroponics, chemical solvent, outpost founding | **Water Extractor** on cryo/oceanic/subsurface-ice bodies |
+| `sparklight` | `raw_resource` *(tag: `exotic`)* | Yes | `1` | Photonic mineral crystals for optics, sensors, research | Deep-vein **Mine** or **Asteroid Belt** photonic seams |
+| `rarium` | `raw_resource` | Yes | `2` | Dense rare-earth metal for high-density alloys & Mk.3–4 stations | High-difficulty crustal **Mine** or deep belt extraction |
+| `aetherium` | `raw_resource` *(tag: `exotic`)* | Yes | `2` | Phase-resonant lattice for high-tier tech & research | Deep-sector exotic **Mine** or anomaly-adjacent belt seams |
+| `voidium` | `raw_resource` *(tag: `exotic`)* | Yes | `3` | Singularity isotope; refines into Dark Matter & high-value research | High-risk Rift **Mine** / deep belt extraction (late-game) |
+| `ferronium` | `intermediate_material` *(tag: `structural`)* | Yes | `2` | Primary refined structural hull/station alloy (`outpost_process_ore` continuity) | **Refinery** (or Outpost Fab): `2x stardust_ore -> 1x ferronium` |
+| `plants` | `raw_resource` *(tag: `bio`, `life_support`)* | Yes | `1` | Engineered oxygenating flora & biomass crop | **Farm** (Hydroponic Bio-Dome): `water + volatile_gas -> plants` |
+| `rations` | `consumable` *(tag: `life_support`)* | Yes | `1` | Shelf-stable crew & colony nutrition; outpost founding | **Farm / Bio-Processor**: `plants + water -> rations` |
+| `vitamins` | `consumable` *(tag: `medical`)* | Yes | `1` | Radiation & zero-G metabolic stabilizers for crew/miners | **Pharmaceutical Facility** (or Farm bio-line): `plants + water -> vitamins` |
+| `medicines` | `finished_good` *(tag: `medical`, `consumable`)* | Yes | `1` | Trauma packs & cryo-stabilizing pharmaceuticals | **Pharmaceutical Facility**: `plants + industrial_chemicals + water -> medicines` |
+
+**Why existing ambiguous goods fit here:**
+- **`ferronium`**: Currently classified as `'mineral'` in `goods.ts` even though `activities.ts:190` (`outpost_process_ore`) already smelts `2x stardust_ore -> 1x ferronium`. Reclassifying it as `intermediate_material` eliminates the contradiction where a processed alloy was treated identically to raw ore. Rare shattered-core native alloy pockets may still exist only in special salvage/anomalies, while primary ongoing supply comes from refining `stardust_ore`.
+- **`rarium`, `aetherium`, `voidium`, `sparklight`**: Kept as `raw_resource` minerals with ascending `difficulty` (Tiers 2–4) and depth/biome rarity so mines and belts remain meaningful beyond Sector 1 without inventing redundant `*_ore` duplicates that would fragment existing v3 cargo and market inventories.
+- **`plants`, `vitamins`, `medicines`**: Form a clean biological progression: `water + volatile_gas -> plants` (primary bio-resource) -> `rations` / `vitamins` (consumables) -> `medicines` (finished pharmaceutical good requiring `industrial_chemicals`). Note: `refineData` on `plants`/`vitamins` in `goods.ts` is unused by `refineMineralAtStation` and can be superseded by Research Facility recipes.
+
+#### B. Minimal New Physical Goods Required for First Production Chains (5 Additions)
+
+| Stable ID | Classification | Physical Cargo | Weight | Purpose | Primary Production Source / Recipe |
+| --- | --- | --- | --- | --- | --- |
+| `volatile_gas` | `raw_resource` | Yes | `1` | Nitrogen, methane, and reactive atmospheric gases | **Atmospheric Harvester** on gas giants, cryo, or habitable worlds |
+| `industrial_chemicals` | `intermediate_material` | Yes | `1` | Solvents, polymers, acids, and pharmaceutical precursors | **Chemical Plant**: `water + volatile_gas -> industrial_chemicals` |
+| `precision_alloys` | `intermediate_material` *(tag: `structural`)* | Yes | `2` | High-stress composite bulkheads & turbine metals | **Alloy Foundry**: `ferronium + rarium -> precision_alloys` |
+| `photonic_circuits` | `intermediate_material` | Yes | `1` | Opto-electronic boards for sensors, drives, and automation | **Electronics Factory**: `sparklight + ferronium + industrial_chemicals -> photonic_circuits` |
+| `ship_components` | `component_equipment` | Yes | `2` | Modular drive actuators, hull assemblies, facility spare parts | **Component Manufacturer**: `precision_alloys + photonic_circuits -> ship_components` |
+
+#### C. Special Non-Cargo Resources (Kept Separate)
+
+| Stable ID | Classification | Physical Cargo | Weight | Authoritative Storage | Source Rules |
+| --- | --- | --- | --- | --- | --- |
+| `credits` | `special_non_cargo` | **No** | `0` | `GameState.credits` | Commercial sales, physical delivery contracts, regulated industrial value exchange |
+| `data` | `special_non_cargo` | **No** | `0` | `GameState.data` | Surveys, exploration telemetry, **Research Facility** analysis jobs (consuming physical samples/energy) |
+| `darkMatter` | `special_non_cargo` | **No** | `0` | `GameState.darkMatter` | Anomalies, Sector Jumps, **Research/Refinery** `voidium` containment processing |
+
+---
+
+## 3. Natural Resource Deposits
+
+### 3.1 Five-Stage Resource Lifecycle (Strict Separation)
+
+1. **Geological Potential:** A planet, moon, or asteroid belt has deterministic mineral/volatile biases derived from `PlanetSubtype` / `NodeBiome` + `sector.depth`. Potential alone cannot be traded or refined.
+2. **Deposit Discovery (`surveyState`):** Deposits start `'unscanned'` (for uninhabited worlds/moons) or `'orbital_detected'` (basic mass signatures). An active survey (`exploreCelestialBody` or deep-scanner probe pass) transitions deposits to `'surveyed'`, revealing exact `resourceId`, `quality`, `remainingQuantity`, and `difficulty`. Surveying does **not** endlessly spawn free cargo on repeat clicks.
+3. **Extraction Facility Operating:** Only an active extraction `FacilityInstance` (`mine`, `water_extractor`, `atmospheric_harvester`) bound to `depositId` extracts material, consuming **Energy (MW)** and operational upkeep (when configured).
+4. **Physical Material Produced:** Completing an extraction `ProductionJob` decrements `deposit.remainingQuantity` by the extracted raw mass and emits output units.
+5. **Material Entering Inventory:** Produced units enter the facility's `outputBuffer` (bounded by storage capacity) and must then be hauled via logistics/ship/station pipelines to become sellable market stock or factory inputs.
+
+**A `NaturalDeposit` is never cargo (`state.cargo`) and never market stock (`market.stock`).**
+
+### 3.2 Interface Sketch
+
+```ts
+export type DepositSurveyState = 'unscanned' | 'orbital_detected' | 'surveyed' | 'depleted';
+
+export interface NaturalDeposit {
+  id: string; // Deterministic: `${nodeId}:${poiId}:dep:${slotIndex}`
+  poiId: string;
+  resourceId: GoodId; // Raw resource ID (e.g. 'stardust_ore', 'water', 'volatile_gas', 'sparklight', 'rarium', 'aetherium', 'voidium')
+  initialQuantity: number;
+  remainingQuantity: number;
+  quality: number; // 0.50 .. 1.60 multiplier on yield/energy efficiency
+  difficulty: number; // 1 .. 4 (gates minimum extractor tier / capability)
+  baseRatePerCycle: number; // Nominal units extracted per standard cycle at quality 1.0
+  surveyState: DepositSurveyState;
+  depleted: boolean;
+  suitableFacilityTypes: FacilityType[]; // e.g., ['mine'], ['water_extractor'], ['atmospheric_harvester']
+  requiredCapabilities: FacilityCapability[];
+}
+```
+
+### 3.3 Deterministic Procedural Distribution
+
+- Seed formula per celestial POI: `hashSeed("${sectorSeed}:${depth}:${nodeId}:${poiId}:deposits")`.
+- Re-entering a sector or revisiting a system re-runs the deterministic generator and overlays saved `DepositDelta` mutations (`remainingQuantity`, `surveyState`, `depleted`). Deposits never regenerate on revisit.
+- **Scarcity by body subtype (not every planet has everything):**
+  - `Basalt Frontier World`: `stardust_ore` (high), `rarium` (moderate), `sparklight` (low-moderate); **no** surface `water` or dense biomass atmosphere.
+  - `Oceanic Sphere`: `water` (abundant), `volatile_gas` (moderate), trace `stardust_ore`; **no** `rarium`/`voidium`.
+  - `Verdant Exoplanet`: `water` (moderate), `volatile_gas` (breathable atmosphere), `stardust_ore` (low-moderate), eligible for `farm`.
+  - `Cryo-World Colony`: `water` (subsurface ice, abundant), `sparklight` / `aetherium` (biome-weighted), `volatile_gas`.
+  - `Gas Giant`: `volatile_gas` (abundant), rare `aetherium` / `voidium` upper-cloud pockets (high difficulty); **no** crustal ore mines (`mine`).
+  - `Moon`: 0–2 compact pockets (`stardust_ore`, `water` ice, or `sparklight` based on parent/biome).
+  - `Asteroids` (`poi-ast-*`): Persistent belt `NaturalDeposit` nodes (`stardust_ore`, `sparklight`, deeper `rarium`/`aetherium`/`voidium`) shared across manual Card Mining Runs and automated belt rigs so belts eventually thin or require deeper systems.
+
+---
+
+## 4. Facilities & Infrastructure
+
+### 4.1 Station Specialization vs. Real Facilities
+
+Currently, `StationSpecialty` (`'Mining' | 'Refinery' | 'Orbital' | 'Research'`) and `HubArchetype` (`'Agrarian' | 'Industrial' | 'Medical' | 'Frontier' | 'Research'`) immediately imply supply chains in `tickSectorMarkets` regardless of installed equipment.
+
+Under Phase B's model:
+- **`StationSpecialty` / `HubArchetype` are descriptive classifications only.** Calling a station `'Industrial'` or `'Refinery'` no longer manufactures goods by itself.
+- **All production requires explicit `FacilityInstance` records** mounted at that station, planet, outpost, or asteroid installation.
+
+### 4.2 Facility Model & Supported Archetypes
+
+```ts
+export type FacilityType =
+  | 'mine'
+  | 'water_extractor'
+  | 'atmospheric_harvester'
+  | 'farm'
+  | 'refinery'
+  | 'alloy_foundry'
+  | 'chemical_plant'
+  | 'electronics_factory'
+  | 'pharmaceutical_facility'
+  | 'component_manufacturer'
+  | 'shipyard'
+  | 'research_facility'
+  | 'storage_facility';
+
+export type FacilityOperationalState =
+  | 'idle'
+  | 'running'
+  | 'paused_no_input'
+  | 'paused_no_power'
+  | 'paused_output_full'
+  | 'paused_deposit_depleted'
+  | 'disabled_by_owner'
+  | 'constructing'
+  | 'upgrading';
+
+export interface FacilityConstructionState {
+  kind: 'build' | 'upgrade';
+  targetLevel: number;
+  startedSimMs: number;
+  durationSimMs: number;
+  progressSimMs: number;
+  materialsConsumed: boolean;
+}
+
+export interface FacilityInstance {
+  id: string; // Deterministic for procedural NPC facilities; UUID/seq for player-built
+  facilityType: FacilityType;
+  label: string;
+  locationPoiId: string;
+  level: number; // 1..4; scales batch throughput or capacity
+  operationalState: FacilityOperationalState;
+  enabled: boolean;
+
+  // Capability & power
+  providedCapabilities: FacilityCapability[];
+  requiredCapabilities?: FacilityCapability[];
+  energyDemandMw: number; // Power draw when active (0 for storage_facility)
+  energyAllocatedMw?: number; // Populated by location power pass
+
+  // Optional domain bindings (do not force every facility to populate every field)
+  owner: EconomicEntityRef;
+  operator: EconomicEntityRef;
+  targetDepositId?: string; // Only for mine / water_extractor / atmospheric_harvester
+  activeRecipeId?: string | null; // Optional continuous/queued production recipe
+  assignedCrewId?: string | null;
+
+  // Dedicated facility buffers (distinct from warehouse & market; see Section 7)
+  inputBuffer?: Partial<Record<GoodId, number>>;
+  outputBuffer?: Partial<Record<GoodId, number>>;
+  inputCapacityUnits?: number;
+  outputCapacityUnits?: number;
+  storageBonusUnits?: number; // Used by storage_facility
+
+  construction?: FacilityConstructionState | null;
+  activeJob?: ProductionJob | null;
+}
+```
+
+**Field sparsity rule:** A `storage_facility` uses only `id`, `facilityType`, `level`, `operationalState`, `owner`, `operator`, `storageBonusUnits`, and `construction`; it never allocates `targetDepositId`, `activeRecipeId`, or `activeJob`.
+
+---
+
+## 5. Production Recipes & Persistent Jobs
+
+### 5.1 Data-Driven Recipe Schema
+
+```ts
+export interface RecipeGoodStack {
+  goodId: GoodId;
+  qty: number;
+}
+
+export interface RecipeByProduct {
+  goodId: GoodId;
+  qty: number;
+  chance: number; // 0..1 deterministic/seeded probability or fixed fractional yield
+}
+
+export interface ProductionRecipe {
+  id: string;
+  name: string;
+  requiredFacilityType: FacilityType;
+  requiredCapabilities: FacilityCapability[];
+  inputs: RecipeGoodStack[]; // Empty ONLY when requiresDeposit === true
+  outputs: RecipeGoodStack[];
+  byProducts?: RecipeByProduct[];
+  requiresDeposit?: boolean;
+  depositResourceId?: GoodId;
+  depositDrawUnits?: number; // Quantity subtracted from NaturalDeposit.remainingQuantity
+  energyMw: number;
+  durationSimMs: number; // Authoritative Starward Calendar ms
+  maxBatchMultiplier: number; // Scaled by facility.level
+  creditUpkeepCost?: number;
+  dataOutput?: number; // Only for research_facility recipes
+}
+```
+
+### 5.2 Persistent Production Job Schema
+
+```ts
+export type ProductionJobStatus =
+  | 'queued'
+  | 'running'
+  | 'stalled_input'
+  | 'stalled_power'
+  | 'stalled_output_full'
+  | 'stalled_deposit'
+  | 'paused'
+  | 'completed';
+
+export interface ProductionJob {
+  id: string;
+  facilityId: string;
+  recipeId: string;
+  status: ProductionJobStatus;
+  batchMultiplier: number;
+
+  // Idempotency guarantees across save/reload
+  inputsConsumedAtStart: boolean;
+  depositDrawnAtStart: number;
+  outputCommitted: boolean;
+
+  startedSimMs: number | null;
+  lastUpdatedSimMs: number;
+  progressSimMs: number;
+  durationSimMs: number;
+  repeatContinuously: boolean; // True for automated industrial lines; false for one-off queued orders
+}
+```
+
+### 5.3 Edge-Case & Idempotency Rules
+
+| Condition | Exact Simulation Behavior | Data Invariant Protected |
+| --- | --- | --- |
+| **Missing inputs** | Job stays/enters `stalled_input` *before* deducting any stock. Never consumes partial inputs and never produces without full inputs (`healthRatio` floor `0.25` removed). | No goods created without inputs; no partial input loss. |
+| **Insufficient energy** | Location power solver computes `powerRatio = suppliedMw / demandedMw`. Below `minPowerThreshold` (e.g. `0.25`), job enters `stalled_power` (`progressSimMs` frozen). Between `0.25..1.0`, `progressSimMs += deltaSimMs * powerRatio`. | Energy shortage visibly slows or halts output; zero free work at `0 MW`. |
+| **Full output storage** | Before committing outputs (`progressSimMs >= durationSimMs`), verify target `outputBuffer` free capacity `>= sum(output.qty * weight)`. If insufficient, freeze at `progressSimMs = durationSimMs` and set `stalled_output_full`. | Zero silent truncation/discarding of manufactured goods (fixes current `outpost_process_ore` drop). |
+| **Disabled facilities** | `facility.enabled === false` forces `operationalState = 'disabled_by_owner'`, draws `0 MW`, and freezes `progressSimMs` cleanly. | Stopped facilities keep progress intact without upkeep drain. |
+| **Depleted deposits** | If `deposit.remainingQuantity <= 0` (or `< depositDrawUnits`), `deposit.depleted = true`, `deposit.surveyState = 'depleted'`, and extractor enters `stalled_deposit`. | Finite planetary reserves cannot be extracted indefinitely. |
+| **Interrupted production** | Cancelling a queued job returns nothing if `inputsConsumedAtStart === false`. Cancelling mid-run forfeits already-consumed inputs (or optionally salvages a configured percentage) and sets `activeJob = null`. | No input duplication via start-cancel loops. |
+| **Save & reload mid-cycle** | Save persists `inputsConsumedAtStart`, `depositDrawnAtStart`, `progressSimMs`, `lastUpdatedSimMs`, and `outputCommitted`. On reload, only `simTimeMs - lastUpdatedSimMs` is simulated forward. Once `outputCommitted = true`, completion is skipped/cleared. | **Inputs are never consumed twice; outputs are never emitted twice.** |
+
+---
+
+## 6. Economic Locations, Ownership & Access Policy
+
+### 6.1 Ownership, Operator, Claim/Lease & Access Separation
+
+Replace the overloaded `poi.station.claimed: boolean` flag (which previously toggled Helios Anchor ownership, 60% trade-fee discounts, warehouse access, and production boosts all at once) with distinct orthogonal concepts:
+
+```ts
+export type EconomicEntityRef =
+  | { kind: 'faction'; factionId: FactionId }
+  | { kind: 'corporation'; corpId: string; name: string; alignedFaction?: FactionId }
+  | { kind: 'independent'; label: string }
+  | { kind: 'player' };
+
+export type PlayerRelationRight =
+  | 'none'
+  | 'leased_storage'    // Can rent/use warehouse bay; does NOT own station/market
+  | 'facility_lease'    // Can operate specific leased/built planetary or orbital facilities
+  | 'owned';            // Full player ownership (e.g., player-settled outposts / acquired frontier stations)
+
+export interface LocationAccessPolicy {
+  dockingAllowed: boolean;
+  marketBuyAllowed: boolean;
+  marketSellAllowed: boolean;
+  minReputationForDocking: number; // e.g., -40 for faction stations
+  minReputationForTrade: number;   // e.g., -20
+  tariffRate: number;              // Base commercial tariff before rep/ownership adjustments
+  storageRights: PlayerRelationRight;
+  storageRentPerCycleCr?: number;  // 0 for starter league berth or player-owned
+  embargoedGoods?: GoodId[];
+}
+
+export interface LocationEconomyMeta {
+  locationId: string; // `${nodeId}:${poiId}`
+  owner: EconomicEntityRef;
+  operator: EconomicEntityRef;
+  accessPolicy: LocationAccessPolicy;
+  facilities: FacilityInstance[];
+  powerBudget: LocationPowerState; // Generation Mw vs total facility demand Mw
+  market?: MarketState | null;     // Explicitly nullable: a location can exist WITHOUT a market
+}
+```
+
+### 6.2 Resolving the Helios Anchor Contradiction
+
+- **Current bug (`procedural.ts:577-578`):** Helios Anchor (`poi-base-0` at node `0`) has `faction: 'league'` AND `claimed: true`.
+- **Proposed model:**
+  - **Owner:** `{ kind: 'faction', factionId: 'league' }` (Frontier Trade League owns and runs Helios Anchor).
+  - **Operator:** `{ kind: 'faction', factionId: 'league' }`.
+  - **Player Rights:** `storageRights: 'leased_storage'`, `storageRentPerCycleCr: 0` (commissioned Captain's League Berth), `marketBuyAllowed: true`, `marketSellAllowed: true`.
+  - **Contrast with Player Outposts & Claimed Frontier Stations:** A newly settled planetary outpost has `owner: { kind: 'player' }`, `operator: { kind: 'player' }`, `market: null` (unless a trading post facility is later built). A derelict or purchasable frontier station transitions to `owner: { kind: 'player' }`, `storageRights: 'owned'` only when legitimately acquired—never falsely making the League's capital station player-owned while still belonging to the League.
+  - **Stations without markets:** Military/mining relay bases or player industrial outposts can hold `facilities` and `warehouse` with `market: null`.
+
+### 6.3 Manageable Faction Standing & Access Rules
+
+| Faction Standing Tier | Reputation Range | Docking | Market Trade | Tariff Modifier |
+| --- | --- | --- | --- | --- |
+| **Hostile / Embargoed** | `< -40` | Blocked (`dockingAllowed: false`) | Blocked | N/A |
+| **Restricted** | `-40 .. -11` | Allowed (if neutral port) | Restricted / Surcharge | `+50%` tariff surcharge |
+| **Neutral** | `-10 .. +24` | Allowed | Open | Standard tariff (`5%`) |
+| **Trusted / Allied** | `>= +25` | Allowed | Open | `-20%` to `-40%` tariff discount |
+
+*(Player-owned locations bypass faction embargoes and pay `0%`–`2%` internal handling fees.)*
+
+---
+
+## 7. Inventory Relationships & Anti-Duplication Rules
+
+### 7.1 Complete Inventory Map (`InventoryLocationRef`)
+
+Extend `logistics.ts` `InventoryLocationRef` from 4 kinds to 6 explicitly isolated inventory scopes:
+
+1. `ship`: `state.cargo` / `state.shipReservedCargo` (Flagship hold).
+2. `station`: `poi.station.warehouse` / `poi.station.reservedCargo` (Player-accessible private storage at owned or `leased_storage` stations).
+3. `outpost`: `poi.hub.outpostStorage` / `poi.hub.outpostReserved` (Player planetary outpost storage).
+4. `facility_in`: `facility.inputBuffer` (Inputs delivered/staged for a facility's production recipes).
+5. `facility_out`: `facility.outputBuffer` (Finished outputs awaiting haulage to warehouse/ship/market).
+6. `fleet`: `vessel.cargo` / `vessel.cargoReserved` (Autonomous/escort cargo vessel holds; **must physically haul** goods rather than printing value).
+7. **Commercial Market Stock (`market.stock`)**: Held exclusively inside `MarketState` with an explicit `maxStockUnits` storage cap and `creditReserve` / settlement budget. **Never included in player warehouse totals or `getTotalHoardedQty` double-counts.**
+
+### 7.2 Facility Buffer Architecture Decision
+
+**Decision: Dedicated per-facility buffers (`inputBuffer` and `outputBuffer`) rather than mixing unsegregated goods inside a single shared warehouse pool.**
+
+- **Why:**
+  1. Prevents a facility owned by a faction/corporation from accidentally consuming the player's private warehouse cargo (and vice versa).
+  2. Guarantees a clean 1:1 physical ownership boundary: goods sit in **at most one** map at any instant (`ship`, `station` warehouse, `outpost`, `facility_in`, `facility_out`, `fleet`, or `market.stock`).
+  3. Allows local logistics transfers (`warehouse -> facility_in`, `facility_out -> warehouse`, or `ship <-> station` / `outpost`) to be atomic, capacity-checked mutations without double-counting the same crate in both a market and a factory buffer.
+- **Unclaimed NPC Station Storage Fix (`logistics.ts:112-136`):** `getLocationInventoryView` for `kind: 'station'` **must** enforce `accessPolicy.storageRights === 'owned' || accessPolicy.storageRights === 'leased_storage'`. Unclaimed/non-leased NPC faction stations will return `reachableForTransfer: false` (`unreachableReason: 'Lease storage rights or own this station to store private cargo here.'`), closing the bypass where the Cargo modal could stash unlimited player cargo in any docked NPC station.
+
+---
+
+## 8. Unified Economic Simulation Time Contract
+
+1. **Single Authoritative Clock:** `state.calendar.simTimeMs` is the **only** clock governing market ticks, facility production jobs, construction/upgrades, power drain, and periodic station/outpost upkeep.
+2. **Pause & Speed Compliance:** Whenever `state.calendar.speed === 0` or `state.calendar.pausedByCriticalEvent === true`, `simDeltaMs === 0` and zero economic ticks advance. `advanceSimulation` must move `tickSectorMarkets` / production advancement **inside** the `speed > 0 && !pausedByCriticalEvent` guard.
+3. **Bounded Offline Catch-Up:** On resume, `applyOfflineProgress` caps elapsed real time at `OFFLINE_CAP_REAL_MS` (`24h` at `1x` speed) and advances `state.calendar.simTimeMs` chunk-by-chunk, updating active facilities and current-sector markets under the exact same capacity/input/power checks as live play.
+4. **Inactive Sector Catch-Up Without Double-Ticking:** Every `SectorDelta` / `LocationEconomyMeta` records `lastSimulatedSimMs`.
+   - Inactive sectors in `sectorsByDepth` do **not** tick every frame.
+   - When the player enters/returns to a sector (`visitUnlockedSector` / `warpToNeighborSector`), the engine computes `deltaSimMs = Math.min(MAX_AWAY_CATCHUP_SIM_MS, state.calendar.simTimeMs - location.lastSimulatedSimMs)` and runs bounded catch-up *once*, immediately stamping `location.lastSimulatedSimMs = state.calendar.simTimeMs`.
+5. **Double-Completion Guard:** Production jobs and `TimedActivity` entries track exact `progressSimMs`, `inputsConsumedAtStart`, `outputCommitted`, and `status`, guaranteeing at-most-once completion across both live ticks and reload hydration.
+
+---
+
+## 9. First Five Coherent Production Chains (Provisional Balancing)
+
+*All numerical quantities, MW draws, and durations below are explicitly **provisional** pending Phase C–E playtest tuning.*
+
+### Chain 1 — Natural Resource Extraction (Planetary Crust / Cryo / Atmosphere)
+- **Deposit / Condition:** Surveyed `NaturalDeposit` (`stardust_ore`, `water`, `volatile_gas`, `sparklight`, `rarium`) with `remainingQuantity > 0`.
+- **Facility:** `mine` (crustal ores/crystals), `water_extractor` (ice/oceans), or `atmospheric_harvester` (atmospheres/gas giants).
+- **Inputs:** Operational power + *(provisional optional upkeep on T2+ deep mines: `1x rations` or `1x ship_components` every N cycles)*; consumes `depositDrawUnits` (`2`–`4` units) from `NaturalDeposit`.
+- **Outputs:** `2x`–`4x` raw resource (`stardust_ore`, `water`, `volatile_gas`, `sparklight`, or `rarium`), scaled by `deposit.quality` and `facility.level`.
+- **Energy (Provisional):** `6 MW` (`water_extractor`/`atmospheric_harvester`) to `10 MW` (`mine`).
+- **Storage Destination:** `facility.outputBuffer` -> hauled to `outpostStorage`, `station.warehouse`, or local `market.stock`.
+- **Owner / Operator:** Faction/Syndicate mining consortiums on settled worlds; Player or leased operation at outposts/frontier sites.
+
+### Chain 2 — Raw Material Refining (Ore Smelting)
+- **Condition:** Docked/stationed industrial `refinery` (or basic `outpost_fab` at lower yield).
+- **Facility:** `refinery`.
+- **Inputs (Provisional):** `2x stardust_ore` (+ `1x water` coolant/slurry for high-purity batching at Mk.2).
+- **Outputs (Provisional):** `1x ferronium` (+ provisional `0.25` chance or `1x` per 4 batches by-product `rarium` on rich silicate inputs).
+- **Energy (Provisional):** `12 MW`; Cycle: `2.0 Starward hours`.
+- **Storage Destination:** `facility.outputBuffer` -> `station.warehouse` / `outpostStorage` / `market.stock`.
+- **Owner / Operator:** Refinery stations (`syndicate` / `independent`), or player-claimed/built refineries.
+
+### Chain 3 — Intermediate Material Manufacturing (Alloys, Chemicals & Photonic Circuits)
+- **Branch 3A (Alloy Foundry):**
+  - **Inputs (Provisional):** `2x ferronium` + `1x rarium`.
+  - **Outputs (Provisional):** `2x precision_alloys`.
+  - **Energy / Cycle:** `14 MW` / `3.0 Starward hours`.
+- **Branch 3B (Chemical Plant):**
+  - **Inputs (Provisional):** `2x water` + `1x volatile_gas`.
+  - **Outputs (Provisional):** `2x industrial_chemicals`.
+  - **Energy / Cycle:** `10 MW` / `2.5 Starward hours`.
+- **Branch 3C (Electronics Factory):**
+  - **Inputs (Provisional):** `1x sparklight` + `1x ferronium` + `1x industrial_chemicals`.
+  - **Outputs (Provisional):** `2x photonic_circuits`.
+  - **Energy / Cycle:** `14 MW` / `3.5 Starward hours`.
+- **Storage Destination:** `facility.outputBuffer` -> regional industrial `station.warehouse` or `market.stock`.
+- **Owner / Operator:** `guild` / `syndicate` / `league` corporate stations or player industrial complexes.
+
+### Chain 4 — Finished Goods Production (Components & Pharmaceuticals)
+- **Branch 4A (Component Manufacturer):**
+  - **Facility:** `component_manufacturer`.
+  - **Inputs (Provisional):** `2x precision_alloys` + `1x photonic_circuits`.
+  - **Outputs (Provisional):** `1x ship_components`.
+  - **Energy / Cycle:** `16 MW` / `4.0 Starward hours`.
+- **Branch 4B (Pharmaceutical Facility):**
+  - **Facility:** `pharmaceutical_facility`.
+  - **Inputs (Provisional):** `2x plants` + `1x industrial_chemicals` + `1x water`.
+  - **Outputs (Provisional):** `2x medicines` (and secondary `1x vitamins` run: `2x plants + 1x water -> 2x vitamins`).
+  - **Energy / Cycle:** `10 MW` / `3.0 Starward hours`.
+- **Storage Destination:** `facility.outputBuffer` -> Medical / Orbital `market.stock` or `station.warehouse`.
+- **Owner / Operator:** `league` Medical/Orbital hubs, `guild` biotech enclaves, or player stations.
+
+### Chain 5 — Planetary Agricultural / Biological Chain (Hydro-Domes)
+- **Environmental Condition:** `Verdant Exoplanet` (natural atmospheric bonus) or sealed Bio-Dome `farm` supplied with `water` + `volatile_gas`.
+- **Facility:** `farm`.
+- **Inputs (Provisional):** Stage A: `2x water` + `1x volatile_gas` -> `3x plants`. Stage B: `2x plants` + `1x water` -> `3x rations`.
+- **Energy (Provisional):** `7 MW` (reduced to `4 MW` on `Verdant Exoplanet` biomes); Cycle: `2.5 Starward hours`.
+- **Storage Destination:** `facility.outputBuffer` -> planetary settlement `market.stock` or `outpostStorage`.
+- **Owner / Operator:** Frontier League agrarian settlements or player planetary outposts.
