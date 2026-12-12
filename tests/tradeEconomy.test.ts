@@ -16,7 +16,7 @@ function makeTradeWorld(opts: { ownedStation?: boolean } = {}): { state: GameSta
   const market = createMarketForPoi(['rations', 'water'], ['medicines', 'ferronium'], state.sector.depth);
   const poi = {
     id: 'test-poi',
-    kind: opts.ownedStation ? 'station' : 'planet',
+    kind: opts.ownedStation ? 'base' : 'planet',
     persistent: true,
     name: 'Test Market',
     subtitle: '',
@@ -57,6 +57,9 @@ function makeTradeWorld(opts: { ownedStation?: boolean } = {}): { state: GameSta
     } as SystemPoi['hub'];
   }
   node.system.pois.push(poi);
+  state.localPosition = { nodeId: node.id, x: 0, y: 0, headingDeg: 0 };
+  state.currentPoiId = poi.id;
+  state.dockedStation = opts.ownedStation ? { depth: state.sector.depth, nodeId: node.id, poiId: poi.id } : null;
   state.credits = 1_000_000;
   state.cargo = {};
   return { state, poi, nodeId: node.id };

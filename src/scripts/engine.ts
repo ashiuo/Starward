@@ -59,13 +59,24 @@ import {
   dehydrateSector,
   fleetDeployCost,
   formatNum,
+  getDistanceToPoi,
+  getFlagshipLocalPosition,
   getFlagshipSectorPosition,
+  getPoiApproachPoint,
+  getPoiApproachRangePx,
+  getPoiDockingRangePx,
   getScannerPower,
   getScannerRangeLy,
+  getStationInNode,
+  getStationMoorPosition,
+  getStationUndockPosition,
   getSystemStationBonus,
   getWarpDriveSpecs,
   hullTierUpgradeCost,
   hydrateSector,
+  isDockedAt,
+  isWithinApproachRange,
+  isWithinDockingRange,
   maxActiveProbes,
   maxCargoCapacity,
   maxCrewSlots,
@@ -77,6 +88,8 @@ import {
   shipBayCost,
   shipCruiseSpeedMult,
   stationUpgradeCost,
+  SYSTEM_ENTRY_X,
+  SYSTEM_ENTRY_Y,
   totalPayrollCost,
   usedCargoWeight,
   voidPerkCost,
@@ -500,6 +513,94 @@ function stepPassiveScanning(state: GameState, simDeltaSec: number, realNow: num
   return found;
 }
 
+function rejectUnlessLocalPoiApproach(
+  state: GameState,
+  nodeId: number,
+  poiId: string,
+  actionLabel: string,
+): EngineActionOutcome | null {
+  if (state.shipTravel) {
+    return { toast: `Flagship is in warp transit — wait until arrival to ${actionLabel}.`, sound: 'warn' };
+  }
+  if (state.currentNodeId !== nodeId) {
+    const dest = state.sector.nodes.find((n) => n.id === nodeId);
+    return { toast: `Warp your Flagship to ${dest?.name || 'this system'} first to ${actionLabel}.`, sound: 'warn' };
+  }
+  if (isDockedAt(state, nodeId)) {
+    return { toast: `Undock from station before maneuvering to ${actionLabel}.`, sound: 'warn' };
+  }
+  if (state.localFlight) {
+    return { toast: `Wait for current orbital approach to complete before trying to ${actionLabel}.`, sound: 'warn' };
+  }
+  if (!isWithinApproachRange(state, nodeId, poiId)) {
+    const node = state.sector.nodes.find((n) => n.id === nodeId);
+    const poi = node?.system?.pois.find((p) => p.id === poiId && !p.consumed);
+    return {
+      toast: poi
+        ? `Fly within approach range of ${poi.name} first to ${actionLabel}.`
+        : 'Target object is out of approach range.',
+      sound: 'warn',
+    };
+  }
+  return null;
+}
+
+function rejectUnlessDockedAtStation(
+  state: GameState,
+  nodeId: number,
+  poiId: string,
+  serviceLabel: string,
+): EngineActionOutcome | null {
+  if (state.shipTravel) {
+    return { toast: `Flagship is in warp transit — wait until arrival and dock to ${serviceLabel}.`, sound: 'warn' };
+  }
+  if (state.currentNodeId !== nodeId) {
+    const dest = state.sector.nodes.find((n) => n.id === nodeId);
+    return { toast: `Warp to ${dest?.name || 'this system'} and dock to ${serviceLabel}.`, sound: 'warn' };
+  }
+  if (state.localFlight) {
+    return { toast: `Wait for orbital flight to arrive and dock first to ${serviceLabel}.`, sound: 'warn' };
+  }
+  if (!isDockedAt(state, nodeId, poiId)) {
+    const node = state.sector.nodes.find((n) => n.id === nodeId);
+    const poi = node?.system?.pois.find((p) => p.id === poiId && !p.consumed);
+    return {
+      toast: poi
+        ? `Dock at ${poi.name} first to ${serviceLabel}.`
+        : `Dock at station first to ${serviceLabel}.`,
+      sound: 'warn',
+    };
+  }
+  return null;
+}
+
+function completeLocalArrival(state: GameState, now: number): EngineActionOutcome | null {
+  const flight = state.localFlight;
+  if (!flight) return null;
+  state.localFlight = null;
+  state.localPosition = {
+    nodeId: flight.nodeId,
+    x: flight.toX,
+    y: flight.toY,
+    headingDeg: flight.headingDeg,
+  };
+  const node = state.sector.nodes.find((n) => n.id === flight.nodeId);
+  const targetPoi = node?.system?.pois.find((p) => p.id === flight.targetPoiId && !p.consumed);
+  if (!targetPoi) {
+    state.currentPoiId = null;
+    return null;
+  }
+  state.currentPoiId = targetPoi.id;
+  const msg = `Entered approach range of ${targetPoi.name}.`;
+  addFeed(state, msg, now);
+  return {
+    toast: msg,
+    sound: 'success',
+    burstColor: targetPoi.color,
+    floatText: `APPROACH · ${targetPoi.name.toUpperCase()}`,
+  };
+}
+
 function completeFlagshipArrival(state: GameState, now: number): EngineActionOutcome | null {
   const travel = state.shipTravel;
   if (!travel) return null;
@@ -512,6 +613,14 @@ function completeFlagshipArrival(state: GameState, now: number): EngineActionOut
   ensureNodeSystem(target, state.sector.depth, state.sector.seed);
   state.currentNodeId = target.id;
   state.currentPoiId = null;
+  state.dockedStation = null;
+  state.localFlight = null;
+  state.localPosition = {
+    nodeId: target.id,
+    x: SYSTEM_ENTRY_X,
+    y: SYSTEM_ENTRY_Y,
+    headingDeg: -22,
+  };
 
   discoverNeighborMarkersInRange(state, target, 1.35);
 
@@ -571,6 +680,25 @@ export function advanceSimulation(state: GameState, now = Date.now()): EngineAct
         if (state.shipTravel.elapsedMs >= state.shipTravel.durationMs) {
           const arrivalOutcome = completeFlagshipArrival(state, now);
           if (arrivalOutcome) outcomes.push(arrivalOutcome);
+        }
+      }
+
+      if (state.localFlight && !state.shipTravel) {
+        const localRate = Math.min(3, Math.max(1, state.calendar.speed));
+        state.localFlight.elapsedMs = Math.min(
+          state.localFlight.durationMs,
+          state.localFlight.elapsedMs + elapsedSec * 1000 * localRate,
+        );
+        const t = Math.max(0, Math.min(1, state.localFlight.elapsedMs / Math.max(1, state.localFlight.durationMs)));
+        state.localPosition = {
+          nodeId: state.localFlight.nodeId,
+          x: state.localFlight.fromX + (state.localFlight.toX - state.localFlight.fromX) * t,
+          y: state.localFlight.fromY + (state.localFlight.toY - state.localFlight.fromY) * t,
+          headingDeg: state.localFlight.headingDeg,
+        };
+        if (state.localFlight.elapsedMs >= state.localFlight.durationMs) {
+          const localArrival = completeLocalArrival(state, now);
+          if (localArrival) outcomes.push(localArrival);
         }
       }
 
@@ -725,6 +853,13 @@ export function applyOfflineProgress(
     state.shipTravel.elapsedMs = Math.min(state.shipTravel.durationMs, state.shipTravel.elapsedMs + cappedRealSec * 1000);
     if (state.shipTravel.elapsedMs >= state.shipTravel.durationMs) {
       completeFlagshipArrival(state, now);
+    }
+  }
+
+  if (state.localFlight && !state.shipTravel) {
+    state.localFlight.elapsedMs = Math.min(state.localFlight.durationMs, state.localFlight.elapsedMs + cappedRealSec * 1000);
+    if (state.localFlight.elapsedMs >= state.localFlight.durationMs) {
+      completeLocalArrival(state, now);
     }
   }
 
@@ -926,6 +1061,25 @@ export function startCardRun(
   sourceLabel: string,
   now = Date.now(),
 ): EngineActionOutcome {
+  if (poiId) {
+    const blocked = rejectUnlessLocalPoiApproach(
+      state,
+      nodeId,
+      poiId,
+      mode === 'mining' ? 'mine this asteroid belt' : 'engage encounter signal',
+    );
+    if (blocked) return blocked;
+  } else {
+    if (state.shipTravel) {
+      return { toast: 'Wait for sector warp arrival before running a system sweep.', sound: 'warn' };
+    }
+    if (state.currentNodeId !== nodeId) {
+      return { toast: 'Warp your Flagship to this system first to run a sweep.', sound: 'warn' };
+    }
+    if (isDockedAt(state, nodeId)) {
+      return { toast: 'Undock from station before launching an orbital sweep.', sound: 'warn' };
+    }
+  }
   state.activeCardRun = createCardSession(state, mode, nodeId, poiId, sourceLabel, now);
   return {
     toast: `Rolling Card Deck drawn for ${sourceLabel}.`,
@@ -1153,6 +1307,11 @@ export function buyHubGood(
   const market = poi?.hub?.market || poi?.station?.market;
   if (!node || !poi || !market) return {};
 
+  const accessErr = poi.station
+    ? rejectUnlessDockedAtStation(state, nodeId, poiId, 'trade with station market')
+    : rejectUnlessLocalPoiApproach(state, nodeId, poiId, 'trade at planetary market');
+  if (accessErr) return accessErr;
+
   const faction = getPoiFaction(poi);
   const skills = getShipSkillPools(state);
   const quote = getDynamicMarketPrice(goodId, market, faction, 'buy', state, skills.trade);
@@ -1205,6 +1364,11 @@ export function sellHubGood(
   const market = poi?.hub?.market || poi?.station?.market;
   if (!node || !poi || !market) return {};
 
+  const accessErr = poi.station
+    ? rejectUnlessDockedAtStation(state, nodeId, poiId, 'trade with station market')
+    : rejectUnlessLocalPoiApproach(state, nodeId, poiId, 'trade at planetary market');
+  if (accessErr) return accessErr;
+
   const have = getFreeShipCargoQty(state, goodId);
   const sellQty = Math.min(qty, have);
   if (sellQty <= 0) {
@@ -1250,6 +1414,9 @@ export function depositWarehouseGood(
   qty: number,
   now = Date.now(),
 ): EngineActionOutcome {
+  const dockErr = rejectUnlessDockedAtStation(state, nodeId, poiId, 'access station warehouse');
+  if (dockErr) return dockErr;
+
   const node = state.sector.nodes.find((n) => n.id === nodeId);
   const poi = node?.system?.pois.find((p) => p.id === poiId && p.station?.claimed);
   if (!node || !poi || !poi.station) return { toast: 'Claim this Station first to unlock hoarding warehouse.', sound: 'warn' };
@@ -1274,6 +1441,9 @@ export function withdrawWarehouseGood(
   qty: number,
   now = Date.now(),
 ): EngineActionOutcome {
+  const dockErr = rejectUnlessDockedAtStation(state, nodeId, poiId, 'access station warehouse');
+  if (dockErr) return dockErr;
+
   const node = state.sector.nodes.find((n) => n.id === nodeId);
   const poi = node?.system?.pois.find((p) => p.id === poiId && p.station?.claimed);
   if (!node || !poi || !poi.station) return {};
@@ -1296,6 +1466,9 @@ export function settlePlanetOutpost(
   poiId: string,
   now = Date.now(),
 ): EngineActionOutcome {
+  const accessErr = rejectUnlessLocalPoiApproach(state, nodeId, poiId, 'settle a planetary outpost');
+  if (accessErr) return accessErr;
+
   const node = state.sector.nodes.find((n) => n.id === nodeId);
   const poi = node?.system?.pois.find((p) => p.id === poiId && p.hub);
   if (!node || !poi || !poi.hub) return {};
@@ -1339,14 +1512,131 @@ export function settlePlanetOutpost(
   return { toast: msg, sound: 'success', burstColor: '#64f4df', floatText: 'OUTPOST SETTLED' };
 }
 
-export function dockAtStation(state: GameState, nodeId: number, poiId: string, now = Date.now()): EngineActionOutcome {
+export function flyToSystemPoi(
+  state: GameState,
+  nodeId: number,
+  poiId: string,
+  now = Date.now(),
+): EngineActionOutcome {
+  if (state.shipTravel) {
+    return { toast: 'Flagship is in sector warp transit — wait until arrival.', sound: 'warn' };
+  }
+  if (state.currentNodeId !== nodeId) {
+    const dest = state.sector.nodes.find((n) => n.id === nodeId);
+    return {
+      toast: `Warp your Flagship to ${dest?.name || 'this system'} before plotting orbital flight.`,
+      sound: 'warn',
+    };
+  }
+  if (!isModulePowered(state, 'engines')) {
+    return {
+      toast: 'Helios Sublight Drive is unpowered — reallocate Ship Power Priority.',
+      sound: 'warn',
+    };
+  }
+  if (isDockedAt(state, state.currentNodeId)) {
+    return { toast: 'Undock from station before engaging sublight thrusters.', sound: 'warn' };
+  }
+
   const node = state.sector.nodes.find((n) => n.id === nodeId);
-  const poi = node?.system?.pois.find((p) => p.id === poiId && p.kind === 'base' && p.station);
-  if (!node || !poi || !poi.station) return { toast: 'Space Station not found.', sound: 'warn' };
+  const poi = node?.system?.pois.find((p) => p.id === poiId && !p.consumed);
+  if (!node || !poi) {
+    return { toast: 'Destination object not found or already depleted.', sound: 'warn' };
+  }
+
+  if (state.localFlight && state.localFlight.targetPoiId === poi.id) {
+    return { toast: `Already approaching ${poi.name}.`, sound: 'click' };
+  }
+
+  const curPos = getFlagshipLocalPosition(state);
+  const curDist = Math.hypot(poi.x - curPos.x, poi.y - curPos.y);
+  if (!state.localFlight && curDist <= getPoiApproachRangePx(poi)) {
+    state.currentPoiId = poi.id;
+    return { toast: `Already within approach range of ${poi.name}.`, sound: 'click' };
+  }
+
+  const approachPt = getPoiApproachPoint(poi, curPos.x, curPos.y);
+  const distPx = Math.hypot(approachPt.x - curPos.x, approachPt.y - curPos.y);
+  const headingDeg = Number(((Math.atan2(approachPt.y - curPos.y, approachPt.x - curPos.x) * 180) / Math.PI).toFixed(1));
+  const speedMult = Math.max(0.8, Math.min(2.4, shipCruiseSpeedMult(state)));
+  const durationMs = Math.round(Math.max(1100, Math.min(5200, (distPx * 18) / speedMult)));
+
+  const rerouted = Boolean(state.localFlight);
+  state.dockedStation = null;
+  state.currentPoiId = null;
+  state.localPosition = { nodeId, x: curPos.x, y: curPos.y, headingDeg };
+  state.localFlight = {
+    scope: 'system',
+    nodeId,
+    targetPoiId: poi.id,
+    fromX: curPos.x,
+    fromY: curPos.y,
+    toX: approachPt.x,
+    toY: approachPt.y,
+    elapsedMs: 0,
+    durationMs,
+    headingDeg,
+  };
+
+  const msg = rerouted
+    ? `Rerouted orbital approach toward ${poi.name}.`
+    : `Engaged thrusters toward ${poi.name}.`;
+  addFeed(state, msg, now);
+  return {
+    toast: msg,
+    sound: 'launch',
+    burstColor: poi.color,
+    floatText: `APPROACH → ${poi.name.toUpperCase()}`,
+  };
+}
+
+export function dockAtStation(state: GameState, nodeId: number, poiId: string, now = Date.now()): EngineActionOutcome {
+  if (state.shipTravel) {
+    return { toast: 'Cannot dock while in sector warp transit.', sound: 'warn' };
+  }
+  if (state.currentNodeId !== nodeId) {
+    const dest = state.sector.nodes.find((n) => n.id === nodeId);
+    return { toast: `Flagship must be in ${dest?.name || 'this system'} to dock.`, sound: 'warn' };
+  }
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  const poi = node?.system?.pois.find((p) => p.id === poiId && !p.consumed && p.kind === 'base' && p.station);
+  if (!node || !poi || !poi.station) return { toast: 'Dockable space station not found.', sound: 'warn' };
+
+  if (state.localFlight) {
+    return { toast: `Wait until orbital approach to ${poi.name} completes before docking.`, sound: 'warn' };
+  }
+  if (isDockedAt(state, state.currentNodeId) && !isDockedAt(state, nodeId, poiId)) {
+    return { toast: 'Undock from your current station before docking elsewhere.', sound: 'warn' };
+  }
+
+  const alreadyDockedHere = isDockedAt(state, nodeId, poiId);
+  if (!alreadyDockedHere) {
+    if (!isWithinDockingRange(state, nodeId, poiId)) {
+      const dist = Math.round(getDistanceToPoi(state, nodeId, poiId) ?? 999);
+      return {
+        toast: `Outside docking range of ${poi.name} (${dist}px > ${getPoiDockingRangePx(poi)}px). Fly within approach range first.`,
+        sound: 'warn',
+      };
+    }
+    state.dockedStation = { depth: state.sector.depth, nodeId, poiId: poi.id };
+    state.currentPoiId = poi.id;
+    state.localFlight = null;
+    state.localPosition = { nodeId, ...getStationMoorPosition(poi) };
+  }
 
   const cdSec = Math.max(8, INITIAL_PRICES.station.dockCooldownSec - (poi.station.level - 1) * 2);
   const rem = Math.ceil((poi.station.lastDockAt + cdSec * 1000 - now) / 1000);
   if (poi.station.lastDockAt > 0 && rem > 0) {
+    if (!alreadyDockedHere) {
+      const msg = `Docked at ${poi.name} (recharge bay cooling ${rem}s).`;
+      addFeed(state, msg, now);
+      return {
+        toast: msg,
+        sound: 'success',
+        burstColor: '#64f4df',
+        floatText: 'DOCKED',
+      };
+    }
     return { toast: `Station docking bay recharging (${rem}s).`, sound: 'warn' };
   }
 
@@ -1370,7 +1660,39 @@ export function dockAtStation(state: GameState, nodeId: number, poiId: string, n
   };
 }
 
+export function undockFromStation(state: GameState, now = Date.now()): EngineActionOutcome {
+  if (state.shipTravel) {
+    return { toast: 'Cannot undock during sector warp transit.', sound: 'warn' };
+  }
+  if (!isDockedAt(state, state.currentNodeId) || !state.dockedStation) {
+    return { toast: 'Flagship is not currently docked at any station.', sound: 'warn' };
+  }
+  const node = state.sector.nodes.find((n) => n.id === state.dockedStation!.nodeId);
+  const stPoi = node?.system?.pois.find((p) => p.id === state.dockedStation!.poiId);
+
+  state.dockedStation = null;
+  state.localFlight = null;
+  if (stPoi) {
+    state.localPosition = { nodeId: state.currentNodeId, ...getStationUndockPosition(stPoi) };
+    state.currentPoiId = stPoi.id;
+  } else {
+    state.currentPoiId = null;
+  }
+
+  const msg = stPoi ? `Undocked from ${stPoi.name}. Sublight thrusters online.` : 'Undocked into orbital space.';
+  addFeed(state, msg, now);
+  return {
+    toast: msg,
+    sound: 'launch',
+    burstColor: '#64f4df',
+    floatText: 'UNDOCKED',
+  };
+}
+
 export function claimSystemStation(state: GameState, nodeId: number, poiId: string, now = Date.now()): EngineActionOutcome {
+  const dockErr = rejectUnlessDockedAtStation(state, nodeId, poiId, 'claim this station');
+  if (dockErr) return dockErr;
+
   const node = state.sector.nodes.find((n) => n.id === nodeId);
   const poi = node?.system?.pois.find((p) => p.id === poiId && p.kind === 'base' && p.station);
   if (!node || !poi || !poi.station) return {};
@@ -1406,6 +1728,9 @@ export function upgradeSystemStation(
   poiId: string,
   now = Date.now(),
 ): EngineActionOutcome {
+  const dockErr = rejectUnlessDockedAtStation(state, nodeId, poiId, 'upgrade this station');
+  if (dockErr) return dockErr;
+
   const node = state.sector.nodes.find((n) => n.id === nodeId);
   const poi = node?.system?.pois.find((p) => p.id === poiId && p.kind === 'base' && p.station);
   if (!node || !poi || !poi.station) return { toast: 'Space Station not found.', sound: 'warn' };
@@ -1456,12 +1781,19 @@ export function refineMineralAtStation(
   goodId: GoodId,
   now = Date.now(),
 ): EngineActionOutcome {
+  const dockErr = rejectUnlessDockedAtStation(state, nodeId, poiId, 'use station refinery');
+  if (dockErr) return dockErr;
+
   const node = state.sector.nodes.find((n) => n.id === nodeId);
   const poi = node?.system?.pois.find((p) => p.id === poiId && p.kind === 'base' && p.station);
   if (!node || !poi || !poi.station) return {};
 
-  const have = state.cargo[goodId] || 0;
-  if (have <= 0) return { toast: 'None in Cargo Hold to refine.', sound: 'warn' };
+  const have = getFreeShipCargoQty(state, goodId);
+  if (have <= 0) {
+    return (state.shipReservedCargo?.[goodId] || 0) > 0
+      ? { toast: `Held ${getGoodDef(goodId).name} is reserved for a scheduled activity.`, sound: 'warn' }
+      : { toast: 'None in Cargo Hold to refine.', sound: 'warn' };
+  }
 
   const def = getGoodDef(goodId);
   if (def.category !== 'mineral') return {};
@@ -1473,8 +1805,7 @@ export function refineMineralAtStation(
   const dataGain = Math.max(1, Math.round(def.refineData * rankBoost * guildBonus));
   const dmGain = def.refineDm;
 
-  state.cargo[goodId] = have - 1;
-  if (state.cargo[goodId] === 0) delete state.cargo[goodId];
+  consumeShipCargo(state, goodId, 1);
   state.credits += crGain;
   state.lifetimeCredits += crGain;
   state.data += dataGain;
@@ -1489,6 +1820,9 @@ export function refineMineralAtStation(
 }
 
 export function acceptFactionContract(state: GameState, contractId: string, now = Date.now()): EngineActionOutcome {
+  if (state.shipTravel || state.localFlight || !isDockedAt(state, state.currentNodeId)) {
+    return { toast: 'Dock at a station first to sign faction contracts.', sound: 'warn' };
+  }
   const c = state.contracts.find((x) => x.id === contractId && x.status === 'available');
   if (!c) return { toast: 'Contract unavailable.', sound: 'warn' };
 
@@ -1496,12 +1830,11 @@ export function acceptFactionContract(state: GameState, contractId: string, now 
     return { toast: `Need ${formatNum(c.creditCost)} CR to fund this contract.`, sound: 'warn' };
   }
   if (c.goodId && c.goodQty) {
-    const have = state.cargo[c.goodId] || 0;
+    const have = getFreeShipCargoQty(state, c.goodId);
     if (have < c.goodQty) {
-      return { toast: `Need ${c.goodQty}x ${getGoodDef(c.goodId).name} in Cargo Hold.`, sound: 'warn' };
+      return { toast: `Need ${c.goodQty}x unreserved ${getGoodDef(c.goodId).name} in Cargo Hold.`, sound: 'warn' };
     }
-    state.cargo[c.goodId] = have - c.goodQty;
-    if (state.cargo[c.goodId] === 0) delete state.cargo[c.goodId];
+    consumeShipCargo(state, c.goodId, c.goodQty);
   }
 
   state.credits -= c.creditCost;
@@ -1513,6 +1846,9 @@ export function acceptFactionContract(state: GameState, contractId: string, now 
 }
 
 export function refreshFactionContracts(state: GameState, now = Date.now()): EngineActionOutcome {
+  if (state.shipTravel || state.localFlight || !isDockedAt(state, state.currentNodeId)) {
+    return { toast: 'Dock at a station first to update the contract board.', sound: 'warn' };
+  }
   const active = state.contracts.filter((c) => c.status === 'active');
   const fresh = generateFactionContracts(state.sector.depth, hashSeed(`${state.sector.seed}-${now}`));
   state.contracts = [...active, ...fresh];
@@ -1980,6 +2316,13 @@ export function launchSystemPoiMission(
   crewId: string | null,
   now = Date.now(),
 ): EngineActionOutcome {
+  if (state.shipTravel) {
+    return { toast: 'Flagship is in sector warp transit — wait until arrival to launch local dispatches.', sound: 'warn' };
+  }
+  if (state.currentNodeId !== nodeId) {
+    const dest = state.sector.nodes.find((n) => n.id === nodeId);
+    return { toast: `Warp to ${dest?.name || 'this system'} first to launch local dispatches.`, sound: 'warn' };
+  }
   const node = state.sector.nodes.find((n) => n.id === nodeId);
   const poi = node?.system?.pois.find((p) => p.id === poiId);
   if (!node || !poi || poi.consumed) return { toast: 'Target is no longer active in this system.', sound: 'warn' };
@@ -2043,6 +2386,9 @@ export function quickCollectSmallPoi(
   poiId: string,
   now = Date.now(),
 ): EngineActionOutcome {
+  const accessErr = rejectUnlessLocalPoiApproach(state, nodeId, poiId, 'tractor-collect drifting deposit');
+  if (accessErr) return accessErr;
+
   const node = state.sector.nodes.find((n) => n.id === nodeId);
   const poi = node?.system?.pois.find((p) => p.id === poiId);
   if (!node || !poi || poi.consumed || poi.kind !== 'deposit') {
@@ -2074,6 +2420,13 @@ export function resolveAnomalyChoice(
   choiceId: string,
   now = Date.now(),
 ): EngineActionOutcome {
+  if (state.shipTravel) {
+    return { toast: 'Wait until warp arrival before investigating an anomaly.', sound: 'warn' };
+  }
+  if (state.currentNodeId !== nodeId) {
+    const dest = state.sector.nodes.find((n) => n.id === nodeId);
+    return { toast: `Warp your Flagship to ${dest?.name || 'this system'} first to resolve its anomaly.`, sound: 'warn' };
+  }
   const node = state.sector.nodes.find((n) => n.id === nodeId);
   if (!node || !node.charted || !node.anomaly || node.anomaly.resolved) {
     return { toast: 'This anomaly is not ready or has already been resolved.', sound: 'warn' };
@@ -2268,8 +2621,14 @@ export function executeSectorJump(state: GameState, now = Date.now()): EngineAct
   state.missions = [];
   state.sector = nextSector;
   state.currentNodeId = 0;
-  state.currentPoiId = 'poi-base-0';
+  const anchorSt = nextSector.nodes[0] ? getStationInNode(nextSector.nodes[0]) : undefined;
+  state.currentPoiId = anchorSt ? anchorSt.id : null;
   state.shipTravel = null;
+  state.localFlight = null;
+  state.dockedStation = null;
+  state.localPosition = anchorSt
+    ? { nodeId: 0, ...getStationUndockPosition(anchorSt) }
+    : { nodeId: 0, x: SYSTEM_ENTRY_X, y: SYSTEM_ENTRY_Y, headingDeg: -22 };
   state.passiveScanProgress = 0;
   state.sectorsByDepth[nextDepth] = dehydrateSector(nextSector);
   state.contracts = [
@@ -2326,8 +2685,14 @@ export function visitUnlockedSector(state: GameState, targetDepth: number, now =
   state.missions = [];
   state.sector = hydrateSector(delta);
   state.currentNodeId = 0;
+  const anchorSt = state.sector.nodes[0] ? getStationInNode(state.sector.nodes[0]) : undefined;
   state.currentPoiId = null;
   state.shipTravel = null;
+  state.localFlight = null;
+  state.dockedStation = null;
+  state.localPosition = anchorSt
+    ? { nodeId: 0, ...getStationUndockPosition(anchorSt) }
+    : { nodeId: 0, x: SYSTEM_ENTRY_X, y: SYSTEM_ENTRY_Y, headingDeg: -22 };
   state.contracts = [
     ...state.contracts.filter((c) => c.status === 'active'),
     ...generateFactionContracts(targetDepth, state.sector.seed),
@@ -2346,6 +2711,9 @@ export function visitUnlockedSector(state: GameState, targetDepth: number, now =
 // FACILITIES/ACTIVITIES, POWER NETWORK, CALENDAR & EVENT REVIEW
 // ============================================================================
 export function warpToSystem(state: GameState, targetNodeId: number, now = Date.now()): EngineActionOutcome {
+  if (isDockedAt(state, state.currentNodeId)) {
+    return { toast: 'Undock from station before engaging Warp Drive.', sound: 'warn' };
+  }
   const target = state.sector.nodes.find((n) => n.id === targetNodeId);
   if (!target) return { toast: 'Destination star system not found.', sound: 'warn' };
   if (!target.revealed) {
@@ -2391,6 +2759,8 @@ export function warpToSystem(state: GameState, targetNodeId: number, now = Date.
   state.warpCharge = Math.max(0, state.warpCharge - chargeCost);
   state.powerNetwork.reserve.current = Math.max(0, Number((state.powerNetwork.reserve.current - reserveCost).toFixed(2)));
   state.currentPoiId = null;
+  state.localFlight = null;
+  state.dockedStation = null;
 
   const headingDeg = Number(((Math.atan2(toY - pos.y, toX - pos.x) * 180) / Math.PI).toFixed(1));
   const speedMult = Math.max(1, Math.min(2, shipCruiseSpeedMult(state)));
@@ -2424,6 +2794,9 @@ export function warpToSystem(state: GameState, targetNodeId: number, now = Date.
 }
 
 export function warpToNeighborSector(state: GameState, markerId: string, now = Date.now()): EngineActionOutcome {
+  if (isDockedAt(state, state.currentNodeId)) {
+    return { toast: 'Undock from station before engaging Warp Drive.', sound: 'warn' };
+  }
   const marker = state.sector.neighborMarkers?.find((m) => m.id === markerId);
   if (!marker || !marker.discovered) {
     return { toast: 'Outer sector beacon not yet discovered.', sound: 'warn' };
@@ -2452,8 +2825,14 @@ export function warpToNeighborSector(state: GameState, markerId: string, now = D
   state.missions = [];
   state.sector = nextSector;
   state.currentNodeId = 0;
-  state.currentPoiId = 'poi-base-0';
+  const anchorSt = nextSector.nodes[0] ? getStationInNode(nextSector.nodes[0]) : undefined;
+  state.currentPoiId = anchorSt ? anchorSt.id : null;
   state.shipTravel = null;
+  state.localFlight = null;
+  state.dockedStation = null;
+  state.localPosition = anchorSt
+    ? { nodeId: 0, ...getStationUndockPosition(anchorSt) }
+    : { nodeId: 0, x: SYSTEM_ENTRY_X, y: SYSTEM_ENTRY_Y, headingDeg: -22 };
   state.passiveScanProgress = 0;
   state.sectorsByDepth[nextDepth] = dehydrateSector(nextSector);
   state.contracts = [
@@ -2484,13 +2863,9 @@ export function exploreCelestialBody(
   poiId: string,
   now = Date.now(),
 ): EngineActionOutcome {
-  if (state.shipTravel) {
-    return { toast: 'Flagship is currently in transit — wait until arrival to survey surface targets.', sound: 'warn' };
-  }
-  if (state.currentNodeId !== nodeId) {
-    const dest = state.sector.nodes.find((n) => n.id === nodeId);
-    return { toast: `Warp your Flagship to ${dest?.name || 'this system'} first to survey surface targets.`, sound: 'warn' };
-  }
+  const accessErr = rejectUnlessLocalPoiApproach(state, nodeId, poiId, 'survey surface targets');
+  if (accessErr) return accessErr;
+
   const node = state.sector.nodes.find((n) => n.id === nodeId);
   const poi = node?.system?.pois.find((p) => p.id === poiId && (p.kind === 'planet' || p.kind === 'moon'));
   if (!node || !poi) return { toast: 'Celestial target not found.', sound: 'warn' };

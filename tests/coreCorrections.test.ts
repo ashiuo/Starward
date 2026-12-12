@@ -9,10 +9,12 @@ import {
   applyOfflineProgress,
   dockAtStation,
   exploreCelestialBody,
+  flyToSystemPoi,
   quickCollectSmallPoi,
   refineMineralAtStation,
   runRadarScan,
   sellHubGood,
+  undockFromStation,
   warpToSystem,
 } from '../src/scripts/engine';
 import {
@@ -266,32 +268,51 @@ test('Zero-Resource Starting Economy: strictly 0 CR/resources/cargo and legitima
 
   dockAtStation(state, 0, stationPoi.id, NOW + 62_000);
   assert.equal(state.credits, 0);
+  undockFromStation(state, NOW + 62_100);
 
+  let cursor = NOW + 62_200;
   const depositPoi = state.sector.nodes[0].system.pois.find((p) => p.kind === 'deposit');
   if (depositPoi) {
-    quickCollectSmallPoi(state, 0, depositPoi.id, NOW + 63_000);
+    flyToSystemPoi(state, 0, depositPoi.id, cursor);
+    cursor += 6_000;
+    advanceSimulation(state, cursor);
+    quickCollectSmallPoi(state, 0, depositPoi.id, cursor + 100);
+    cursor += 200;
     assert.equal(state.credits, 0, 'Deposits grant minerals & data, never thin-air credits');
   }
 
   const planetPoi = state.sector.nodes[0].system.pois.find((p) => p.kind === 'planet' && !p.hub);
   if (planetPoi) {
-    exploreCelestialBody(state, 0, planetPoi.id, NOW + 64_000);
+    flyToSystemPoi(state, 0, planetPoi.id, cursor);
+    cursor += 6_000;
+    advanceSimulation(state, cursor);
+    exploreCelestialBody(state, 0, planetPoi.id, cursor + 100);
+    cursor += 200;
     assert.equal(state.credits, 0, 'Celestial surveys grant data & samples, never thin-air credits');
   }
 
-  applyOfflineProgress(state, NOW + 65_000, NOW + 65_000 + 3_600_000);
+  applyOfflineProgress(state, cursor, cursor + 3_600_000);
+  cursor += 3_600_000;
   assert.equal(state.credits, 0);
   assert.equal(state.pendingOfflineSummary?.creditsEarned, 0);
 
-  // Legitimate economic transactions (refining ore or selling goods to a Hub market) earn credits cleanly from 0 CR
+  // Legitimate economic transactions (refining ore when docked or selling goods within approach range of a Hub market) earn credits cleanly from 0 CR
+  flyToSystemPoi(state, 0, stationPoi.id, cursor + 100);
+  cursor += 6_100;
+  advanceSimulation(state, cursor);
+  dockAtStation(state, 0, stationPoi.id, cursor + 100);
   state.cargo.ferronium = 2;
-  refineMineralAtStation(state, 0, stationPoi.id, 'ferronium', NOW + 66_000);
+  refineMineralAtStation(state, 0, stationPoi.id, 'ferronium', cursor + 200);
   const creditsAfterRefine = state.credits;
   assert.ok(creditsAfterRefine > 0, 'Station refining produces legitimate credits');
 
+  undockFromStation(state, cursor + 300);
   const hubPoi = state.sector.nodes[0].system.pois.find((p) => p.kind === 'planet' && p.hub)!;
+  flyToSystemPoi(state, 0, hubPoi.id, cursor + 400);
+  cursor += 6_400;
+  advanceSimulation(state, cursor);
   state.cargo.rations = 2;
-  sellHubGood(state, 0, hubPoi.id, 'rations', 1, NOW + 67_000);
+  sellHubGood(state, 0, hubPoi.id, 'rations', 1, cursor + 100);
   assert.ok(state.credits > creditsAfterRefine, 'Hub market sale earns legitimate credits');
 });
 

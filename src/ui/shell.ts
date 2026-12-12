@@ -16,6 +16,7 @@ import {
   drawRollingCard,
   executeSectorJump,
   exploreCelestialBody,
+  flyToSystemPoi,
   jettisonCargoItem,
   launchProbeMission,
   launchSystemPoiMission,
@@ -41,6 +42,7 @@ import {
   supplyCrewGood,
   toggleActivityNotificationPrefAction,
   transferCargoBetweenLocationsAction,
+  undockFromStation,
   upgradeShipBay,
   upgradeShipHullTier,
   upgradeSystemStation,
@@ -59,8 +61,10 @@ import {
   createFreshState,
   formatDuration,
   formatNum,
+  getFlagshipLocalPosition,
   getFlagshipSectorPosition,
   getScannerRangeLy,
+  isDockedAt,
   maxCargoCapacity,
   radarCooldownSec,
   usedCargoWeight,
@@ -107,7 +111,7 @@ export class StarwardShell {
   private lastClick = { x: 0, y: 0 };
   private viewport = new MapViewportController();
   private historyPushed = false;
-  private visualShipPos: { x: number; y: number; headingDeg: number } | null = null;
+  private visualShipPos: { scope: 'sector' | 'system'; x: number; y: number; headingDeg: number } | null = null;
   private shipRafId = 0;
   private lastShipRafMs = 0;
 
@@ -388,17 +392,52 @@ export class StarwardShell {
     return this.normalizeAngleDeg(fromDeg + diff * alpha);
   }
 
-  private computeLiveShipTarget(now = Date.now()): { x: number; y: number; headingDeg: number; inTransit: boolean } {
+  private computeLiveShipTarget(now = Date.now()): {
+    scope: 'sector' | 'system';
+    x: number;
+    y: number;
+    headingDeg: number;
+    inTransit: boolean;
+  } | null {
+    if (this.activeSystemNodeId !== null) {
+      if (this.state.shipTravel || this.state.currentNodeId !== this.activeSystemNodeId) {
+        return null;
+      }
+      const base = getFlagshipLocalPosition(this.state);
+      const lf = this.state.localFlight;
+      if (!lf || lf.nodeId !== this.activeSystemNodeId || this.state.calendar.speed === 0 || this.state.calendar.pausedByCriticalEvent) {
+        return {
+          scope: 'system',
+          x: base.x,
+          y: base.y,
+          headingDeg: base.headingDeg,
+          inTransit: base.inFlight,
+        };
+      }
+      const localRate = Math.max(1, Math.min(3, this.state.calendar.speed));
+      const subTickRealMs = Math.max(0, Math.min(1000, now - (this.state.lastTick || now)));
+      const projectedElapsed = Math.min(lf.durationMs, lf.elapsedMs + subTickRealMs * localRate);
+      const t = Math.max(0, Math.min(1, projectedElapsed / Math.max(1, lf.durationMs)));
+      return {
+        scope: 'system',
+        x: lf.fromX + (lf.toX - lf.fromX) * t,
+        y: lf.fromY + (lf.toY - lf.fromY) * t,
+        headingDeg: lf.headingDeg,
+        inTransit: true,
+      };
+    }
+
     const base = getFlagshipSectorPosition(this.state);
     const travel = this.state.shipTravel;
     if (!travel || this.state.calendar.speed === 0 || this.state.calendar.pausedByCriticalEvent) {
-      return base;
+      return { scope: 'sector', ...base };
     }
     const simScale = Math.max(0.5, Math.min(4, this.state.calendar.speed));
     const subTickRealMs = Math.max(0, Math.min(1000, now - (this.state.lastTick || now)));
     const projectedElapsed = Math.min(travel.durationMs, travel.elapsedMs + subTickRealMs * simScale);
     const t = Math.max(0, Math.min(1, projectedElapsed / Math.max(1, travel.durationMs)));
     return {
+      scope: 'sector',
       x: travel.fromX + (travel.toX - travel.fromX) * t,
       y: travel.fromY + (travel.toY - travel.fromY) * t,
       headingDeg: travel.headingDeg,
@@ -408,19 +447,38 @@ export class StarwardShell {
 
   private syncVisualShipFromState(snap = false): void {
     const target = this.computeLiveShipTarget();
-    if (snap || !this.visualShipPos || this.isReducedMotion()) {
-      this.visualShipPos = { x: target.x, y: target.y, headingDeg: target.headingDeg };
+    if (!target) {
+      this.visualShipPos = null;
+      return;
+    }
+    if (snap || !this.visualShipPos || this.visualShipPos.scope !== target.scope || this.isReducedMotion()) {
+      this.visualShipPos = { scope: target.scope, x: target.x, y: target.y, headingDeg: target.headingDeg };
     }
     this.applyVisualShipToDom();
   }
 
   private applyVisualShipToDom(): void {
-    if (!this.mapEl || this.activeSystemNodeId !== null || !this.visualShipPos) return;
-    const shipEl = this.mapEl.querySelector?.('.flagship-sprite[data-flagship="sector"]') as SVGGElement | null;
+    if (!this.mapEl || !this.visualShipPos) return;
+    if (this.visualShipPos.scope === 'sector') {
+      if (this.activeSystemNodeId !== null) return;
+      const shipEl = this.mapEl.querySelector?.('.flagship-sprite[data-flagship="sector"]') as SVGGElement | null;
+      if (!shipEl) return;
+      const { x, y, headingDeg } = this.visualShipPos;
+      shipEl.setAttribute('transform', `translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${headingDeg.toFixed(1)})`);
+      const trail = this.mapEl.querySelector?.('.ship-flight-trail') as SVGLineElement | null;
+      if (trail) {
+        trail.setAttribute('x2', x.toFixed(1));
+        trail.setAttribute('y2', y.toFixed(1));
+      }
+      return;
+    }
+
+    if (this.activeSystemNodeId === null || this.activeSystemNodeId !== this.state.currentNodeId) return;
+    const shipEl = this.mapEl.querySelector?.('.flagship-sprite[data-flagship="system"]') as SVGGElement | null;
     if (!shipEl) return;
     const { x, y, headingDeg } = this.visualShipPos;
     shipEl.setAttribute('transform', `translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${headingDeg.toFixed(1)})`);
-    const trail = this.mapEl.querySelector?.('.ship-flight-trail') as SVGLineElement | null;
+    const trail = this.mapEl.querySelector?.('.local-flight-trail') as SVGLineElement | null;
     if (trail) {
       trail.setAttribute('x2', x.toFixed(1));
       trail.setAttribute('y2', y.toFixed(1));
@@ -435,11 +493,19 @@ export class StarwardShell {
       return;
     }
     const target = this.computeLiveShipTarget();
-    const needsAnim = Boolean(this.state.shipTravel) || Boolean(
-      this.visualShipPos &&
-        (Math.hypot(target.x - this.visualShipPos.x, target.y - this.visualShipPos.y) > 0.35 ||
-          Math.abs(this.normalizeAngleDeg(target.headingDeg - this.visualShipPos.headingDeg)) > 0.6),
-    );
+    if (!target) return;
+    const activeFlight =
+      target.scope === 'sector'
+        ? Boolean(this.state.shipTravel)
+        : Boolean(this.state.localFlight && this.state.localFlight.nodeId === this.activeSystemNodeId && !this.state.shipTravel);
+    const sameScopePos = this.visualShipPos && this.visualShipPos.scope === target.scope ? this.visualShipPos : null;
+    const needsAnim =
+      activeFlight ||
+      Boolean(
+        sameScopePos &&
+          (Math.hypot(target.x - sameScopePos.x, target.y - sameScopePos.y) > 0.35 ||
+            Math.abs(this.normalizeAngleDeg(target.headingDeg - sameScopePos.headingDeg)) > 0.6),
+      );
     if (!needsAnim) return;
 
     this.lastShipRafMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -450,12 +516,22 @@ export class StarwardShell {
       this.lastShipRafMs = rafNow;
 
       const liveTarget = this.computeLiveShipTarget(Date.now());
-      if (this.isReducedMotion() || !this.visualShipPos) {
-        this.visualShipPos = { x: liveTarget.x, y: liveTarget.y, headingDeg: liveTarget.headingDeg };
+      if (!liveTarget) {
+        this.visualShipPos = null;
+        return;
+      }
+      if (this.isReducedMotion() || !this.visualShipPos || this.visualShipPos.scope !== liveTarget.scope) {
+        this.visualShipPos = {
+          scope: liveTarget.scope,
+          x: liveTarget.x,
+          y: liveTarget.y,
+          headingDeg: liveTarget.headingDeg,
+        };
       } else {
         const posAlpha = 1 - Math.exp(-14 * dt);
         const rotAlpha = 1 - Math.exp(-10 * dt);
         this.visualShipPos = {
+          scope: liveTarget.scope,
           x: this.visualShipPos.x + (liveTarget.x - this.visualShipPos.x) * posAlpha,
           y: this.visualShipPos.y + (liveTarget.y - this.visualShipPos.y) * posAlpha,
           headingDeg: this.lerpAngleDeg(this.visualShipPos.headingDeg, liveTarget.headingDeg, rotAlpha),
@@ -463,12 +539,21 @@ export class StarwardShell {
       }
       this.applyVisualShipToDom();
 
+      const stillMoving =
+        liveTarget.scope === 'sector'
+          ? Boolean(this.state.shipTravel)
+          : Boolean(this.state.localFlight && this.state.localFlight.nodeId === this.activeSystemNodeId && !this.state.shipTravel);
       const settled =
-        !this.state.shipTravel &&
+        !stillMoving &&
         Math.hypot(liveTarget.x - this.visualShipPos.x, liveTarget.y - this.visualShipPos.y) <= 0.35 &&
         Math.abs(this.normalizeAngleDeg(liveTarget.headingDeg - this.visualShipPos.headingDeg)) <= 0.6;
       if (settled) {
-        this.visualShipPos = { x: liveTarget.x, y: liveTarget.y, headingDeg: liveTarget.headingDeg };
+        this.visualShipPos = {
+          scope: liveTarget.scope,
+          x: liveTarget.x,
+          y: liveTarget.y,
+          headingDeg: liveTarget.headingDeg,
+        };
         this.applyVisualShipToDom();
         return;
       }
@@ -511,18 +596,40 @@ export class StarwardShell {
       const travelDest = this.state.shipTravel
         ? this.state.sector.nodes.find((n) => n.id === this.state.shipTravel?.toNodeId)
         : null;
+      const curNode = this.state.sector.nodes.find((n) => n.id === this.state.currentNodeId) || this.state.sector.nodes[0];
+      const dockedPoi = isDockedAt(this.state, curNode.id)
+        ? curNode?.system?.pois.find((p) => p.id === this.state.dockedStation?.poiId)
+        : null;
+      const localFlightPoi = this.state.localFlight
+        ? this.state.sector.nodes
+            .find((n) => n.id === this.state.localFlight?.nodeId)
+            ?.system?.pois.find((p) => p.id === this.state.localFlight?.targetPoiId)
+        : null;
       const viewNode =
         this.activeSystemNodeId !== null
           ? this.state.sector.nodes.find((n) => n.id === this.activeSystemNodeId)
-          : this.state.sector.nodes.find((n) => n.id === this.state.currentNodeId);
+          : curNode;
       const isRemoteView = this.activeSystemNodeId !== null && this.activeSystemNodeId !== this.state.currentNodeId;
       locSubEl.textContent = travelDest
         ? `Transit → ${travelDest.name}`
-        : this.activeSystemNodeId !== null
-          ? `${viewNode?.name || 'System'}${isRemoteView ? ' (Remote)' : ' Orbital'}`
-          : viewNode?.name || 'Deep Space';
+        : localFlightPoi
+          ? `Approach → ${localFlightPoi.name}`
+          : this.activeSystemNodeId !== null
+            ? dockedPoi && this.activeSystemNodeId === curNode.id
+              ? `Docked · ${dockedPoi.name}`
+              : `S${this.state.sector.depth} / ${viewNode?.name || 'System'}${isRemoteView ? ' (Remote)' : ''}`
+            : dockedPoi
+              ? `Docked · ${dockedPoi.name}`
+              : `S${this.state.sector.depth} · ${curNode?.name || 'Deep Space'}`;
       if (locBtnEl) {
-        locBtnEl.classList.toggle('in-transit', Boolean(this.state.shipTravel));
+        locBtnEl.classList.toggle('in-transit', Boolean(this.state.shipTravel || this.state.localFlight));
+      }
+    }
+    if (this.state.localFlight && this.overlayLayerEl) {
+      const pctEl = this.overlayLayerEl.querySelector('[data-bind="local-flight-pct"]');
+      if (pctEl) {
+        const pct = Math.min(100, Math.round((this.state.localFlight.elapsedMs / Math.max(1, this.state.localFlight.durationMs)) * 100));
+        pctEl.textContent = `${pct}%`;
       }
     }
     if (powerMwEl || powerResEl || powerEl) {
@@ -1080,6 +1187,7 @@ export class StarwardShell {
         fx.playTone('scan', this.state.sfxEnabled);
         if (this.activeSystemNodeId !== null) {
           this.activeSystemNodeId = null;
+          this.visualShipPos = null;
           this.viewport.reset();
         }
         const shipPos = getFlagshipSectorPosition(this.state);
@@ -1100,6 +1208,7 @@ export class StarwardShell {
         const nodeId = Number(trigger.dataset.node ?? 0);
         if (trigger.dataset.scope === 'sector' && this.activeSystemNodeId !== null) {
           this.activeSystemNodeId = null;
+          this.visualShipPos = null;
           this.viewport.reset();
         }
         const sel: ContextSelection = { kind: 'node', nodeId };
@@ -1138,6 +1247,7 @@ export class StarwardShell {
         const out = warpToSystem(this.state, nodeId, now);
         if (this.state.shipTravel?.toNodeId === nodeId) {
           this.activeSystemNodeId = null;
+          this.visualShipPos = null;
           this.lastMapSelection = null;
           this.ui.closeToMap(this.state);
         }
@@ -1149,11 +1259,23 @@ export class StarwardShell {
       case 'warp-neighbor': {
         const markerId = trigger.dataset.marker ?? '';
         const out = warpToNeighborSector(this.state, markerId, now);
-        this.activeSystemNodeId = null;
-        this.lastMapSelection = null;
-        this.ui.closeToMap(this.state);
-        this.viewport.reset();
+        if (out.sound !== 'warn') {
+          this.activeSystemNodeId = null;
+          this.visualShipPos = null;
+          this.lastMapSelection = null;
+          this.ui.closeToMap(this.state);
+          this.viewport.reset();
+        }
         this.applyOutcomes([out]);
+        return;
+      }
+
+      case 'fly-poi': {
+        const nodeId = Number(trigger.dataset.node ?? -1);
+        const poiId = trigger.dataset.poi ?? '';
+        const out = flyToSystemPoi(this.state, nodeId, poiId, now);
+        this.applyOutcomes([out]);
+        this.ensureShipAnimationLoop();
         return;
       }
 
@@ -1396,6 +1518,7 @@ export class StarwardShell {
         const node = this.state.sector.nodes.find((n) => n.id === nodeId);
         if (node && node.revealed && (node.entered || this.state.currentNodeId === nodeId)) {
           this.activeSystemNodeId = nodeId;
+          this.visualShipPos = null;
           this.lastMapSelection = null;
           this.ui.closeToMap(this.state);
           this.viewport.reset();
@@ -1411,6 +1534,7 @@ export class StarwardShell {
       case 'exit-system':
         fx.playTone('click', this.state.sfxEnabled);
         this.activeSystemNodeId = null;
+        this.visualShipPos = null;
         this.lastMapSelection = null;
         this.ui.closeToMap(this.state);
         this.viewport.reset();
@@ -1485,6 +1609,11 @@ export class StarwardShell {
         const nodeId = Number(trigger.dataset.node ?? -1);
         const poiId = trigger.dataset.poi ?? '';
         this.applyOutcomes([dockAtStation(this.state, nodeId, poiId, now)]);
+        return;
+      }
+
+      case 'undock-station': {
+        this.applyOutcomes([undockFromStation(this.state, now)]);
         return;
       }
 

@@ -38,10 +38,17 @@ import { calculateDistanceLy } from '../scripts/procedural';
 import {
   formatDuration,
   formatNum,
+  getDistanceToPoi,
+  getFlagshipLocalPosition,
   getFlagshipSectorPosition,
+  getPoiApproachRangePx,
+  getPoiDockingRangePx,
   getScannerPower,
   getScannerRangeLy,
   getWarpDriveSpecs,
+  isDockedAt,
+  isWithinApproachRange,
+  isWithinDockingRange,
   maxCargoCapacity,
   usedCargoWeight,
 } from '../scripts/state';
@@ -132,12 +139,39 @@ export function renderContextDrawerHtml(
     const travelPct = state.shipTravel
       ? Math.min(100, Math.round((state.shipTravel.elapsedMs / Math.max(1, state.shipTravel.durationMs)) * 100))
       : 0;
+    const localPos = getFlagshipLocalPosition(state);
+    const dockedPoi = isDockedAt(state, curNode.id)
+      ? curNode.system?.pois.find((p) => p.id === state.dockedStation?.poiId)
+      : undefined;
+    const localTargetPoi =
+      !state.shipTravel && state.localFlight?.nodeId === curNode.id
+        ? curNode.system?.pois.find((p) => p.id === state.localFlight?.targetPoiId)
+        : undefined;
+    const localPct = state.localFlight
+      ? Math.min(100, Math.round((state.localFlight.elapsedMs / Math.max(1, state.localFlight.durationMs)) * 100))
+      : 0;
     const powerSnap = evaluatePowerNetwork(state);
     const cargoUsed = usedCargoWeight(state);
     const cargoMax = maxCargoCapacity(state);
     const activeOps =
       state.activities.filter((a) => a.status === 'active' || a.status === 'scheduled').length +
       state.missions.length;
+
+    const locationLabel = state.shipTravel
+      ? `In Warp Transit (${travelPct}%)`
+      : localTargetPoi
+        ? `Approaching ${escapeHtml(localTargetPoi.name)} (<span class="num" data-bind="local-flight-pct">${localPct}%</span>)`
+        : dockedPoi
+          ? `Docked · ${escapeHtml(dockedPoi.name)}`
+          : `${escapeHtml(curNode.name)} Orbit`;
+
+    const summaryLine = state.shipTravel
+      ? `Warping toward <b>${escapeHtml(destNode?.name || 'destination')}</b>. Docking, local surveys, and cargo transfers resume upon arrival.`
+      : localTargetPoi
+        ? `Sublight thrusters engaged toward <b>${escapeHtml(localTargetPoi.name)}</b> inside <b>${escapeHtml(curNode.name)}</b>.`
+        : dockedPoi
+          ? `Moored at <b>${escapeHtml(dockedPoi.name)}</b> in <b>${escapeHtml(curNode.name)}</b>. Station markets, warehouse storage, and engineering bays are accessible. Undock to maneuver or warp.`
+          : `Holding orbital position (<span class="num">${Math.round(localPos.x)}, ${Math.round(localPos.y)}</span>) in <b>${escapeHtml(curNode.name)}</b> (${escapeHtml(state.sector.name)}).`;
 
     return `
       <div class="drawer-head">
@@ -148,18 +182,19 @@ export function renderContextDrawerHtml(
         <button type="button" class="drawer-close" data-action="close-overlay" aria-label="Close inspector">✕</button>
       </div>
       <div class="stat-grid" style="grid-template-columns:1fr 1fr">
-        <div class="stat-tile"><span>Location Status</span><b>${state.shipTravel ? `In Transit (${travelPct}%)` : escapeHtml(curNode.name)}</b></div>
+        <div class="stat-tile"><span>Location Status</span><b>${locationLabel}</b></div>
         <div class="stat-tile"><span>${state.shipTravel ? 'Destination' : 'Hull · Warp'}</span><b class="num">${state.shipTravel ? escapeHtml(destNode?.name || 'System') : `${Math.round(state.ship.hullHp)}/${state.ship.hullMax} · ${Math.floor(state.warpCharge)}%`}</b></div>
         <div class="stat-tile"><span>Cargo Hold</span><b class="num">${cargoUsed}/${cargoMax}t</b></div>
         <div class="stat-tile"><span>Power · Ops</span><b class="num">${powerSnap.deliveredMw}/${powerSnap.reactorEffectiveMw} MW · ${activeOps}</b></div>
       </div>
-      <p class="dim" style="font-size:0.82rem">${
-        state.shipTravel
-          ? `Warping toward <b>${escapeHtml(destNode?.name || 'destination')}</b>. Docking, local surveys, and cargo transfers resume upon arrival.`
-          : `Stationed in <b>${escapeHtml(curNode.name)}</b> (${escapeHtml(state.sector.name)}).`
-      }</p>
+      <p class="dim" style="font-size:0.82rem">${summaryLine}</p>
       <div class="drawer-actions">
-        <button type="button" class="primary" data-action="open-popup" data-popup="ship" data-tab="power" data-push-back="true">Ship Systems &amp; Power</button>
+        ${
+          dockedPoi
+            ? `<button type="button" class="primary" data-action="undock-station">Undock from ${escapeHtml(dockedPoi.name)}</button>`
+            : ''
+        }
+        <button type="button" class="${dockedPoi ? '' : 'primary'}" data-action="open-popup" data-popup="ship" data-tab="power" data-push-back="true">Ship Systems &amp; Power</button>
         <button type="button" data-action="open-popup" data-popup="cargo" data-push-back="true">Cargo Hold &amp; Transfers</button>
         <button type="button" data-action="open-popup" data-popup="crew" data-push-back="true">Crew Roster</button>
         ${
@@ -251,9 +286,10 @@ export function renderContextDrawerHtml(
     if (!node || !node.revealed) return '';
     const isHere = node.id === curNode.id && !state.shipTravel;
     const isInbound = state.shipTravel?.toNodeId === node.id;
+    const dockedBeforeWarp = isDockedAt(state, curNode.id);
     const distLy = calculateDistanceLy(shipPos.x, shipPos.y, node.x, node.y);
     const inWarpRange = distLy <= warpSpecs.maxRangeLy;
-    const canWarp = !isHere && !isInbound && warpPowered && inWarpRange;
+    const canWarp = !isHere && !isInbound && !dockedBeforeWarp && warpPowered && inWarpRange;
     const sys = node.system;
     const configLabel =
       sys.centralConfig === 'black_hole'
@@ -268,11 +304,13 @@ export function renderContextDrawerHtml(
       ? 'Flagship currently stationed in this system.'
       : isInbound
         ? 'Flagship currently flying toward this system.'
-        : !warpPowered
-          ? 'Warp Drive offline (check Ship Power Priority).'
-          : !inWarpRange
-            ? `Too far: ${distLy} LY > ${warpSpecs.maxRangeLy} LY max range. Hop via closer system or upgrade Warp Drive.`
-            : '';
+        : dockedBeforeWarp
+          ? 'Undock from your current station before engaging Warp Drive.'
+          : !warpPowered
+            ? 'Warp Drive offline (check Ship Power Priority).'
+            : !inWarpRange
+              ? `Too far: ${distLy} LY > ${warpSpecs.maxRangeLy} LY max range. Hop via closer system or upgrade Warp Drive.`
+              : '';
 
     const moonsCount = node.entered ? sys.pois.filter((p) => p.kind === 'moon').length : node.moons;
     const stationPoi = node.entered ? sys.pois.find((p) => p.kind === 'base' && p.station) : undefined;
@@ -310,6 +348,11 @@ export function renderContextDrawerHtml(
       ${anomHtml}
       <div class="drawer-actions">
         ${
+          !isHere && !isInbound && dockedBeforeWarp
+            ? `<button type="button" data-action="undock-station">Undock from Current Station</button>`
+            : ''
+        }
+        ${
           !isHere && !isInbound
             ? `<button type="button" class="${canWarp ? 'primary' : ''}" data-action="warp-system" data-node="${node.id}" ${canWarp ? '' : 'disabled'}>
                  Fly to ${escapeHtml(node.name)} (${distLy} LY)
@@ -320,7 +363,7 @@ export function renderContextDrawerHtml(
           ${isHere ? `Open ${escapeHtml(node.name)} Orbital Map` : node.entered && !state.shipTravel ? `Open ${escapeHtml(node.name)} Orbital Map` : 'Arrive First to Enter Orbit'}
         </button>
         ${
-          stationPoi && isHere
+          stationPoi && isHere && isDockedAt(state, node.id, stationPoi.id)
             ? `<button type="button" data-action="open-popup" data-popup="cargo" data-target="station:${state.sector.depth}:${node.id}:${escapeHtml(stationPoi.id)}" data-push-back="true">
                  Transfer Station Storage
                </button>`
@@ -341,6 +384,47 @@ export function renderContextDrawerHtml(
     if (!node || !poi) return '';
     const isHere = isShipStationedAt(state, node.id);
     const remoteReason = getRemoteActionReason(state, node.name);
+    const dockedHere = isDockedAt(state, node.id, poi.id);
+    const dockedElsewhere = isDockedAt(state, node.id) && !dockedHere;
+    const flyingHere = state.localFlight?.nodeId === node.id && state.localFlight.targetPoiId === poi.id;
+    const flyingOther = Boolean(state.localFlight && !flyingHere);
+    const inApproach = isWithinApproachRange(state, node.id, poi.id);
+    const inDockRange = poi.kind === 'base' ? isWithinDockingRange(state, node.id, poi.id) : false;
+    const distPx = getDistanceToPoi(state, node.id, poi.id);
+    const rangeLimit = poi.kind === 'base' ? getPoiDockingRangePx(poi) : getPoiApproachRangePx(poi);
+    const withinOpRange = poi.kind === 'base' ? inDockRange : inApproach;
+    const enginesPowered = evaluatePowerNetwork(state).activeModules.includes('engines');
+    const flyPct =
+      flyingHere && state.localFlight
+        ? Math.min(100, Math.round((state.localFlight.elapsedMs / Math.max(1, state.localFlight.durationMs)) * 100))
+        : 0;
+    const canOperateLocal = isHere && !dockedElsewhere && !state.localFlight && inApproach;
+
+    const poiAccessBanner = !isHere
+      ? `<div class="warn-callout">${escapeHtml(remoteReason)}</div>`
+      : flyingHere
+        ? `<div class="warn-callout" style="border-color:rgba(100,244,223,0.45)">Approaching ${escapeHtml(poi.name)} (<span class="num" data-bind="local-flight-pct">${flyPct}%</span>) — operations unlock on arrival.</div>`
+        : dockedElsewhere
+          ? `<div class="warn-callout">Currently docked at another station. Undock before flying to ${escapeHtml(poi.name)}.</div>`
+          : poi.kind === 'base' && !dockedHere
+            ? !inDockRange
+              ? `<div class="warn-callout">Distance ${Math.round(distPx ?? 0)}u (docking range ${rangeLimit}u). Fly within range before docking.</div>`
+              : `<div class="warn-callout" style="border-color:rgba(100,244,223,0.45)">Within docking range (${Math.round(distPx ?? 0)}u / ${rangeLimit}u). Dock to access station services &amp; storage.</div>`
+            : poi.kind !== 'base' && !inApproach
+              ? `<div class="warn-callout">Distance ${Math.round(distPx ?? 0)}u (approach range ${rangeLimit}u). Fly within approach range to interact.</div>`
+              : '';
+
+    const localFlightBtn = !isHere || dockedHere
+      ? ''
+      : dockedElsewhere
+        ? `<button type="button" data-action="undock-station">Undock from Current Station</button>`
+        : flyingHere
+          ? `<button type="button" disabled>Approaching ${escapeHtml(poi.name)} (<span class="num" data-bind="local-flight-pct">${flyPct}%</span>)</button>`
+          : !withinOpRange
+            ? `<button type="button" class="${enginesPowered ? 'primary' : ''}" data-action="fly-poi" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" ${enginesPowered ? '' : 'disabled'}>
+                 ${enginesPowered ? `Fly to ${escapeHtml(poi.name)} (${Math.round(distPx ?? 0)}u)` : 'Engines Offline (Check Power)'}
+               </button>`
+            : '';
 
     if (poi.kind === 'moon' || poi.kind === 'planet') {
       const exploredLabel = poi.explored ? 'Surveyed & Mapped' : 'Unexplored';
@@ -349,7 +433,7 @@ export function renderContextDrawerHtml(
       const canSettle =
         hub &&
         !hub.outpostSettled &&
-        isHere &&
+        canOperateLocal &&
         state.credits >= INITIAL_PRICES.outpost.settleCredits &&
         getUnreservedGoodQty(state, 'rations') >= INITIAL_PRICES.outpost.settleRations &&
         getUnreservedGoodQty(state, 'water') >= INITIAL_PRICES.outpost.settleWater;
@@ -375,12 +459,13 @@ export function renderContextDrawerHtml(
           <div class="stat-tile"><span>Installations</span><b>${poi.installationsRevealed || hub?.outpostSettled ? (hub?.outpostSettled ? `Outpost Lv.${hub.outpostLevel}` : hub ? 'Trade Hub' : 'Surface Relay') : 'Hidden'}</b></div>
         </div>
         <p class="dim" style="font-size:0.82rem">${escapeHtml(poi.description)}</p>
-        ${!isHere ? `<div class="warn-callout">${escapeHtml(remoteReason)}</div>` : ''}
+        ${poiAccessBanner}
         <div class="drawer-actions">
+          ${localFlightBtn}
           ${
             poi.explored
               ? `<div class="stat-tile"><span>Geological Survey</span><b style="color:var(--accent)">Surface Surveyed · Initial scan complete</b></div>`
-              : `<button type="button" class="primary" data-action="explore-celestial" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" ${isHere ? '' : 'disabled'}>
+              : `<button type="button" class="${canOperateLocal ? 'primary' : ''}" data-action="explore-celestial" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" ${canOperateLocal ? '' : 'disabled'}>
                    Explore &amp; Collect Samples (+${poi.dataBonus} Data)
                  </button>`
           }
@@ -398,7 +483,7 @@ export function renderContextDrawerHtml(
           }
           ${
             outpostView
-              ? `<button type="button" data-action="open-popup" data-popup="cargo" data-target="${escapeHtml(outpostView.key)}" data-push-back="true" ${isHere ? '' : 'disabled'}>
+              ? `<button type="button" data-action="open-popup" data-popup="cargo" data-target="${escapeHtml(outpostView.key)}" data-push-back="true" ${canOperateLocal ? '' : 'disabled'}>
                    Outpost Storage (${outpostView.usedCapacity}/${outpostView.maxCapacity}u)
                  </button>`
               : ''
@@ -409,7 +494,7 @@ export function renderContextDrawerHtml(
             ? `<div class="popup-kicker" style="margin-top:8px">Outpost Operations</div>` +
               outpostRecipes
                 .map((r) => {
-                  const el = evaluateRecipeEligibility(state, r, poi, outpostCaps, isHere);
+                  const el = evaluateRecipeEligibility(state, r, poi, outpostCaps, isHere, node.id);
                   return `
                     <div class="mini-recipe">
                       <div>
@@ -433,11 +518,12 @@ export function renderContextDrawerHtml(
       const dockCdSec = Math.max(8, INITIAL_PRICES.station.dockCooldownSec - (st.level - 1) * 2);
       const dockRem = st.lastDockAt > 0 ? Math.max(0, Math.ceil((st.lastDockAt + dockCdSec * 1000 - now) / 1000)) : 0;
       const stRecipes = ACTIVITY_RECIPES.filter((r) => r.locationKind === 'ship' || r.locationKind === 'station');
+      const canDockBtn = isHere && !dockedElsewhere && !flyingHere && !flyingOther && inDockRange;
 
       return `
         <div class="drawer-head">
           <div>
-            <div class="popup-kicker">${escapeHtml(st.specialty)} Station · Mk.${st.level}</div>
+            <div class="popup-kicker">${escapeHtml(st.specialty)} Station · Mk.${st.level}${dockedHere ? ' · DOCKED' : ''}</div>
             <h3>${escapeHtml(poi.name)}</h3>
           </div>
           <button type="button" class="drawer-close" data-action="close-overlay" aria-label="Close inspector">✕</button>
@@ -447,14 +533,22 @@ export function renderContextDrawerHtml(
         </div>
         <div class="stat-grid" style="grid-template-columns:1fr 1fr">
           <div class="stat-tile"><span>Station Storage</span><b class="num">${stView ? `${stView.usedCapacity}/${stView.maxCapacity}u` : 'N/A'}</b></div>
-          <div class="stat-tile"><span>Ownership</span><b>${st.claimed ? 'Owned' : 'Neutral Dock'}</b></div>
+          <div class="stat-tile"><span>Docking Status</span><b>${dockedHere ? 'Docked' : st.claimed ? 'Owned' : 'Neutral Dock'}</b></div>
         </div>
-        ${!isHere ? `<div class="warn-callout">${escapeHtml(remoteReason)}</div>` : ''}
+        ${poiAccessBanner}
         <div class="drawer-actions">
-          <button type="button" class="primary" data-action="dock-station" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" ${!isHere || dockRem > 0 ? 'disabled' : ''}>
-            ${dockRem > 0 ? `Dock Cooldown (${dockRem}s)` : 'Dock & Recharge'}
-          </button>
-          <button type="button" data-action="open-popup" data-popup="cargo" data-target="station:${state.sector.depth}:${node.id}:${escapeHtml(poi.id)}" data-push-back="true" ${isHere ? '' : 'disabled'}>
+          ${localFlightBtn}
+          ${
+            dockedHere
+              ? `<button type="button" class="primary" data-action="undock-station">Undock from ${escapeHtml(poi.name)}</button>
+                 <button type="button" data-action="dock-station" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" ${dockRem > 0 ? 'disabled' : ''}>
+                   ${dockRem > 0 ? `Recharge Bay Cooling (${dockRem}s)` : 'Repair Hull &amp; Recharge Warp'}
+                 </button>`
+              : `<button type="button" class="${canDockBtn ? 'primary' : ''}" data-action="dock-station" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" ${canDockBtn ? '' : 'disabled'}>
+                   ${!isHere ? 'Dock at Station (Remote)' : !inDockRange ? 'Dock at Station (Approach First)' : dockRem > 0 ? 'Dock at Station (No Recharge)' : 'Dock &amp; Recharge'}
+                 </button>`
+          }
+          <button type="button" data-action="open-popup" data-popup="cargo" data-target="station:${state.sector.depth}:${node.id}:${escapeHtml(poi.id)}" data-push-back="true" ${dockedHere ? '' : 'disabled'}>
             Transfer Ship ↔ Station Storage
           </button>
           <button type="button" data-action="inspect-poi" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" data-push-back="true">
@@ -466,7 +560,7 @@ export function renderContextDrawerHtml(
           <div class="disclosure-body">
             ${stRecipes
               .map((r) => {
-                const el = evaluateRecipeEligibility(state, r, poi, caps, isHere);
+                const el = evaluateRecipeEligibility(state, r, poi, caps, isHere, node.id);
                 return `
                   <div class="mini-recipe">
                     <div>
@@ -493,14 +587,15 @@ export function renderContextDrawerHtml(
         <button type="button" class="drawer-close" data-action="close-overlay" aria-label="Close inspector">✕</button>
       </div>
       <p class="dim" style="font-size:0.82rem">${escapeHtml(poi.description)}</p>
-      ${!isHere ? `<div class="warn-callout">${escapeHtml(remoteReason)}</div>` : ''}
+      ${poiAccessBanner}
       <div class="drawer-actions">
+        ${localFlightBtn}
         ${
           poi.kind === 'deposit'
-            ? `<button type="button" class="primary" data-action="quick-collect-poi" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" ${isHere ? '' : 'disabled'}>Tractor Collect Deposit</button>`
+            ? `<button type="button" class="${canOperateLocal ? 'primary' : ''}" data-action="quick-collect-poi" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" ${canOperateLocal ? '' : 'disabled'}>Tractor Collect Deposit</button>`
             : poi.kind === 'asteroids'
-              ? `<button type="button" class="primary" data-action="start-mining-cards" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" ${isHere ? '' : 'disabled'}>Launch Rolling Mining Run</button>`
-              : `<button type="button" class="primary" data-action="start-encounter-cards" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" ${isHere ? '' : 'disabled'}>Open Encounter Deck</button>`
+              ? `<button type="button" class="${canOperateLocal ? 'primary' : ''}" data-action="start-mining-cards" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" ${canOperateLocal ? '' : 'disabled'}>Launch Rolling Mining Run</button>`
+              : `<button type="button" class="${canOperateLocal ? 'primary' : ''}" data-action="start-encounter-cards" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" ${canOperateLocal ? '' : 'disabled'}>Open Encounter Deck</button>`
         }
         <button type="button" data-action="inspect-poi" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" data-push-back="true">Open Detailed Operations</button>
       </div>
@@ -529,14 +624,17 @@ export function renderPowerSectionHtml(state: GameState): string {
         : 'warn';
 
   const curNode = state.sector.nodes.find((n) => n.id === state.currentNodeId) || state.sector.nodes[0];
-  const curStation = curNode?.system?.pois.find((p) => p.kind === 'base' && p.station);
+  const dockedSt = isDockedAt(state, curNode.id)
+    ? curNode?.system?.pois.find((p) => p.id === state.dockedStation?.poiId)
+    : undefined;
+  const curStation = dockedSt || curNode?.system?.pois.find((p) => p.kind === 'base' && p.station);
   const stCaps: FacilityCapability[] = curStation
     ? getStationCapabilities(curStation)
     : ['ordinary_engineering'];
 
   const repairRecipe = ACTIVITY_RECIPES.find((r) => r.id === 'ship_reactor_repair');
   const repairEl = repairRecipe
-    ? evaluateRecipeEligibility(state, repairRecipe, curStation, stCaps, !state.shipTravel)
+    ? evaluateRecipeEligibility(state, repairRecipe, curStation, stCaps, !state.shipTravel, curNode.id)
     : null;
 
   return `
@@ -619,7 +717,7 @@ export function renderPowerSectionHtml(state: GameState): string {
       <div class="disclosure-body">
         ${ACTIVITY_RECIPES.filter((r) => r.locationKind === 'ship')
           .map((r) => {
-            const el = evaluateRecipeEligibility(state, r, curStation, stCaps, !state.shipTravel);
+            const el = evaluateRecipeEligibility(state, r, curStation, stCaps, !state.shipTravel, curNode.id);
             const mats = Object.entries(r.materials)
               .map(([gid, q]) => `${q}x ${getGoodDef(gid as GoodId).name}`)
               .join(', ');
@@ -789,7 +887,10 @@ export function renderCalendarPopupHtml(state: GameState, backLabel?: string | n
     { s: 8, lbl: '8×' },
   ];
   const curNode = state.sector.nodes.find((n) => n.id === state.currentNodeId) || state.sector.nodes[0];
-  const curStation = curNode?.system?.pois.find((p) => p.kind === 'base' && p.station);
+  const dockedSt = isDockedAt(state, curNode.id)
+    ? curNode?.system?.pois.find((p) => p.id === state.dockedStation?.poiId)
+    : undefined;
+  const curStation = dockedSt || curNode?.system?.pois.find((p) => p.kind === 'base' && p.station);
   const stCaps: FacilityCapability[] = curStation
     ? getStationCapabilities(curStation)
     : ['ordinary_engineering'];
@@ -890,7 +991,7 @@ export function renderCalendarPopupHtml(state: GameState, backLabel?: string | n
       <div class="popup-kicker" style="margin-top:12px">Schedule Facility Operations at ${escapeHtml(curNode.name)}</div>
       ${ACTIVITY_RECIPES.filter((r) => r.locationKind !== 'outpost')
         .map((r) => {
-          const el = evaluateRecipeEligibility(state, r, curStation, stCaps, !state.shipTravel);
+          const el = evaluateRecipeEligibility(state, r, curStation, stCaps, !state.shipTravel, curNode.id);
           return `
             <div class="row-item">
               <div>

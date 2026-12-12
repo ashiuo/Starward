@@ -5,6 +5,7 @@ import {
   formatDuration,
   formatNum,
   getScannerRangeLy,
+  isDockedAt,
   maxCargoCapacity,
   radarCooldownSec,
   usedCargoWeight,
@@ -54,11 +55,26 @@ export function renderHudBar(
         ? 'var(--warn)'
         : 'var(--accent)';
 
+  const dockedPoi = isDockedAt(state, curNode.id)
+    ? curNode?.system?.pois.find((p) => p.id === state.dockedStation?.poiId)
+    : null;
+  const localFlightPoi = state.localFlight
+    ? state.sector.nodes
+        .find((n) => n.id === state.localFlight?.nodeId)
+        ?.system?.pois.find((p) => p.id === state.localFlight?.targetPoiId)
+    : null;
+
   const locationShort = state.shipTravel
     ? `Transit → ${destNode?.name || 'System'}`
-    : activeSystemNode
-      ? `S${state.sector.depth} / ${activeSystemNode.name}${activeSystemNode.id !== state.currentNodeId ? ' (Remote)' : ''}`
-      : `S${state.sector.depth} · ${curNode?.name || 'Anchor'}`;
+    : localFlightPoi
+      ? `Approach → ${localFlightPoi.name}`
+      : activeSystemNode
+        ? dockedPoi && activeSystemNode.id === curNode.id
+          ? `Docked · ${dockedPoi.name}`
+          : `S${state.sector.depth} / ${activeSystemNode.name}${activeSystemNode.id !== state.currentNodeId ? ' (Remote)' : ''}`
+        : dockedPoi
+          ? `Docked · ${dockedPoi.name}`
+          : `S${state.sector.depth} · ${curNode?.name || 'Anchor'}`;
 
   const menuOpen = activeInterface.kind === 'navMenu';
   const simPausedCrit = state.calendar.pausedByCriticalEvent;
@@ -71,7 +87,7 @@ export function renderHudBar(
 
   return `
     <div class="hud-left">
-      <button type="button" class="hud-loc-btn ${state.shipTravel ? 'in-transit' : ''}" data-action="open-popup" data-popup="jump" title="Sector Navigator &amp; Active Location">
+      <button type="button" class="hud-loc-btn ${state.shipTravel || state.localFlight ? 'in-transit' : ''}" data-action="open-popup" data-popup="jump" title="Sector Navigator &amp; Active Location">
         <span class="hud-emblem" aria-hidden="true">✦</span>
         <span class="hud-loc-text">
           <span class="hud-brand-word">STARWARD</span>

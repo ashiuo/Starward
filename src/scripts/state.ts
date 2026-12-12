@@ -16,7 +16,10 @@ import type {
   CompactSavePayload,
   CrewMember,
   CrewRank,
+  DockedStationState,
   GameState,
+  LocalFlightState,
+  LocalShipPosition,
   MusicTrackId,
   NodeDelta,
   PlanetHubMeta,
@@ -28,9 +31,15 @@ import type {
   ShipSystems,
   ShipTravelState,
   StarSector,
+  SystemPoi,
 } from './types';
 
 export const SCHEMA_VERSION = 3;
+
+export const SYSTEM_CENTER_X = 450;
+export const SYSTEM_CENTER_Y = 260;
+export const SYSTEM_ENTRY_X = 502;
+export const SYSTEM_ENTRY_Y = 232;
 
 export function countOfficers(state: GameState): number {
   return state.crew.filter((c) => c.rank === 'Officer').length;
@@ -175,6 +184,133 @@ export function getFlagshipSectorPosition(state: GameState): {
     headingDeg: -24,
     inTransit: false,
   };
+}
+
+export function clampSystemCoord(x: number, y: number): { x: number; y: number } {
+  return {
+    x: Number(Math.max(24, Math.min(876, x)).toFixed(1)),
+    y: Number(Math.max(28, Math.min(492, y)).toFixed(1)),
+  };
+}
+
+export function getPoiApproachRangePx(poi: SystemPoi): number {
+  return poi.kind === 'asteroids' ? Math.max(44, poi.size + 28) : Math.max(32, poi.size + 22);
+}
+
+export function getPoiDockingRangePx(poi: SystemPoi): number {
+  return Math.max(34, poi.size + 24);
+}
+
+export function getPoiApproachPoint(poi: SystemPoi, fromX: number, fromY: number): { x: number; y: number } {
+  let dx = fromX - poi.x;
+  let dy = fromY - poi.y;
+  let len = Math.hypot(dx, dy);
+  if (len < 1) {
+    dx = SYSTEM_CENTER_X - poi.x;
+    dy = SYSTEM_CENTER_Y - poi.y;
+    len = Math.hypot(dx, dy);
+    if (len < 1) {
+      dx = 1;
+      dy = -0.45;
+      len = Math.hypot(dx, dy);
+    }
+  }
+  const standoff = poi.size + 14;
+  return clampSystemCoord(poi.x + (dx / len) * standoff, poi.y + (dy / len) * standoff);
+}
+
+export function getStationMoorPosition(poi: SystemPoi): { x: number; y: number; headingDeg: number } {
+  const stepX = poi.x + poi.size + 12 <= 872 ? poi.size + 9 : -(poi.size + 9);
+  const stepY = poi.y - 6 >= 30 ? -6 : 6;
+  const pt = clampSystemCoord(poi.x + stepX, poi.y + stepY);
+  return { x: pt.x, y: pt.y, headingDeg: stepX >= 0 ? -22 : 158 };
+}
+
+export function getStationUndockPosition(poi: SystemPoi): { x: number; y: number; headingDeg: number } {
+  const stepX = poi.x + poi.size + 22 <= 872 ? poi.size + 21 : -(poi.size + 21);
+  const stepY = poi.y - 11 >= 32 ? -11 : 11;
+  const pt = clampSystemCoord(poi.x + stepX, poi.y + stepY);
+  return { x: pt.x, y: pt.y, headingDeg: stepX >= 0 ? -18 : 162 };
+}
+
+export function getFlagshipLocalPosition(state: GameState): {
+  nodeId: number;
+  x: number;
+  y: number;
+  headingDeg: number;
+  inFlight: boolean;
+} {
+  if (state.localFlight && state.localFlight.nodeId === state.currentNodeId) {
+    const t = Math.max(0, Math.min(1, state.localFlight.elapsedMs / Math.max(1, state.localFlight.durationMs)));
+    return {
+      nodeId: state.currentNodeId,
+      x: state.localFlight.fromX + (state.localFlight.toX - state.localFlight.fromX) * t,
+      y: state.localFlight.fromY + (state.localFlight.toY - state.localFlight.fromY) * t,
+      headingDeg: state.localFlight.headingDeg,
+      inFlight: true,
+    };
+  }
+  if (
+    state.localPosition &&
+    state.localPosition.nodeId === state.currentNodeId &&
+    Number.isFinite(state.localPosition.x) &&
+    Number.isFinite(state.localPosition.y)
+  ) {
+    return {
+      nodeId: state.currentNodeId,
+      x: state.localPosition.x,
+      y: state.localPosition.y,
+      headingDeg: Number.isFinite(state.localPosition.headingDeg) ? state.localPosition.headingDeg : -22,
+      inFlight: false,
+    };
+  }
+  return {
+    nodeId: state.currentNodeId,
+    x: SYSTEM_ENTRY_X,
+    y: SYSTEM_ENTRY_Y,
+    headingDeg: -22,
+    inFlight: false,
+  };
+}
+
+export function getDistanceToPoi(state: GameState, nodeId: number, poiId: string): number | null {
+  if (state.shipTravel || state.currentNodeId !== nodeId) return null;
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  const poi = node?.system?.pois.find((p) => p.id === poiId && !p.consumed);
+  if (!poi) return null;
+  const pos = getFlagshipLocalPosition(state);
+  return Math.hypot(poi.x - pos.x, poi.y - pos.y);
+}
+
+export function isDockedAt(state: GameState, nodeId?: number, poiId?: string): boolean {
+  if (state.shipTravel || state.localFlight || !state.dockedStation) return false;
+  if (state.dockedStation.depth !== state.sector.depth) return false;
+  if (state.dockedStation.nodeId !== state.currentNodeId) return false;
+  if (nodeId !== undefined && state.dockedStation.nodeId !== nodeId) return false;
+  if (poiId !== undefined && state.dockedStation.poiId !== poiId) return false;
+  const node = state.sector.nodes.find((n) => n.id === state.dockedStation!.nodeId);
+  const poi = node?.system?.pois.find((p) => p.id === state.dockedStation!.poiId && !p.consumed);
+  return Boolean(poi && poi.kind === 'base' && poi.station);
+}
+
+export function isWithinApproachRange(state: GameState, nodeId: number, poiId: string): boolean {
+  if (state.shipTravel || state.currentNodeId !== nodeId || state.localFlight) return false;
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  const poi = node?.system?.pois.find((p) => p.id === poiId && !p.consumed);
+  if (!poi) return false;
+  if (isDockedAt(state, nodeId, poiId)) return true;
+  const dist = getDistanceToPoi(state, nodeId, poiId);
+  return dist !== null && dist <= getPoiApproachRangePx(poi) + 0.5;
+}
+
+export function isWithinDockingRange(state: GameState, nodeId: number, poiId: string): boolean {
+  if (state.shipTravel || state.currentNodeId !== nodeId || state.localFlight) return false;
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  const poi = node?.system?.pois.find((p) => p.id === poiId && !p.consumed);
+  if (!poi || poi.kind !== 'base' || !poi.station) return false;
+  if (isDockedAt(state, nodeId, poiId)) return true;
+  const dist = getDistanceToPoi(state, nodeId, poiId);
+  return dist !== null && dist <= getPoiDockingRangePx(poi) + 0.5;
 }
 
 export function passiveDataPerMin(state: GameState): number {
@@ -335,6 +471,11 @@ export function createFreshState(slotId: SaveSlotId = 'slot-1', now = Date.now()
   const calendar = createDefaultCalendarState();
   const powerNetwork = createDefaultPowerNetwork();
 
+  const anchorStation = sector.nodes[0] ? getStationInNode(sector.nodes[0]) : undefined;
+  const startLocalPos: LocalShipPosition = anchorStation
+    ? { nodeId: 0, ...getStationUndockPosition(anchorStation) }
+    : { nodeId: 0, x: SYSTEM_ENTRY_X, y: SYSTEM_ENTRY_Y, headingDeg: -22 };
+
   return {
     schemaVersion: SCHEMA_VERSION,
     slotId,
@@ -355,8 +496,11 @@ export function createFreshState(slotId: SaveSlotId = 'slot-1', now = Date.now()
     },
     unlockedSectorDepth: 1,
     currentNodeId: 0,
-    currentPoiId: 'poi-base-0',
+    currentPoiId: anchorStation ? anchorStation.id : null,
     shipTravel: null,
+    localPosition: startLocalPos,
+    localFlight: null,
+    dockedStation: null,
     passiveScanProgress: 0,
     sector,
     sectorsByDepth: {},
@@ -663,6 +807,9 @@ export function dehydrateState(state: GameState, now = Date.now()): CompactSaveP
     currentNodeId: state.currentNodeId,
     currentPoiId: state.currentPoiId,
     ...(state.shipTravel ? { shipTravel: { ...state.shipTravel } } : {}),
+    localPosition: { ...state.localPosition },
+    ...(state.localFlight ? { localFlight: { ...state.localFlight } } : {}),
+    ...(state.dockedStation ? { dockedStation: { ...state.dockedStation } } : {}),
     passiveScanProgress: state.passiveScanProgress,
     currentSector: curDelta,
     sectorsByDepth: allSectors,
@@ -777,6 +924,97 @@ export function hydrateState(raw: unknown, slotIdFallback: SaveSlotId = 'slot-1'
     }
   }
 
+  const rawPoiId = typeof obj.currentPoiId === 'string' || obj.currentPoiId === null ? obj.currentPoiId : null;
+  const curSystemPois = sector.nodes[currentNodeId]?.system?.pois || [];
+
+  let localFlight: LocalFlightState | null = null;
+  if (!shipTravel && obj.localFlight && typeof obj.localFlight === 'object') {
+    const lf = obj.localFlight;
+    const targetPoi = curSystemPois.find((p) => p.id === lf.targetPoiId && !p.consumed);
+    if (
+      lf.scope === 'system' &&
+      lf.nodeId === currentNodeId &&
+      Boolean(targetPoi) &&
+      Number.isFinite(lf.fromX) &&
+      Number.isFinite(lf.fromY) &&
+      Number.isFinite(lf.toX) &&
+      Number.isFinite(lf.toY) &&
+      Number.isFinite(lf.durationMs) &&
+      lf.durationMs > 0
+    ) {
+      localFlight = {
+        scope: 'system',
+        nodeId: currentNodeId,
+        targetPoiId: lf.targetPoiId,
+        fromX: lf.fromX,
+        fromY: lf.fromY,
+        toX: lf.toX,
+        toY: lf.toY,
+        elapsedMs: Math.max(0, Math.min(lf.durationMs, Number(lf.elapsedMs) || 0)),
+        durationMs: lf.durationMs,
+        headingDeg: Number.isFinite(lf.headingDeg) ? lf.headingDeg : -22,
+      };
+    }
+  }
+
+  let dockedStation: DockedStationState | null = null;
+  if (!shipTravel && !localFlight && obj.dockedStation && typeof obj.dockedStation === 'object') {
+    const ds = obj.dockedStation;
+    const stPoi = curSystemPois.find((p) => p.id === ds.poiId && p.kind === 'base' && p.station && !p.consumed);
+    if (ds.depth === sector.depth && ds.nodeId === currentNodeId && stPoi) {
+      dockedStation = { depth: sector.depth, nodeId: currentNodeId, poiId: stPoi.id };
+    }
+  } else if (
+    !shipTravel &&
+    !localFlight &&
+    obj.dockedStation === undefined &&
+    rawPoiId
+  ) {
+    // Migrate legacy v3 saves that stored docked location only in currentPoiId
+    const legacyStation = curSystemPois.find((p) => p.id === rawPoiId && p.kind === 'base' && p.station && !p.consumed);
+    if (legacyStation) {
+      dockedStation = { depth: sector.depth, nodeId: currentNodeId, poiId: legacyStation.id };
+    }
+  }
+
+  let localPosition: LocalShipPosition;
+  if (localFlight) {
+    const t = Math.max(0, Math.min(1, localFlight.elapsedMs / Math.max(1, localFlight.durationMs)));
+    localPosition = {
+      nodeId: currentNodeId,
+      x: localFlight.fromX + (localFlight.toX - localFlight.fromX) * t,
+      y: localFlight.fromY + (localFlight.toY - localFlight.fromY) * t,
+      headingDeg: localFlight.headingDeg,
+    };
+  } else if (
+    obj.localPosition &&
+    typeof obj.localPosition === 'object' &&
+    obj.localPosition.nodeId === currentNodeId &&
+    Number.isFinite(obj.localPosition.x) &&
+    Number.isFinite(obj.localPosition.y)
+  ) {
+    const pt = clampSystemCoord(obj.localPosition.x, obj.localPosition.y);
+    localPosition = {
+      nodeId: currentNodeId,
+      x: pt.x,
+      y: pt.y,
+      headingDeg: Number.isFinite(obj.localPosition.headingDeg) ? obj.localPosition.headingDeg : -22,
+    };
+  } else if (dockedStation) {
+    const stPoi = curSystemPois.find((p) => p.id === dockedStation!.poiId)!;
+    localPosition = { nodeId: currentNodeId, ...getStationMoorPosition(stPoi) };
+  } else if (rawPoiId) {
+    const legacyPoi = curSystemPois.find((p) => p.id === rawPoiId && !p.consumed);
+    localPosition = legacyPoi
+      ? { nodeId: currentNodeId, ...getPoiApproachPoint(legacyPoi, SYSTEM_ENTRY_X, SYSTEM_ENTRY_Y), headingDeg: -22 }
+      : { nodeId: currentNodeId, x: SYSTEM_ENTRY_X, y: SYSTEM_ENTRY_Y, headingDeg: -22 };
+  } else {
+    const anchorSt = curSystemPois.find((p) => p.kind === 'base' && p.station);
+    localPosition = anchorSt
+      ? { nodeId: currentNodeId, ...getStationUndockPosition(anchorSt) }
+      : { nodeId: currentNodeId, x: SYSTEM_ENTRY_X, y: SYSTEM_ENTRY_Y, headingDeg: -22 };
+  }
+
   return {
     schemaVersion: SCHEMA_VERSION,
     slotId,
@@ -797,8 +1035,11 @@ export function hydrateState(raw: unknown, slotIdFallback: SaveSlotId = 'slot-1'
     },
     unlockedSectorDepth: Math.max(1, Math.floor(Number(obj.unlockedSectorDepth) || sector.depth)),
     currentNodeId,
-    currentPoiId: typeof obj.currentPoiId === 'string' || obj.currentPoiId === null ? obj.currentPoiId : null,
+    currentPoiId: rawPoiId,
     shipTravel,
+    localPosition,
+    localFlight,
+    dockedStation,
     passiveScanProgress: Math.max(0, Math.min(1, Number(obj.passiveScanProgress) || 0)),
     sector,
     sectorsByDepth: obj.sectorsByDepth && typeof obj.sectorsByDepth === 'object' ? obj.sectorsByDepth : { [sector.depth]: obj.currentSector },

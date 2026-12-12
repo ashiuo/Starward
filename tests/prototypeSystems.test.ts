@@ -16,12 +16,15 @@ import {
   advanceSimulation,
   applyOfflineProgress,
   claimSystemStation,
+  dockAtStation,
   exploreCelestialBody,
+  flyToSystemPoi,
   runRadarScan,
   settlePlanetOutpost,
   startFacilityActivityAction,
   cancelActivityAction,
   transferCargoBetweenLocationsAction,
+  undockFromStation,
   upgradeShipHullTier,
   warpToNeighborSector,
   warpToSystem,
@@ -191,7 +194,8 @@ test('Physical cargo transfers isolate Ship/Station/Outpost inventories, enforce
   assert.equal(state.ship.hullTier, 1);
   assert.match(blockedHull.toast || '', /Ferronium/i);
 
-  // Transfer 3 ferronium from Station storage to Ship Cargo -> instantaneous 0s sim time -> Hull upgrade succeeds!
+  // Transfer 3 ferronium from Station storage to Ship Cargo (must be docked) -> instantaneous 0s sim time -> Hull upgrade succeeds!
+  dockAtStation(state, 0, stationPoi.id, NOW);
   const simBefore = state.calendar.simTimeMs;
   const xfer = transferCargoBetweenLocationsAction(
     state,
@@ -231,10 +235,13 @@ test('Physical cargo transfers isolate Ship/Station/Outpost inventories, enforce
   cancelActivityAction(state, actId, NOW);
   assert.equal(getAvailableQtyAtLocation(getLocationInventoryView(state, { kind: 'ship' })!, 'ferronium'), 2);
 
-  // Settle Outpost + explore Moon
+  // Undock, fly within approach range to Settle Outpost + explore Moon
+  undockFromStation(state, NOW);
+  flyToSystemPoi(state, 0, hubPoi.id, NOW);
+  advanceSimulation(state, NOW + 6_000);
   state.cargo.rations = 4;
   state.cargo.water = 4;
-  settlePlanetOutpost(state, 0, hubPoi.id, NOW);
+  settlePlanetOutpost(state, 0, hubPoi.id, NOW + 6_100);
   assert.equal(hubPoi.hub!.outpostSettled, true);
 
   const moonPoi: SystemPoi = {
@@ -260,7 +267,9 @@ test('Physical cargo transfers isolate Ship/Station/Outpost inventories, enforce
     installationsRevealed: false,
   };
   anchor.system.pois.push(moonPoi);
-  exploreCelestialBody(state, 0, moonPoi.id, NOW);
+  flyToSystemPoi(state, 0, moonPoi.id, NOW + 6_200);
+  advanceSimulation(state, NOW + 12_200);
+  exploreCelestialBody(state, 0, moonPoi.id, NOW + 12_300);
   assert.equal(moonPoi.explored, true);
   assert.equal(moonPoi.installationsRevealed, true);
 });
@@ -291,6 +300,7 @@ test('Starward calendar conversions, speed progression, offline 24h cap at 1x, a
   state.cargo.sparklight = 2;
   const stationPoi = state.sector.nodes[0].system.pois.find((p) => p.kind === 'base' && p.station)!;
   stationPoi.station!.level = 2; // Unlock Research Lab capability for scanner array overhaul
+  dockAtStation(state, 0, stationPoi.id, NOW);
   const startAct = startFacilityActivityAction(state, 'ship_scanner_array_up', 0, stationPoi.id, 0, NOW);
   assert.match(startAct.toast || '', /Started/i);
   const startScannerLv = state.ship.scannerLevel;

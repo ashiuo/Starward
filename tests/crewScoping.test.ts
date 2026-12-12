@@ -238,6 +238,7 @@ test('flagship card control, trading, radar scan, probe launch, deposit collecti
   };
   const depB: SystemPoi = { ...depA, id: 'dep-b', name: 'Drift Cache B' };
   state.sector.nodes[0].system.pois.push(depA, depB);
+  state.localPosition = { nodeId: 0, x: 10, y: 10, headingDeg: 0 };
 
   specialist.assignment = offShipAssignments[1];
   const depBeforeOff = state.data;
@@ -272,6 +273,7 @@ test('flagship card control, trading, radar scan, probe launch, deposit collecti
       },
     ],
   };
+  state.currentNodeId = hostNode.id;
   specialist.assignment = offShipAssignments[0];
   const anomOffBefore = state.data;
   resolveAnomalyChoice(state, hostNode.id, 'scan', NOW + 130_000);
@@ -282,6 +284,7 @@ test('flagship card control, trading, radar scan, probe launch, deposit collecti
   const anomOnBefore = state.data;
   resolveAnomalyChoice(state, hostNode.id, 'scan', NOW + 130_000);
   const anomOnGain = state.data - anomOnBefore;
+  state.currentNodeId = 0;
   assert.ok(anomOnGain > anomOffGain, `ship Astromancer should boost anomaly data (${anomOnGain} > ${anomOffGain})`);
 
   // Card tactic mining & data traits

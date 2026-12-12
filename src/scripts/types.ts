@@ -509,6 +509,32 @@ export interface ShipTravelState {
   headingDeg: number;
 }
 
+export interface LocalShipPosition {
+  nodeId: number;
+  x: number;
+  y: number;
+  headingDeg: number;
+}
+
+export interface LocalFlightState {
+  scope: 'system';
+  nodeId: number;
+  targetPoiId: string;
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  elapsedMs: number;
+  durationMs: number;
+  headingDeg: number;
+}
+
+export interface DockedStationState {
+  depth: number;
+  nodeId: number;
+  poiId: string;
+}
+
 export type ContextSelection =
   | null
   | { kind: 'node'; nodeId: number }
@@ -556,6 +582,9 @@ export interface CompactSavePayload {
   currentNodeId?: number;
   currentPoiId?: string | null;
   shipTravel?: ShipTravelState | null;
+  localPosition?: LocalShipPosition;
+  localFlight?: LocalFlightState | null;
+  dockedStation?: DockedStationState | null;
   passiveScanProgress?: number;
   currentSector: SectorDelta;
   sectorsByDepth: Record<number, SectorDelta>;
@@ -615,6 +644,9 @@ export interface GameState {
   currentNodeId: number;
   currentPoiId: string | null;
   shipTravel: ShipTravelState | null;
+  localPosition: LocalShipPosition;
+  localFlight: LocalFlightState | null;
+  dockedStation: DockedStationState | null;
   passiveScanProgress: number;
   sector: StarSector;
   sectorsByDepth: Record<number, SectorDelta>;

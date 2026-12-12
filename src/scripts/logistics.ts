@@ -1,6 +1,6 @@
 import { getGoodDef, GOODS_CATALOG, type GoodId } from './goods';
 import { INITIAL_PRICES } from './initialPrices';
-import { maxCargoCapacity } from './state';
+import { isDockedAt, isWithinApproachRange, maxCargoCapacity } from './state';
 import type { FleetVessel, GameState, SectorNode, SystemPoi } from './types';
 
 export type InventoryLocationRef =
@@ -113,7 +113,14 @@ export function getLocationInventoryView(state: GameState, ref: InventoryLocatio
     const { node, poi } = findPoiInCurrentSector(state, ref.depth, ref.nodeId, ref.poiId);
     if (!node || !poi?.station) return null;
     if (!poi.station.reservedCargo) poi.station.reservedCargo = {};
-    const atSameSystem = state.currentNodeId === node.id;
+    const dockedHere = !state.shipTravel && !state.localFlight && isDockedAt(state, node.id, poi.id);
+    let unreachableReason: string | undefined;
+    if (!dockedHere) {
+      if (state.shipTravel) unreachableReason = 'Flagship is in sector warp transit — dock after arrival.';
+      else if (state.currentNodeId !== node.id) unreachableReason = `Warp to ${node.name} & dock at ${poi.name} to transfer`;
+      else if (state.localFlight) unreachableReason = 'Complete orbital flight and dock to transfer cargo.';
+      else unreachableReason = `Approach and dock at ${poi.name} to transfer warehouse cargo`;
+    }
     return {
       key: encodeLocationKey(ref),
       label: `${poi.name} Storage`,
@@ -124,8 +131,8 @@ export function getLocationInventoryView(state: GameState, ref: InventoryLocatio
       reserved: poi.station.reservedCargo,
       usedCapacity: computeMapCapacityUnits(poi.station.warehouse),
       maxCapacity: getStationStorageCapacity(poi),
-      reachableForTransfer: atSameSystem,
-      unreachableReason: atSameSystem ? undefined : `Warp to ${node.name} & dock to transfer`,
+      reachableForTransfer: dockedHere,
+      unreachableReason,
     };
   }
 
@@ -134,7 +141,16 @@ export function getLocationInventoryView(state: GameState, ref: InventoryLocatio
     if (!node || !poi?.hub?.outpostSettled) return null;
     if (!poi.hub.outpostStorage) poi.hub.outpostStorage = {};
     if (!poi.hub.outpostReserved) poi.hub.outpostReserved = {};
-    const atSameSystem = state.currentNodeId === node.id;
+    const dockedHere = isDockedAt(state, node.id);
+    const inApproach = !state.shipTravel && !state.localFlight && !dockedHere && isWithinApproachRange(state, node.id, poi.id);
+    let unreachableReason: string | undefined;
+    if (!inApproach) {
+      if (state.shipTravel) unreachableReason = 'Flagship is in sector warp transit — wait until arrival.';
+      else if (state.currentNodeId !== node.id) unreachableReason = `Warp to ${node.name} & approach ${poi.name} to haul outpost stock`;
+      else if (dockedHere) unreachableReason = 'Undock from station first to haul outpost cargo.';
+      else if (state.localFlight) unreachableReason = 'Complete orbital flight into approach range first.';
+      else unreachableReason = `Fly within approach range of ${poi.name} to transfer outpost cargo`;
+    }
     return {
       key: encodeLocationKey(ref),
       label: `${poi.name} Outpost`,
@@ -145,8 +161,8 @@ export function getLocationInventoryView(state: GameState, ref: InventoryLocatio
       reserved: poi.hub.outpostReserved,
       usedCapacity: computeMapCapacityUnits(poi.hub.outpostStorage),
       maxCapacity: getOutpostStorageCapacity(poi),
-      reachableForTransfer: atSameSystem,
-      unreachableReason: atSameSystem ? undefined : `Warp to ${node.name} to haul outpost stock`,
+      reachableForTransfer: inApproach,
+      unreachableReason,
     };
   }
 
@@ -155,7 +171,7 @@ export function getLocationInventoryView(state: GameState, ref: InventoryLocatio
     if (!vessel) return null;
     if (!vessel.cargo) vessel.cargo = {};
     if (!vessel.cargoReserved) vessel.cargoReserved = {};
-    const nearby = !vessel.active || vessel.fromNodeId === state.currentNodeId || vessel.toNodeId === state.currentNodeId;
+    const nearby = !state.shipTravel && (!vessel.active || vessel.fromNodeId === state.currentNodeId || vessel.toNodeId === state.currentNodeId);
     return {
       key: encodeLocationKey(ref),
       label: `${vessel.name} Hold`,
@@ -167,7 +183,11 @@ export function getLocationInventoryView(state: GameState, ref: InventoryLocatio
       usedCapacity: computeMapCapacityUnits(vessel.cargo),
       maxCapacity: getFleetCargoCapacity(vessel),
       reachableForTransfer: nearby,
-      unreachableReason: nearby ? undefined : 'Ship out of transfer range (operating in another system)',
+      unreachableReason: nearby
+        ? undefined
+        : state.shipTravel
+          ? 'Flagship is in sector warp transit.'
+          : 'Ship out of transfer range (operating in another system)',
     };
   }
 

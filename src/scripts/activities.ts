@@ -4,6 +4,7 @@ import type { GoodId } from './goods';
 import { getGoodDef } from './goods';
 import { addGoodToLocation, getAvailableQtyAtLocation, getLocationInventoryView } from './logistics';
 import { getReserveCapacityMwSec } from './power';
+import { isDockedAt, isWithinApproachRange } from './state';
 import type {
   ActivityKind,
   FacilityCapability,
@@ -222,11 +223,33 @@ export function evaluateRecipeEligibility(
   facilityPoi?: SystemPoi,
   facilityCaps: FacilityCapability[] = [],
   atCurrentSystem = true,
+  targetNodeId = state.currentNodeId,
 ): RecipeEligibility {
   const missingReasons: string[] = [];
 
-  if (!atCurrentSystem) {
-    missingReasons.push('Ship must be in the target system.');
+  if (!atCurrentSystem || state.shipTravel || state.currentNodeId !== targetNodeId) {
+    missingReasons.push('Ship must be stationed in the target system.');
+  } else if (recipe.locationKind === 'station') {
+    if (state.localFlight) {
+      missingReasons.push('Complete orbital flight and dock first.');
+    } else if (!facilityPoi || !isDockedAt(state, targetNodeId, facilityPoi.id)) {
+      missingReasons.push(`Must be docked at ${facilityPoi?.name || 'station'} to start station operations.`);
+    }
+  } else if (recipe.locationKind === 'outpost') {
+    if (isDockedAt(state, targetNodeId)) {
+      missingReasons.push('Undock from station and fly to outpost first.');
+    } else if (state.localFlight) {
+      missingReasons.push('Complete orbital flight into outpost approach range.');
+    } else if (!facilityPoi || !isWithinApproachRange(state, targetNodeId, facilityPoi.id)) {
+      missingReasons.push(`Fly within approach range of ${facilityPoi?.name || 'outpost'} first.`);
+    }
+  } else if (
+    recipe.locationKind === 'ship' &&
+    recipe.requiredCapabilities.some((cap) => cap === 'research_lab' || cap === 'advanced_engineering')
+  ) {
+    if (state.localFlight || !facilityPoi || !isDockedAt(state, targetNodeId, facilityPoi.id)) {
+      missingReasons.push(`Dock at ${facilityPoi?.name || 'an equipped station'} to use its lab or advanced drydock.`);
+    }
   }
 
   for (const cap of recipe.requiredCapabilities) {
@@ -243,14 +266,14 @@ export function evaluateRecipeEligibility(
   // Physical material rule:
   // - Ship upgrades MUST draw from Ship Cargo (never station warehouse directly!).
   // - Outpost activities draw from Outpost local storage.
-  // - Station activities draw from Station storage (or ship cargo for research sample if desired -> here station storage!).
+  // - Station activities draw from Station storage.
   const locRef =
     recipe.locationKind === 'ship'
       ? ({ kind: 'ship' } as const)
       : recipe.locationKind === 'outpost' && facilityPoi
-        ? ({ kind: 'outpost', depth: state.sector.depth, nodeId: state.currentNodeId, poiId: facilityPoi.id } as const)
+        ? ({ kind: 'outpost', depth: state.sector.depth, nodeId: targetNodeId, poiId: facilityPoi.id } as const)
         : facilityPoi
-          ? ({ kind: 'station', depth: state.sector.depth, nodeId: state.currentNodeId, poiId: facilityPoi.id } as const)
+          ? ({ kind: 'station', depth: state.sector.depth, nodeId: targetNodeId, poiId: facilityPoi.id } as const)
           : ({ kind: 'ship' } as const);
 
   const view = getLocationInventoryView(state, locRef);
@@ -364,6 +387,7 @@ export function startOrScheduleActivity(
     poi,
     params.facilityCaps,
     state.currentNodeId === params.nodeId,
+    params.nodeId,
   );
 
   if (isImmediate && !elig.canStartNow) {

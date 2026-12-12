@@ -4,9 +4,16 @@ import { calculateDistanceLy } from '../scripts/procedural';
 import { mulberry32 } from '../scripts/rng';
 import {
   formatDuration,
+  getDistanceToPoi,
+  getFlagshipLocalPosition,
   getFlagshipSectorPosition,
+  getPoiApproachRangePx,
+  getPoiDockingRangePx,
   getScannerRangeLy,
   getWarpDriveSpecs,
+  isDockedAt,
+  isWithinApproachRange,
+  isWithinDockingRange,
 } from '../scripts/state';
 import type { ContextSelection, FleetVessel, GameState, SectorNode, SystemPoi } from '../scripts/types';
 
@@ -185,6 +192,10 @@ function renderSystemOrbitalMap(
   const starsSvg = renderCentralConfigSvg(node, cx, cy);
   const activePois = sys.pois.filter((p) => !p.consumed);
 
+  const flagshipHere = state.currentNodeId === node.id && !state.shipTravel;
+  const shipLocal = getFlagshipLocalPosition(state);
+  const dockedAnyHere = flagshipHere && isDockedAt(state, node.id);
+
   const poisSvg = activePois
     .map((poi: SystemPoi) => {
       const mission = state.missions.find((m) => m.scope === 'system' && m.nodeId === node.id && m.poiId === poi.id);
@@ -192,6 +203,8 @@ function renderSystemOrbitalMap(
       const onCooldown = poi.persistent && poi.lastHarvestedAt > 0 && now < poi.lastHarvestedAt + cdMs;
       const cdSec = onCooldown ? Math.ceil((poi.lastHarvestedAt + cdMs - now) / 1000) : 0;
       const isSelected = selection?.kind === 'poi' && selection.nodeId === node.id && selection.poiId === poi.id;
+      const isDockedHere = flagshipHere && isDockedAt(state, node.id, poi.id);
+      const isFlightTarget = flagshipHere && state.localFlight?.nodeId === node.id && state.localFlight.targetPoiId === poi.id;
 
       let shapeSvg = '';
       if (poi.kind === 'moon') {
@@ -239,17 +252,30 @@ function renderSystemOrbitalMap(
         heatRing = `<circle cx="${poi.x}" cy="${poi.y}" r="${poi.size + 15}" fill="none" stroke="${hCol}" stroke-width="2" stroke-dasharray="4 3" opacity="0.9"/>`;
       }
 
-      const sub = mission
-        ? `${mission.kind === 'crew' ? 'CREW' : 'PROBE'} ${formatDuration((mission.endTime - now) / 1000)}`
-        : poi.kind === 'moon'
-          ? poi.explored ? 'MOON · SURVEYED' : 'MOON'
-          : poi.kind === 'base' && poi.station
-            ? `${poi.station.claimed ? 'OWNED' : 'NEUTRAL'} Mk.${poi.station.level}`
-            : poi.kind === 'planet' && poi.hub
-              ? `${poi.hub.archetype.toUpperCase()}${poi.hub.outpostSettled ? ' · OUTPOST' : ''}`
-              : onCooldown
-                ? `RECHARGE ${cdSec}s`
-                : poi.subtitle.toUpperCase();
+      const rangeRingRadius = poi.kind === 'base' ? getPoiDockingRangePx(poi) : getPoiApproachRangePx(poi);
+      const approachRingSvg =
+        isSelected && flagshipHere
+          ? `<circle class="poi-approach-ring" cx="${poi.x}" cy="${poi.y}" r="${rangeRingRadius}"/>`
+          : '';
+      const dockedRingSvg = isDockedHere
+        ? `<circle class="poi-docked-ring" cx="${poi.x}" cy="${poi.y}" r="${poi.size + 13}"/>`
+        : '';
+
+      const sub = isDockedHere
+        ? `DOCKED · Mk.${poi.station?.level ?? 1}`
+        : isFlightTarget
+          ? 'APPROACHING'
+          : mission
+            ? `${mission.kind === 'crew' ? 'CREW' : 'PROBE'} ${formatDuration((mission.endTime - now) / 1000)}`
+            : poi.kind === 'moon'
+              ? poi.explored ? 'MOON · SURVEYED' : 'MOON'
+              : poi.kind === 'base' && poi.station
+                ? `${poi.station.claimed ? 'OWNED' : 'NEUTRAL'} Mk.${poi.station.level}`
+                : poi.kind === 'planet' && poi.hub
+                  ? `${poi.hub.archetype.toUpperCase()}${poi.hub.outpostSettled ? ' · OUTPOST' : ''}`
+                  : onCooldown
+                    ? `RECHARGE ${cdSec}s`
+                    : poi.subtitle.toUpperCase();
 
       const labelY = poi.kind === 'moon' ? poi.y - poi.size - 6 : poi.y + poi.size + 14;
       const subY = poi.kind === 'moon' ? poi.y - poi.size + 2 : poi.y + poi.size + 24;
@@ -257,16 +283,47 @@ function renderSystemOrbitalMap(
       return `
         <g class="map-node ${isSelected ? 'selected' : ''}" tabindex="0" role="button" aria-label="${escapeHtml(poi.name)}" data-action="select-poi" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}">
           <circle cx="${poi.x}" cy="${poi.y}" r="${Math.max(12, poi.size + 14)}" fill="transparent"/>
+          ${approachRingSvg}
+          ${dockedRingSvg}
           ${isSelected ? `<circle cx="${poi.x}" cy="${poi.y}" r="${poi.size + 9}" fill="none" stroke="#64f4df" stroke-width="1.8"/>` : ''}
           ${heatRing}
           ${mission ? `<circle class="node-busy-ring" cx="${poi.x}" cy="${poi.y}" r="${poi.size + 12}"/>` : ''}
           ${shapeSvg}
           <text class="node-label" x="${poi.x}" y="${labelY}" text-anchor="middle">${escapeHtml(poi.name)}</text>
-          ${poi.kind !== 'moon' || poi.explored ? `<text class="node-sublabel" x="${poi.x}" y="${subY}" text-anchor="middle">${escapeHtml(sub)}</text>` : ''}
+          ${poi.kind !== 'moon' || poi.explored || isFlightTarget ? `<text class="node-sublabel" x="${poi.x}" y="${subY}" text-anchor="middle">${escapeHtml(sub)}</text>` : ''}
         </g>
       `;
     })
     .join('');
+
+  let navVectorLocalSvg = '';
+  if (flagshipHere && selection?.kind === 'poi' && selection.nodeId === node.id) {
+    const selPoi = activePois.find((p) => p.id === selection.poiId);
+    if (
+      selPoi &&
+      !isDockedAt(state, node.id, selPoi.id) &&
+      (!isWithinApproachRange(state, node.id, selPoi.id) ||
+        (selPoi.kind === 'base' && !isWithinDockingRange(state, node.id, selPoi.id))) &&
+      state.localFlight?.targetPoiId !== selPoi.id
+    ) {
+      const distPx = Math.round(getDistanceToPoi(state, node.id, selPoi.id) ?? 0);
+      const lx = Math.round((shipLocal.x + selPoi.x) / 2);
+      const ly = Math.round((shipLocal.y + selPoi.y) / 2 - 8);
+      navVectorLocalSvg = `
+        <line class="nav-vector-local" x1="${shipLocal.x.toFixed(1)}" y1="${shipLocal.y.toFixed(1)}" x2="${selPoi.x.toFixed(1)}" y2="${selPoi.y.toFixed(1)}" stroke="#64f4df" stroke-width="1.4" stroke-dasharray="5 4" opacity="0.82"/>
+        <rect x="${lx - 22}" y="${ly - 9}" width="44" height="15" rx="4" fill="#061224" stroke="#64f4df" stroke-width="0.9"/>
+        <text class="node-sublabel num" x="${lx}" y="${ly + 1}" text-anchor="middle" style="fill:#64f4df">${distPx}u</text>
+      `;
+    }
+  }
+
+  const lf = flagshipHere && state.localFlight?.nodeId === node.id ? state.localFlight : null;
+  const localFlightSvg = lf
+    ? `<g class="local-flight-group" aria-hidden="true">
+         <line class="local-flight-vector" x1="${lf.fromX.toFixed(1)}" y1="${lf.fromY.toFixed(1)}" x2="${lf.toX.toFixed(1)}" y2="${lf.toY.toFixed(1)}" stroke="rgba(100,244,223,0.35)" stroke-width="1.4" stroke-dasharray="4 4"/>
+         <line class="craft-trail local-flight-trail" x1="${lf.fromX.toFixed(1)}" y1="${lf.fromY.toFixed(1)}" x2="${shipLocal.x.toFixed(1)}" y2="${shipLocal.y.toFixed(1)}" stroke="#64f4df" stroke-opacity="0.78"/>
+       </g>`
+    : '';
 
   const sysMissions = state.missions.filter((m) => m.scope === 'system' && m.nodeId === node.id);
   const craftsSvg = sysMissions
@@ -290,15 +347,11 @@ function renderSystemOrbitalMap(
     })
     .join('');
 
-  const flagshipHere = state.currentNodeId === node.id && !state.shipTravel;
   const isFlagshipSelected = selection?.kind === 'flagship';
-  const mooredPoi = flagshipHere && state.currentPoiId ? activePois.find((p) => p.id === state.currentPoiId) : undefined;
-  const shipX = mooredPoi ? mooredPoi.x + mooredPoi.size + 14 : cx + 52;
-  const shipY = mooredPoi ? mooredPoi.y - 12 : cy - 28;
   const flagshipSysSvg = flagshipHere
-    ? `<g class="flagship-sprite map-node ${isFlagshipSelected ? 'selected' : ''}" tabindex="0" role="button" data-action="select-flagship" data-flagship="system" data-x="${shipX}" data-y="${shipY}" data-heading="-22" transform="translate(${shipX},${shipY}) rotate(-22)" aria-label="Flagship">
+    ? `<g class="flagship-sprite map-node ${isFlagshipSelected ? 'selected' : ''}" tabindex="0" role="button" data-action="select-flagship" data-flagship="system" data-x="${shipLocal.x.toFixed(1)}" data-y="${shipLocal.y.toFixed(1)}" data-heading="${shipLocal.headingDeg.toFixed(1)}" data-in-transit="${shipLocal.inFlight ? 'true' : 'false'}" data-docked="${dockedAnyHere ? 'true' : 'false'}" transform="translate(${shipLocal.x.toFixed(1)},${shipLocal.y.toFixed(1)}) rotate(${shipLocal.headingDeg.toFixed(1)})" aria-label="Flagship">
          <circle cx="0" cy="0" r="18" fill="transparent"/>
-         <circle cx="0" cy="0" r="${isFlagshipSelected ? 16 : 14}" fill="rgba(100,244,223,0.12)" stroke="rgba(100,244,223,${isFlagshipSelected ? '0.95' : '0.45'})" stroke-width="${isFlagshipSelected ? '2' : '1'}" stroke-dasharray="${isFlagshipSelected ? 'none' : '2 2'}"/>
+         <circle cx="0" cy="0" r="${isFlagshipSelected ? 16 : shipLocal.inFlight ? 15 : 13}" fill="rgba(100,244,223,0.12)" stroke="rgba(100,244,223,${isFlagshipSelected ? '0.95' : dockedAnyHere ? '0.88' : shipLocal.inFlight ? '0.72' : '0.45'})" stroke-width="${isFlagshipSelected ? '2' : '1'}" stroke-dasharray="${isFlagshipSelected || dockedAnyHere ? 'none' : '2 2'}"/>
          ${shipSpriteSvg('crew')}
        </g>`
     : '';
@@ -319,6 +372,8 @@ function renderSystemOrbitalMap(
       ${orbitsSvg}
       ${starsSvg}
       ${radarPulseSvg}
+      ${localFlightSvg}
+      ${navVectorLocalSvg}
       ${poisSvg}
       ${craftsSvg}
       ${flagshipSysSvg}
