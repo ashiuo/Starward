@@ -227,4 +227,120 @@ For every new mutable field, document:
 - Its authoritative owner.
 - Where it is saved.
 - How it is restored.
-- Whether
+- Whether it is deterministic or mutable.
+- How inactive sectors preserve it.
+- What happens when an existing v3 save is loaded.
+
+Preserve existing:
+
+- Credits.
+- Research Data.
+- Dark Matter.
+- Ship cargo.
+- Cargo reservations.
+- Station warehouses.
+- Outpost storage.
+- Market inventories.
+- Discovered systems and POIs.
+- Ownership/claim state where possible.
+- Existing activities and upgrades.
+
+Do not silently reset old saves.
+
+Do not change the schema version in this task. Recommend a version bump only if necessary and explain the migration requirements.
+
+## 9. Simulation time
+
+The Phase A audit identified that market simulation currently uses wall-clock time outside calendar pause and speed rules.
+
+Design one consistent economic time contract:
+
+- Starward Calendar simulation time is authoritative.
+- Pause and simulation speed must be respected.
+- Offline progression must be bounded.
+- Inactive sectors must not duplicate production or consumption.
+- Production jobs must not complete twice.
+- The economy must not introduce a competing clock.
+
+Do not implement the simulation loop.
+
+## 10. First production chains
+
+Design a small, coherent first group of production chains:
+
+1. Natural resource extraction.
+2. Raw material refining.
+3. Intermediate material manufacturing.
+4. Finished goods production.
+5. One suitable planetary agricultural or biological chain.
+
+For each chain show:
+
+- Required deposit or environmental condition.
+- Required facility.
+- Inputs.
+- Outputs.
+- Energy requirements.
+- Storage destination.
+- Possible owner/operator.
+
+Mark all balancing quantities as provisional. Do not invent a huge catalogue.
+
+## 11. Required documentation
+
+Create these files:
+
+### `Docs/phase-b-economic-data-model.md`
+
+The complete proposed data model, TypeScript interface sketches, relationships, diagrams, and rationale.
+
+### `Docs/phase-b-save-migration-plan.md`
+
+Field-by-field persistence and schema v3 compatibility plan.
+
+### `Docs/phase-b-existing-to-proposed-mapping.md`
+
+Map current source types, fields, goods IDs, inventories, and save structures to proposed concepts.
+
+For every item classify it:
+
+- Reuse.
+- Extend.
+- Migrate.
+- Deprecate later.
+- Keep separate.
+
+### `Docs/latest_answer.md`
+
+Summarize the design decisions, risks, unresolved questions, and next recommended implementation task.
+
+## 12. Acceptance checklist
+
+Before completing:
+
+- All existing goods IDs have a documented mapping.
+- Every proposed physical output has a defined source.
+- Deposits are distinct from extracted inventory.
+- Station specialization does not imply free production.
+- Ownership, claims, access, and storage rights are distinct.
+- Inventories cannot duplicate the same goods.
+- Every mutable field has a persistence owner.
+- Existing v3 saves have a non-destructive migration strategy.
+- Economic updates use the Starward Calendar.
+- Deterministic generation preserves existing locations.
+- No orbital mechanics are introduced.
+- No gameplay source code or save schema has been changed.
+
+## Final instruction
+
+This is an architecture and documentation task only.
+
+Do not begin implementation.
+
+Do not rewrite the economy.
+
+Do not create new runtime systems.
+
+Stop when the proposed data model, mapping, and save migration documents are complete.
+
+We will review the design before authorizing Phase C.
