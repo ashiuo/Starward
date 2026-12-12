@@ -32,6 +32,9 @@ export function isSamePrimaryInterface(a: PrimaryInterfaceState, b: PrimaryInter
     if (a.selection.kind === 'poi' && b.selection.kind === 'poi') {
       return a.selection.nodeId === b.selection.nodeId && a.selection.poiId === b.selection.poiId;
     }
+    if (a.selection.kind === 'flagship' && b.selection.kind === 'flagship') {
+      return true;
+    }
     if (a.selection.kind === 'empty' && b.selection.kind === 'empty') {
       return (
         Math.round(a.selection.worldX) === Math.round(b.selection.worldX) &&
@@ -219,7 +222,7 @@ export class UIStateController {
   handleEscape(gameState?: GameState): boolean {
     if (this.active.kind === 'none') return false;
     if (this.isCriticalLocked(gameState)) return false;
-    if (this.backStack.length > 0 && this.active.kind === 'popup' && this.active.popup.type === 'confirm') {
+    if (this.backStack.length > 0) {
       this.goBack(gameState);
       return true;
     }

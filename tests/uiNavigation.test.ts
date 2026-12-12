@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createFreshState } from '../src/scripts/state';
 import { simulateReactorDamageAction } from '../src/scripts/engine';
+import { ensureNodeSystem } from '../src/scripts/procedural';
 import { renderHudBar, renderMapEdgeControls } from '../src/ui/hud';
 import { renderNavMenuHtml } from '../src/ui/navMenu';
 import { evaluateOrientation, tryLockLandscapeOrientation } from '../src/ui/orientation';
@@ -621,5 +622,269 @@ test('Responsive CSS and HUD guard against mobile landscape HUD overflow, coarse
   // Verify drawer buttons permit wrapping instead of overflowing narrow 44vw sheets
   const drawerBtnMatch = css.match(/\.drawer-actions button\s*\{[^}]*\}/);
   assert.ok(drawerBtnMatch && drawerBtnMatch[0].includes('white-space: normal'));
+
+  // Responsive clock visibility must not hide sim clock at <= 860px
+  const max860Idx = css.indexOf('@media (max-width: 860px)');
+  const maxH500Idx = css.indexOf('@media (max-height: 500px)');
+  const block860 = css.slice(max860Idx, maxH500Idx);
+  assert.equal(block860.includes('display: none'), false, 'HUD clock must remain readable at 860px and below');
 });
+
+test('Stage 1: Flagship selection, topmost-surface Escape stepping, and visible touch alternatives work cleanly', () => {
+  const state = createFreshState('slot-1', NOW);
+  const ui = new UIStateController();
+
+  // Flagship selection renders telemetry drawer + interactive SVG target + map edge touch buttons
+  ui.selectContext({ kind: 'flagship' }, state);
+  assert.equal(ui.getActive().kind, 'contextual');
+  const flagshipDrawer = renderContextDrawerHtml(state, { kind: 'flagship' }, NOW);
+  assert.ok(flagshipDrawer.includes('Flagship Telemetry'));
+  assert.ok(flagshipDrawer.includes('data-popup="ship"'));
+
+  const sectorSvg = renderStarMap(state, null, NOW, 0, 1, false, { kind: 'flagship' });
+  assert.ok(sectorSvg.includes('data-action="select-flagship"'));
+  const systemSvg = renderStarMap(state, 0, NOW, 0, 1, false, { kind: 'flagship' });
+  assert.ok(systemSvg.includes('data-action="select-flagship"'));
+
+  const edgeHtml = renderMapEdgeControls(state, null, false, 1, NOW);
+  assert.ok(edgeHtml.includes('data-action="select-flagship"'));
+  assert.ok(edgeHtml.includes('data-action="inspect-space"'));
+
+  const heatEdgeHtml = renderMapEdgeControls(state, null, true, 1, NOW);
+  assert.ok(heatEdgeHtml.includes('Amber Shortage'));
+
+  // Escape pops back one surface at a time across stacked popups -> contextual -> none
+  ui.openPopup({ type: 'cargo' }, { pushBack: true });
+  ui.openPopup(
+    {
+      type: 'confirm',
+      title: 'Jettison 1 × Ferronium?',
+      message: 'Confirm jettison',
+      confirmAction: 'confirm-jettison-cargo',
+      confirmArg: 'ferronium:1',
+      confirmDataAttr: 'good',
+    },
+    { pushBack: true },
+  );
+  assert.equal(ui.getActivePopup()?.type, 'confirm');
+
+  assert.equal(ui.handleEscape(state), true);
+  assert.equal(ui.getActivePopup()?.type, 'cargo');
+
+  assert.equal(ui.handleEscape(state), true);
+  assert.equal(ui.getActive().kind, 'contextual');
+
+  assert.equal(ui.handleEscape(state), true);
+  assert.equal(ui.getActive().kind, 'none');
+});
+
+test('Stage 1: Intent-organized NavMenu preserves exact single ship shortcut and adds flagship shortcut', () => {
+  const state = createFreshState('slot-1', NOW);
+  const menu = renderNavMenuHtml(state, null);
+
+  assert.ok(menu.includes('Navigate &amp; Explore'));
+  assert.ok(menu.includes('Ship &amp; Logistics'));
+  assert.ok(menu.includes('Crew, Operations &amp; Standing'));
+  assert.ok(menu.includes('Records &amp; Settings'));
+  assert.ok(menu.includes('data-action="select-flagship"'));
+
+  const shipBtnMatches = menu.match(/data-popup="ship"/g) || [];
+  assert.equal(shipBtnMatches.length, 1);
+});
+
+test('Stage 1: Removes Stage 0 re-survey, mine-again, and free-fleet exploits while gating remote/transit actions and reserved cargo', () => {
+  const state = createFreshState('slot-1', NOW);
+  const homeNode = state.sector.nodes[0];
+  const remoteNode = state.sector.nodes[1];
+  remoteNode.revealed = true;
+
+  // 1) Explored POI must not expose clickable Re-Survey button
+  const planetPoi = homeNode.system.pois.find((p) => p.kind === 'planet')!;
+  planetPoi.explored = true;
+  const planetDrawerExplored = renderContextDrawerHtml(state, { kind: 'poi', nodeId: homeNode.id, poiId: planetPoi.id }, NOW);
+  const planetPopupExplored = renderPopupHtml(state, { type: 'systemPoi', nodeId: homeNode.id, poiId: planetPoi.id }, 'discoveries', [], 1, NOW);
+  assert.equal(planetDrawerExplored.includes('data-action="explore-celestial"'), false);
+  assert.equal(planetPopupExplored?.html.includes('data-action="explore-celestial"'), false);
+
+  // Unexplored POI should still expose initial Survey
+  planetPoi.explored = false;
+  const planetDrawerUnexplored = renderContextDrawerHtml(state, { kind: 'poi', nodeId: homeNode.id, poiId: planetPoi.id }, NOW);
+  assert.ok(planetDrawerUnexplored.includes('data-action="explore-celestial"'));
+
+  // 2) Resolved mining card run must not expose Mine Again button
+  state.activeCardRun = {
+    id: 'run-1',
+    mode: 'mining',
+    sourceLabel: 'Belt',
+    nodeId: homeNode.id,
+    poiId: 'belt-0',
+    cards: [
+      {
+        id: 'c1',
+        family: 'vein',
+        title: 'Ferronium Vein',
+        subtitle: 'Rich Ore',
+        detail: '+2 Ore',
+        floorRiskPct: 5,
+      },
+    ],
+    controlsLeft: 0,
+    captainUsed: false,
+    phase: 'resolved',
+    drawnIndex: 0,
+    outcomeSummary: 'Done',
+  };
+  const cardsPopup = renderPopupHtml(state, { type: 'cards' }, 'discoveries', [], 1, NOW);
+  assert.equal(cardsPopup?.html.includes('data-action="start-mining-cards"'), false);
+
+  // 3) Fleet commissioning & orders locked until Stage 5
+  const fleetPopup = renderPopupHtml(state, { type: 'fleet' }, 'discoveries', [], 1, NOW);
+  assert.ok(fleetPopup?.html.includes('data-action="deploy-fleet" disabled'));
+  assert.ok(fleetPopup?.html.includes('Stage 5 Locked'));
+
+  // 4) Remote POI actions and remote anomalies are disabled unless stationed
+  ensureNodeSystem(remoteNode, state.sector.depth, state.sector.seed);
+  remoteNode.revealed = true;
+  const remoteStation = remoteNode.system.pois.find((p) => p.kind === 'base' && p.station);
+  if (remoteStation) {
+    const remoteStationDrawer = renderContextDrawerHtml(
+      state,
+      { kind: 'poi', nodeId: remoteNode.id, poiId: remoteStation.id },
+      NOW,
+    );
+    assert.ok(remoteStationDrawer.includes(`data-action="dock-station" data-node="${remoteNode.id}"`));
+    assert.ok(remoteStationDrawer.includes('disabled'));
+  } else {
+    const remoteAnyPoi = remoteNode.system.pois[0];
+    const remoteAnyDrawer = renderContextDrawerHtml(
+      state,
+      { kind: 'poi', nodeId: remoteNode.id, poiId: remoteAnyPoi.id },
+      NOW,
+    );
+    assert.ok(remoteAnyDrawer.includes('disabled'));
+  }
+
+  remoteNode.charted = true;
+  remoteNode.anomaly = {
+    id: 'anom-remote',
+    title: 'Signal',
+    description: 'Remote wreck',
+    resolved: false,
+    choices: [
+      {
+        id: 'scan',
+        label: 'Scan Wreck',
+        detail: '+15 Data',
+        riskPct: 0,
+        creditsMult: 0,
+        dataReward: 15,
+        dmReward: 0,
+        logText: 'Scanned',
+      },
+    ],
+  };
+  const remoteNodeDrawer = renderContextDrawerHtml(state, { kind: 'node', nodeId: remoteNode.id }, NOW);
+  assert.ok(remoteNodeDrawer.includes('data-action="resolve-anomaly"'));
+  assert.match(remoteNodeDrawer, /data-action="resolve-anomaly"[^>]*disabled/);
+
+  const remoteNodePopup = renderPopupHtml(state, { type: 'node', nodeId: remoteNode.id }, 'discoveries', [], 1, NOW);
+  assert.ok(remoteNodePopup?.html.includes('data-action="launch-probe"'));
+  assert.match(remoteNodePopup?.html || '', /data-action="resolve-anomaly"[^>]*disabled/);
+
+  // 5) Sector mapped scan cap disables radar scan button once all targets revealed
+  for (const n of state.sector.nodes) n.revealed = true;
+  for (const m of state.sector.neighborMarkers || []) m.discovered = true;
+  const mappedEdge = renderMapEdgeControls(state, null, false, 1, NOW);
+  assert.ok(mappedEdge.includes('Sector Mapped'));
+  assert.match(mappedEdge, /data-bind="scan-btn"[^>]*disabled/);
+
+  // 6) Cargo popup disables transfers while travelling and exposes confirmation-gated Jettison
+  state.cargo.ferronium = 4;
+  state.shipReservedCargo = { ferronium: 3 };
+  state.shipTravel = {
+    scope: 'sector',
+    fromNodeId: 0,
+    toNodeId: 1,
+    fromX: 0,
+    fromY: 0,
+    toX: 100,
+    toY: 0,
+    headingDeg: 0,
+    elapsedMs: 1000,
+    durationMs: 5000,
+  };
+  const cargoPopup = renderPopupHtml(state, { type: 'cargo' }, 'discoveries', [], 1, NOW);
+  assert.ok(cargoPopup?.html.includes('currently in warp transit'));
+  assert.ok(cargoPopup?.html.includes('data-action="ask-jettison-cargo"'));
+  assert.ok(cargoPopup?.html.includes('3 Reserved'));
+  assert.match(cargoPopup?.html || '', /data-action="transfer-good"[^>]*disabled/);
+
+  const transitHud = renderHudBar(state, null, { kind: 'none' });
+  assert.ok(transitHud.includes('Transit →'));
+});
+
+test('Stage 1: Surfaces outpost_process_ore, all station recipes, uncapped crew facility assignments, dismiss confirmation, and crew event filter', () => {
+  const state = createFreshState('slot-1', NOW);
+  const homeNode = state.sector.nodes[0];
+
+  // Outpost surfaces outpost_process_ore + outpost_cargo_module
+  const planet = homeNode.system.pois.find((p) => p.kind === 'planet')!;
+  planet.hub!.outpostSettled = true;
+  planet.hub!.outpostStorage = { ferronium: 0 };
+  const outpostDrawer = renderContextDrawerHtml(state, { kind: 'poi', nodeId: homeNode.id, poiId: planet.id }, NOW);
+  assert.ok(outpostDrawer.includes('data-recipe="outpost_process_ore"'));
+  assert.ok(outpostDrawer.includes('data-recipe="outpost_cargo_module"'));
+
+  // Station exposes all recipes (>4) including research_telemetry_pack
+  const station = homeNode.system.pois.find((p) => p.kind === 'base' && p.station)!;
+  const stationDrawer = renderContextDrawerHtml(state, { kind: 'poi', nodeId: homeNode.id, poiId: station.id }, NOW);
+  assert.ok(stationDrawer.includes('data-recipe="research_telemetry_pack"'));
+
+  // Crew roster surfaces >2 facilities without slicing and routes dismiss via ask-dismiss-crew
+  for (const n of state.sector.nodes.slice(0, 4)) {
+    ensureNodeSystem(n, state.sector.depth, state.sector.seed);
+  }
+  const facilityPois = state.sector.nodes.flatMap((n) =>
+    n.system.pois.filter((p) => (p.kind === 'base' && p.station) || ((p.kind === 'planet' || p.kind === 'moon') && p.hub)),
+  );
+  for (const fp of facilityPois) {
+    if (fp.kind === 'base' && fp.station) fp.station.claimed = true;
+    else if (fp.hub) fp.hub.outpostSettled = true;
+  }
+  assert.ok(facilityPois.length >= 3, 'Expected at least 3 claimable/settleable facilities in generated sector');
+  const thirdFacility = facilityPois[2];
+  state.crew.push({
+    ...state.crew[0],
+    id: 'crew-test-1',
+    name: 'Tamsin',
+    rank: 'Crew',
+    assignment: { kind: 'ship' },
+  });
+  const crewPopup = renderPopupHtml(state, { type: 'crew' }, 'discoveries', [], 1, NOW);
+  assert.ok(crewPopup?.html.includes(`data-poi="${thirdFacility.id}"`));
+  assert.ok(crewPopup?.html.includes('data-action="ask-dismiss-crew"'));
+
+  // Confirm popup supports dynamic data attribute (data-crew / data-good)
+  const confirmCrew = renderPopupHtml(
+    state,
+    {
+      type: 'confirm',
+      title: 'Dismiss Crew?',
+      message: 'Confirm',
+      confirmAction: 'dismiss-crew',
+      confirmArg: 'crew-001',
+      confirmDataAttr: 'crew',
+    },
+    'discoveries',
+    [],
+    1,
+    NOW,
+  );
+  assert.ok(confirmCrew?.html.includes('data-crew="crew-001"'));
+
+  // Events popup exposes 'crew' category filter
+  const eventsPopup = renderPopupHtml(state, { type: 'events' }, 'discoveries', [], 1, NOW);
+  assert.ok(eventsPopup?.html.includes('data-action="filter-events-cat" data-val="crew"'));
+});
+
 

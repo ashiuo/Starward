@@ -55,8 +55,8 @@ export function renderNavMenuHtml(state: GameState, activeSystemNodeId: number |
   return `
     <div class="popup-head">
       <div>
-        <div class="popup-kicker">Bridge Command Directory</div>
-        <h2>Ship &amp; Sector Operations</h2>
+        <div class="popup-kicker">Command &amp; Intent Navigation</div>
+        <h2>Ship &amp; Universe Operations</h2>
       </div>
       <button type="button" class="popup-close" data-action="close-overlay">Map</button>
     </div>
@@ -70,39 +70,18 @@ export function renderNavMenuHtml(state: GameState, activeSystemNodeId: number |
 
     <div class="nav-groups">
       <section class="nav-group">
-        <div class="nav-group-title">Ship</div>
+        <div class="nav-group-title">Navigate &amp; Explore</div>
         <div class="nav-tile-grid">
           ${menuItem(
-            'Flagship &amp; Systems',
-            `Tier ${state.ship.hullTier} · Hull ${Math.round(state.ship.hullHp)}/${state.ship.hullMax} · ${powerSnap.deliveredMw}/${powerSnap.reactorEffectiveMw} MW`,
-            'data-action="open-popup" data-popup="ship" data-tab="modules"',
-            powerSnap.bottleneck === 'reactor_offline' || powerSnap.bottleneck === 'reserve_empty'
-              ? 'danger'
-              : powerSnap.bottleneck !== 'none'
-                ? 'warn'
-                : 'accent',
-          )}
-          ${menuItem(
-            'Cargo &amp; Transfers',
-            `${cargoUsed}/${cargoMax}t Hold · 0s Dock Transfer`,
-            'data-action="open-popup" data-popup="cargo"',
-          )}
-          ${menuItem(
-            'Crew Roster',
-            `1+${officers}/${offCap} Off · ${enlisted}/${crewCap} Enlisted`,
-            'data-action="open-popup" data-popup="crew"',
-          )}
-        </div>
-      </section>
-
-      <section class="nav-group">
-        <div class="nav-group-title">Exploration</div>
-        <div class="nav-tile-grid">
-          ${menuItem(
-            'Sector Navigator &amp; Jump',
+            'Sector Map &amp; Jump Horizon',
             `S${state.sector.depth}/${state.unlockedSectorDepth} · ${jumpInfo.chartedCount}/2 Charted`,
             'data-action="open-popup" data-popup="jump"',
             jumpInfo.chartedCount >= 2 ? 'accent' : 'default',
+          )}
+          ${menuItem(
+            'Inspect Flagship on Map',
+            state.shipTravel ? 'In Warp Transit · Telemetry Card' : `Stationed at ${escapeHtml(curNode.name)}`,
+            'data-action="select-flagship"',
           )}
           ${menuItem(
             `Current System: ${escapeHtml(curNode.name)}`,
@@ -119,49 +98,75 @@ export function renderNavMenuHtml(state: GameState, activeSystemNodeId: number |
               : ''
           }
           ${menuItem(
-            'Exploration Cards',
+            'Active Field Deck (Cards)',
             state.activeCardRun ? `Active: ${escapeHtml(state.activeCardRun.sourceLabel)}` : 'Belts, Encounters &amp; Patrols',
             'data-action="open-popup" data-popup="cards"',
             state.activeCardRun ? 'warn' : 'default',
-          )}
-          ${menuItem(
-            'Discoveries Codex',
-            `${state.discoveries.length} Logged Findings`,
-            'data-action="open-popup" data-popup="codex" data-codex-tab="discoveries"',
           )}
         </div>
       </section>
 
       <section class="nav-group">
-        <div class="nav-group-title">Operations</div>
+        <div class="nav-group-title">Ship &amp; Logistics</div>
         <div class="nav-tile-grid">
           ${menuItem(
-            'Fleet Command',
-            `${state.fleet.length}/${fleetCap} Escorts Deployed`,
-            'data-action="open-popup" data-popup="fleet"',
+            'Flagship &amp; Power Network',
+            `Tier ${state.ship.hullTier} · Hull ${Math.round(state.ship.hullHp)}/${state.ship.hullMax} · ${powerSnap.deliveredMw}/${powerSnap.reactorEffectiveMw} MW`,
+            'data-action="open-popup" data-popup="ship" data-tab="modules"',
+            powerSnap.bottleneck === 'reactor_offline' || powerSnap.bottleneck === 'reserve_empty'
+              ? 'danger'
+              : powerSnap.bottleneck !== 'none'
+                ? 'warn'
+                : 'accent',
           )}
           ${menuItem(
-            'Activity Queue &amp; Schedule',
+            'Cargo Hold &amp; Transfers',
+            `${cargoUsed}/${cargoMax}t Hold · ${state.shipTravel ? 'Paused in Transit' : '0s Dock Transfer'}`,
+            'data-action="open-popup" data-popup="cargo"',
+          )}
+        </div>
+      </section>
+
+      <section class="nav-group">
+        <div class="nav-group-title">Crew, Operations &amp; Standing</div>
+        <div class="nav-tile-grid">
+          ${menuItem(
+            'Crew &amp; Assignments',
+            `1+${officers}/${offCap} Off · ${enlisted}/${crewCap} Enlisted`,
+            'data-action="open-popup" data-popup="crew"',
+          )}
+          ${menuItem(
+            'Schedule &amp; Activities',
             `${activeActCount} Active / Scheduled`,
             'data-action="open-popup" data-popup="calendar"',
             activeActCount > 0 ? 'accent' : 'default',
           )}
           ${menuItem(
-            'Faction Reputation',
+            'Factions &amp; Reputation',
             `League ${state.reputation.league} · Guild ${state.reputation.guild} · Syn ${state.reputation.syndicate}`,
             'data-action="open-popup" data-popup="factions"',
+          )}
+          ${menuItem(
+            'Fleet Hangar (Stage 5 Lock)',
+            state.fleet.length > 0 ? `${state.fleet.length}/${fleetCap} Inspectable` : 'Gated until Stage 5 economy',
+            'data-action="open-popup" data-popup="fleet"',
           )}
         </div>
       </section>
 
       <section class="nav-group">
-        <div class="nav-group-title">Information</div>
+        <div class="nav-group-title">Records &amp; Settings</div>
         <div class="nav-tile-grid">
           ${menuItem(
-            'Events &amp; Alerts',
-            critCount > 0 ? `${critCount} Critical!` : impCount > 0 ? `${impCount} Important` : `${state.events.length} Telemetry Logs`,
+            'Alerts &amp; Telemetry Log',
+            critCount > 0 ? `${critCount} Critical!` : impCount > 0 ? `${impCount} Important` : `${state.events.length} Logged Events`,
             `data-action="open-popup" data-popup="${critCount > 0 ? 'criticalAlerts' : 'events'}"`,
             critCount > 0 ? 'danger' : impCount > 0 ? 'warn' : 'default',
+          )}
+          ${menuItem(
+            'Discoveries Codex',
+            `${state.discoveries.length} Logged Findings`,
+            'data-action="open-popup" data-popup="codex" data-codex-tab="discoveries"',
           )}
           ${menuItem(
             'Flight Log',
@@ -169,7 +174,7 @@ export function renderNavMenuHtml(state: GameState, activeSystemNodeId: number |
             'data-action="open-popup" data-popup="codex" data-codex-tab="feed"',
           )}
           ${menuItem(
-            'Settings, Reset &amp; Saves',
+            'Settings, Saves &amp; Reset',
             `Slot ${state.slotId.replace('slot-', '')} Active · Audio &amp; Reset`,
             'data-action="open-popup" data-popup="codex" data-codex-tab="settings"',
           )}

@@ -514,6 +514,7 @@ export type ContextSelection =
   | { kind: 'node'; nodeId: number }
   | { kind: 'neighbor'; markerId: string }
   | { kind: 'poi'; nodeId: number; poiId: string; subTab?: 'overview' | 'trade' | 'contracts' | 'facility' | 'outpost' }
+  | { kind: 'flagship' }
   | { kind: 'empty'; worldX: number; worldY: number };
 
 export type PopupKind =
@@ -534,7 +535,7 @@ export type PopupKind =
   | { type: 'prototypeNote' }
   | { type: 'codex' }
   | { type: 'result'; title: string; summary: string; stats: Array<{ label: string; value: string }> }
-  | { type: 'confirm'; title: string; message: string; confirmAction: string; confirmArg?: string };
+  | { type: 'confirm'; title: string; message: string; confirmAction: string; confirmArg?: string; confirmDataAttr?: 'slot' | 'crew' | 'good' };
 
 export interface CompactSavePayload {
   schemaVersion: number;

@@ -1,3 +1,4 @@
+import { ACTIVITY_RECIPES, evaluateRecipeEligibility, getOutpostCapabilities } from '../scripts/activities';
 import { getShipSkillPools } from '../scripts/cards';
 import {
   FACTIONS_CATALOG,
@@ -55,6 +56,10 @@ import type {
   SystemPoi,
 } from '../scripts/types';
 import {
+  areAllSectorTargetsMapped,
+  getRemoteActionReason,
+  getUnreservedGoodQty,
+  isShipStationedAt,
   renderCalendarPopupHtml,
   renderCargoTransfersPopupHtml,
   renderCriticalAlertsPopupHtml,
@@ -223,13 +228,14 @@ function crewPortraitSvg(crew: CrewMember): string {
   `;
 }
 
-function renderCrewDispatchList(state: GameState, targetAction: string, nodeId: number, poiId?: string): string {
+function renderCrewDispatchList(state: GameState, targetAction: string, nodeId: number, poiId?: string, allowDispatch = true): string {
   const shipCrew = state.crew.filter((c) => c.assignment.kind === 'ship');
   return `
     <div class="dispatch-grid">
       ${shipCrew
         .map((c) => {
           const busy = isCrewBusy(state, c.id);
+          const disabled = !allowDispatch || Boolean(busy);
           return `
             <div class="entity-card">
               <div class="crew-card-row">
@@ -240,8 +246,8 @@ function renderCrewDispatchList(state: GameState, targetAction: string, nodeId: 
                   <div class="trait-line">${c.traits.map((t) => escapeHtml(getTraitDef(t).name)).join(' · ')}</div>
                 </div>
               </div>
-              <button type="button" class="${busy ? '' : 'primary'}" data-action="${targetAction}" data-node="${nodeId}" ${poiId ? `data-poi="${escapeHtml(poiId)}"` : ''} data-crew="${escapeHtml(c.id)}" ${busy ? 'disabled' : ''}>
-                ${busy ? `Busy (${escapeHtml(busy.label)})` : `Dispatch ${escapeHtml(c.name)}`}
+              <button type="button" class="${disabled ? '' : 'primary'}" data-action="${targetAction}" data-node="${nodeId}" ${poiId ? `data-poi="${escapeHtml(poiId)}"` : ''} data-crew="${escapeHtml(c.id)}" ${disabled ? 'disabled' : ''}>
+                ${busy ? `Busy (${escapeHtml(busy.label)})` : !allowDispatch ? 'Ship Must Station Here' : `Dispatch ${escapeHtml(c.name)}`}
               </button>
             </div>
           `;
@@ -304,14 +310,17 @@ function renderNodePopup(state: GameState, nodeId: number, now: number, backLabe
   const sys = node.system;
   const activePois = sys?.pois.filter((p) => !p.consumed).length ?? 0;
 
+  const isHere = isShipStationedAt(state, node.id);
+  const isInbound = state.shipTravel?.toNodeId === node.id;
+
   let body = '';
   if (node.id === 0) {
     body = `
       <p class="dim">Home system inside <b>${escapeHtml(state.sector.name)}</b>. Enter to mine the Asteroid Belt, trade supply chains, or warehouse hoardings at the Station.</p>
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">
-        <button type="button" class="primary" data-action="enter-system" data-node="${node.id}">Enter ${escapeHtml(node.name)} System</button>
-        <button type="button" data-action="open-popup" data-popup="ship">Ship Hangar</button>
-        <button type="button" data-action="open-popup" data-popup="fleet">Fleet Command</button>
+        <button type="button" class="primary" data-action="enter-system" data-node="${node.id}" ${state.shipTravel ? 'disabled' : ''}>Enter ${escapeHtml(node.name)} System</button>
+        <button type="button" data-action="open-popup" data-popup="ship" data-push-back="true">Ship Hangar</button>
+        <button type="button" data-action="open-popup" data-popup="cargo" data-push-back="true">Cargo Hold</button>
       </div>
     `;
   } else if (activeMission) {
@@ -319,7 +328,7 @@ function renderNodePopup(state: GameState, nodeId: number, now: number, backLabe
     const pct = Math.max(4, Math.min(100, ((now - activeMission.startTime) / Math.max(1000, activeMission.endTime - activeMission.startTime)) * 100));
     body = `
       <div style="margin-bottom:12px">
-        <button type="button" class="primary" style="width:100%" data-action="enter-system" data-node="${node.id}">
+        <button type="button" class="primary" style="width:100%" data-action="enter-system" data-node="${node.id}" ${(node.entered || isHere) && !state.shipTravel ? '' : 'disabled'}>
           Enter ${escapeHtml(node.name)} System Map (${sys.isBinary ? 'Binary Star' : 'Single Star'} · ${activePois} Targets)
         </button>
       </div>
@@ -337,10 +346,11 @@ function renderNodePopup(state: GameState, nodeId: number, now: number, backLabe
             <div class="popup-kicker">Sector Anomaly Detected</div>
             <h3>${escapeHtml(node.anomaly.title)}</h3>
             <p class="dim" style="margin:6px 0 8px">${escapeHtml(node.anomaly.description)}</p>
+            ${!isHere ? `<div class="warn-callout" style="margin-bottom:6px">${escapeHtml(getRemoteActionReason(state, node.name))}</div>` : ''}
             ${node.anomaly.choices
               .map(
                 (c) => `
-              <button type="button" class="choice-card" data-action="resolve-anomaly" data-node="${node.id}" data-choice="${escapeHtml(c.id)}">
+              <button type="button" class="choice-card" data-action="resolve-anomaly" data-node="${node.id}" data-choice="${escapeHtml(c.id)}" ${isHere ? '' : 'disabled'}>
                 <b>${escapeHtml(c.label)}</b>
                 <span class="dim">${escapeHtml(c.detail)} · Min Floor Hazard ${Math.max(INITIAL_PRICES.minFloorRiskPct, c.riskPct)}%</span>
               </button>
@@ -350,9 +360,6 @@ function renderNodePopup(state: GameState, nodeId: number, now: number, backLabe
           </div>
         `
         : '';
-
-    const isHere = state.currentNodeId === node.id && !state.shipTravel;
-    const isInbound = state.shipTravel?.toNodeId === node.id;
     body = `
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
         ${
@@ -429,6 +436,8 @@ function renderSystemPoiPopup(
   const onCooldown = poi.persistent && poi.lastHarvestedAt > 0 && now < poi.lastHarvestedAt + cdMs;
   const cdSec = onCooldown ? Math.ceil((poi.lastHarvestedAt + cdMs - now) / 1000) : 0;
   const skills = getShipSkillPools(state);
+  const isHere = isShipStationedAt(state, nodeId);
+  const remoteBanner = !isHere ? `<div class="warn-callout" style="margin-bottom:10px">${escapeHtml(getRemoteActionReason(state, node.name))}</div>` : '';
 
   let drawerHtml: string | null = null;
   if (detailId?.startsWith('good:')) {
@@ -469,6 +478,7 @@ function renderSystemPoiPopup(
     if (activeTab === 'trade') {
       const cargoLeft = maxCargoCapacity(state) - usedCargoWeight(state);
       inner = `
+        ${remoteBanner}
         ${renderTradeSlider(tradeSliderQty, 'Batch Size')}
         <div class="dim" style="margin-bottom:8px">
           Cargo: <b class="num">${usedCargoWeight(state)}/${maxCargoCapacity(state)}t</b> (${cargoLeft}t free) · Trade fee <b class="num">${(getTradeFeeRate(poi) * 100).toFixed(0)}%</b> · Tap <b>▶</b> for scarcity &amp; hoard intel
@@ -479,6 +489,7 @@ function renderSystemPoiPopup(
           const buyListed = quoteTrade(g.id, poi, 'buy', state, skills.trade, 1).firstUnit;
           const sellListed = quoteTrade(g.id, poi, 'sell', state, skills.trade, 1).firstUnit;
           const have = state.cargo[g.id] || 0;
+          const free = getUnreservedGoodQty(state, g.id);
           const reqInputsStarved = hub.market.consumes.filter((req) => (hub.market.stock[req] ?? 0) < 1).length;
           const chainBadge = hub.market.produces.includes(g.id)
             ? `Produces${reqInputsStarved > 0 ? ' (Slowed)' : ''}`
@@ -489,15 +500,15 @@ function renderSystemPoiPopup(
             <div class="row-item">
               <div style="min-width:0">
                 <b><span class="good-dot" style="background:${g.color}"></span>${escapeHtml(g.name)}</b>
-                <span class="dim num"> · Stock ${buyQ.stock} · Hold ${have}</span>
+                <span class="dim num"> · Stock ${buyQ.stock} · Free ${free}${have > free ? ` (${have} Hold)` : ''}</span>
                 <div class="dim" style="font-size:0.78rem">
                   ${chainBadge}${sellQ.monopolyCornered ? ' · <b style="color:var(--warn)">MONOPOLY</b>' : ''} · Buy ${buyListed} CR · Sell ${sellListed} CR
                 </div>
               </div>
               <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;justify-content:flex-end">
-                <button type="button" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="buy-good" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="${tradeSliderQty}" ${buyQ.stock > 0 && state.credits >= buyListed && cargoLeft >= g.weight ? '' : 'disabled'}>Buy ${tradeSliderQty}</button>
-                <button type="button" class="${have > 0 && (hub.demand.includes(g.id) || sellQ.monopolyCornered) ? 'primary' : ''}" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="sell-good" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="${tradeSliderQty}" ${have > 0 ? '' : 'disabled'}>Sell ${tradeSliderQty}</button>
-                <button type="button" style="min-height:32px;padding:3px 8px;font-size:0.78rem" data-action="sell-good" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="999" ${have > 0 ? '' : 'disabled'}>All</button>
+                <button type="button" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="buy-good" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="${tradeSliderQty}" ${isHere && buyQ.stock > 0 && state.credits >= buyListed && cargoLeft >= g.weight ? '' : 'disabled'}>Buy ${tradeSliderQty}</button>
+                <button type="button" class="${isHere && free > 0 && (hub.demand.includes(g.id) || sellQ.monopolyCornered) ? 'primary' : ''}" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="sell-good" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="${tradeSliderQty}" ${isHere && free > 0 ? '' : 'disabled'}>Sell ${tradeSliderQty}</button>
+                <button type="button" style="min-height:32px;padding:3px 8px;font-size:0.78rem" data-action="sell-good" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="999" ${isHere && free > 0 ? '' : 'disabled'}>All</button>
                 ${arrowBtn(`good:${g.id}`, detailId)}
               </div>
             </div>
@@ -506,17 +517,37 @@ function renderSystemPoiPopup(
       `;
     } else {
       const canSettle =
+        isHere &&
         !hub.outpostSettled &&
         state.credits >= INITIAL_PRICES.outpost.settleCredits &&
-        (state.cargo.rations || 0) >= INITIAL_PRICES.outpost.settleRations &&
-        (state.cargo.water || 0) >= INITIAL_PRICES.outpost.settleWater;
+        getUnreservedGoodQty(state, 'rations') >= INITIAL_PRICES.outpost.settleRations &&
+        getUnreservedGoodQty(state, 'water') >= INITIAL_PRICES.outpost.settleWater;
+
+      const outpostCaps = hub.outpostSettled ? getOutpostCapabilities(poi) : [];
+      const outpostOpsHtml = hub.outpostSettled
+        ? ACTIVITY_RECIPES.filter((r) => r.locationKind === 'outpost')
+            .map((r) => {
+              const el = evaluateRecipeEligibility(state, r, poi, outpostCaps, isHere);
+              return `
+                <div class="row-item">
+                  <div>
+                    <b>${escapeHtml(r.title)}</b>
+                    <div class="dim" style="font-size:0.78rem">${escapeHtml(r.description)} · ${el.canStartNow ? `${r.creditsCost} CR · Ready` : escapeHtml(el.missingReasons[0] || '')}</div>
+                  </div>
+                  <button type="button" class="${el.canStartNow ? 'primary' : ''}" data-action="start-activity" data-recipe="${r.id}" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-offset="0" ${el.canStartNow ? '' : 'disabled'}>Start</button>
+                </div>
+              `;
+            })
+            .join('')
+        : '';
 
       const outpostCard = hub.outpostSettled
         ? `<div class="stat-tile" style="margin:10px 0">
              <span>Frontier Outpost Active</span>
              <b>+${(INITIAL_PRICES.outpost.passiveDataPerMin * (hub.outpostCrewId ? 1.4 : 1)).toFixed(1)} Data/min</b>
              <div class="dim" style="margin-top:4px">${hub.outpostCrewId ? 'Governor stationed (+40% Data yield)' : 'Unassigned — assign Crew in Crew Roster for +40% Data output'}</div>
-           </div>`
+           </div>
+           ${outpostOpsHtml}`
         : `<div class="row-item">
              <div>
                <b>Settle Permanent Outpost</b>
@@ -531,10 +562,10 @@ function renderSystemPoiPopup(
           ? `<div class="stat-tile"><span>Orbit Survey Cooling</span><b>Ready in ${formatDuration(cdSec)}</b></div>`
           : `<div class="row-item">
                <div><b>Send Orbital Survey Probe</b><div class="dim">${freeProbes}/${maxActiveProbes(state)} probes ready</div></div>
-               <button type="button" class="${freeProbes > 0 ? 'primary' : ''}" data-action="launch-sys-probe" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${freeProbes > 0 ? '' : 'disabled'}>Launch Probe</button>
+               <button type="button" class="${isHere && freeProbes > 0 ? 'primary' : ''}" data-action="launch-sys-probe" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${isHere && freeProbes > 0 ? '' : 'disabled'}>Launch Probe</button>
              </div>`;
 
-      inner = `${outpostCard}${surveyRow}`;
+      inner = `${remoteBanner}${outpostCard}${surveyRow}`;
     }
 
     const mainHtml = `
@@ -568,17 +599,19 @@ function renderSystemPoiPopup(
     const dockCdSec = Math.max(8, INITIAL_PRICES.station.dockCooldownSec - (st.level - 1) * 2);
     const dockRem = st.lastDockAt > 0 ? Math.max(0, Math.ceil((st.lastDockAt + dockCdSec * 1000 - now) / 1000)) : 0;
     const upCost = stationUpgradeCost(st.level);
-    const haveFer = state.cargo.ferronium || 0;
+    const freeFer = getUnreservedGoodQty(state, 'ferronium');
     const canClaim =
+      isHere &&
       !st.claimed &&
       state.credits >= INITIAL_PRICES.station.claimCredits &&
       state.data >= INITIAL_PRICES.station.claimData &&
-      haveFer >= INITIAL_PRICES.station.claimFerronium;
+      freeFer >= INITIAL_PRICES.station.claimFerronium;
     const canUp =
+      isHere &&
       st.level < INITIAL_PRICES.station.maxLevel &&
       state.credits >= upCost.credits &&
       state.data >= upCost.data &&
-      haveFer >= upCost.ferronium;
+      freeFer >= upCost.ferronium;
 
     const tabBar = `
       <div class="tab-strip">
@@ -599,6 +632,7 @@ function renderSystemPoiPopup(
             ${renderTradeSlider(tradeSliderQty, 'Vault Qty')}
             ${GOODS_LIST.map((g) => {
               const held = state.cargo[g.id] || 0;
+              const free = getUnreservedGoodQty(state, g.id);
               const vaulted = st.warehouse?.[g.id] || 0;
               const cornered = isMarketCornered(state, g.id);
               return `
@@ -606,11 +640,11 @@ function renderSystemPoiPopup(
                   <div>
                     <b><span class="good-dot" style="background:${g.color}"></span>${escapeHtml(g.name)}</b>
                     ${cornered ? '<span class="badge-count" style="color:var(--warn)">MONOPOLY</span>' : ''}
-                    <div class="dim num" style="font-size:0.78rem">Ship Hold: ${held} · Station Vault: ${vaulted}</div>
+                    <div class="dim num" style="font-size:0.78rem">Ship Free: ${free}${held > free ? ` (${held} Hold)` : ''} · Station Vault: ${vaulted}</div>
                   </div>
                   <div style="display:flex;gap:5px;align-items:center">
-                    <button type="button" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="deposit-warehouse" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="${tradeSliderQty}" ${held > 0 ? '' : 'disabled'}>Store ${tradeSliderQty}</button>
-                    <button type="button" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="withdraw-warehouse" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="${tradeSliderQty}" ${vaulted > 0 ? '' : 'disabled'}>Load ${tradeSliderQty}</button>
+                    <button type="button" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="deposit-warehouse" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="${tradeSliderQty}" ${isHere && free > 0 ? '' : 'disabled'}>Store ${tradeSliderQty}</button>
+                    <button type="button" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="withdraw-warehouse" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="${tradeSliderQty}" ${isHere && vaulted > 0 ? '' : 'disabled'}>Load ${tradeSliderQty}</button>
                     ${arrowBtn(`good:${g.id}`, detailId)}
                   </div>
                 </div>
@@ -621,19 +655,21 @@ function renderSystemPoiPopup(
         : `<p class="dim">Claim Station Ownership on the <b>Station Ops</b> tab to unlock the Hoarding Warehouse Vault.</p>`;
 
       inner = `
+        ${remoteBanner}
         <div class="popup-kicker">Ore Refinery</div>
         ${MINERALS_LIST.map((m) => {
           const have = state.cargo[m.id] || 0;
+          const free = getUnreservedGoodQty(state, m.id);
           const crYield = Math.round(m.baseCredits * 1.28 * refBoost * rankBoost);
           const dataYield = Math.max(1, Math.round(m.refineData * rankBoost));
           return `
             <div class="row-item">
               <div>
-                <b><span class="good-dot" style="background:${m.color}"></span>${escapeHtml(m.name)}</b> <span class="dim num">(${have} in Hold)</span>
+                <b><span class="good-dot" style="background:${m.color}"></span>${escapeHtml(m.name)}</b> <span class="dim num">(${free} Free${have > free ? ` / ${have} Hold` : ''})</span>
                 <div class="dim" style="font-size:0.78rem">Refines to: +${formatNum(crYield)} CR, +${dataYield} Data${m.refineDm > 0 ? `, +${m.refineDm} DM` : ''}</div>
               </div>
               <div style="display:flex;gap:6px;align-items:center">
-                <button type="button" class="${have > 0 ? 'primary' : ''}" data-action="refine-mineral" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${m.id}" ${have > 0 ? '' : 'disabled'}>Refine 1</button>
+                <button type="button" class="${isHere && free > 0 ? 'primary' : ''}" data-action="refine-mineral" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${m.id}" ${isHere && free > 0 ? '' : 'disabled'}>Refine 1</button>
                 ${arrowBtn(`good:${m.id}`, detailId)}
               </div>
             </div>
@@ -645,9 +681,10 @@ function renderSystemPoiPopup(
       const activeList = state.contracts.filter((c) => c.status === 'active');
       const availList = state.contracts.filter((c) => c.status === 'available');
       inner = `
+        ${remoteBanner}
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
           <span class="dim">Earn Credits, Data, Dark Matter &amp; Faction Rep</span>
-          <button type="button" style="min-height:34px;padding:4px 10px;font-size:0.82rem" data-action="refresh-contracts" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}">Refresh Board</button>
+          <button type="button" style="min-height:34px;padding:4px 10px;font-size:0.82rem" data-action="refresh-contracts" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${isHere ? '' : 'disabled'}>Refresh Board</button>
         </div>
         ${activeList
           .map((c) => {
@@ -678,14 +715,18 @@ function renderSystemPoiPopup(
             ]
               .filter(Boolean)
               .join(' · ');
+            const reqQty = c.goodQty || 1;
+            const freeQty = c.goodId ? getUnreservedGoodQty(state, c.goodId) : 0;
+            const heldQty = c.goodId ? (state.cargo[c.goodId] || 0) : 0;
             const canAccept =
-              state.credits >= c.creditCost && (!c.goodId || (state.cargo[c.goodId] || 0) >= (c.goodQty || 1));
+              isHere && state.credits >= c.creditCost && (!c.goodId || freeQty >= reqQty);
+            const reserveNote = c.goodId && heldQty >= reqQty && freeQty < reqQty ? ` (${heldQty - freeQty} reserved)` : '';
             return `
               <div class="row-item">
                 <div>
                   <b>${escapeHtml(c.title)}</b> <span class="dim">(${escapeHtml(c.faction)} · ${c.durationSec}s)</span>
                   <div class="dim">${escapeHtml(c.description)}</div>
-                  <div class="dim num" style="color:var(--accent);font-size:0.78rem">Cost: ${costText || 'Free'} → Reward: ${rewardText}</div>
+                  <div class="dim num" style="color:var(--accent);font-size:0.78rem">Cost: ${costText || 'Free'}${reserveNote} → Reward: ${rewardText}</div>
                 </div>
                 <button type="button" class="${canAccept ? 'primary' : ''}" data-action="accept-contract" data-contract="${escapeHtml(c.id)}" ${canAccept ? '' : 'disabled'}>Sign</button>
               </div>
@@ -695,12 +736,13 @@ function renderSystemPoiPopup(
       `;
     } else {
       inner = `
+        ${remoteBanner}
         <div class="row-item" style="border-top:0;padding-top:4px">
           <div>
             <b>Dock, Repair Hull &amp; Recharge</b>
             <div class="dim">Restores Hull HP &amp; +Warp Charge at ${st.specialty} Station</div>
           </div>
-          <button type="button" class="${dockRem <= 0 ? 'primary' : ''}" data-action="dock-station" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${dockRem > 0 ? 'disabled' : ''}>
+          <button type="button" class="${isHere && dockRem <= 0 ? 'primary' : ''}" data-action="dock-station" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${isHere && dockRem <= 0 ? '' : 'disabled'}>
             ${dockRem > 0 ? `Recharge (${dockRem}s)` : 'Dock Now'}
           </button>
         </div>
@@ -763,8 +805,9 @@ function renderSystemPoiPopup(
   let body = '';
   if (poi.kind === 'asteroids') {
     body = `
+      ${remoteBanner}
       <div style="margin:10px 0 12px">
-        <button type="button" class="primary" style="width:100%" data-action="start-mining-cards" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}">
+        <button type="button" class="primary" style="width:100%" data-action="start-mining-cards" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${isHere ? '' : 'disabled'}>
           Launch Rolling Mining Run (5-Card Belt Draw)
         </button>
       </div>
@@ -773,44 +816,56 @@ function renderSystemPoiPopup(
           ? `<div class="stat-tile"><span>Active Belt Probe/Crew</span><b>${escapeHtml(busy.label)} · ${formatDuration(Math.max(0, (busy.endTime - now) / 1000))}</b></div>`
           : `<div class="row-item">
                <div><b>Send Automated Mining Probe</b><div class="dim">Passive mineral haul · ${freeProbes}/${maxActiveProbes(state)} probes ready</div></div>
-               <button type="button" data-action="launch-sys-probe" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${freeProbes > 0 ? '' : 'disabled'}>Launch Probe</button>
+               <button type="button" data-action="launch-sys-probe" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${isHere && freeProbes > 0 ? '' : 'disabled'}>Launch Probe</button>
              </div>`
       }
     `;
   } else if (poi.kind === 'encounter') {
     body = `
+      ${remoteBanner}
       <div style="margin:10px 0 12px">
-        <button type="button" class="primary" style="width:100%" data-action="start-encounter-cards" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}">
+        <button type="button" class="primary" style="width:100%" data-action="start-encounter-cards" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${isHere ? '' : 'disabled'}>
           Open Rolling Encounter Deck
         </button>
       </div>
       <div class="row-item">
         <div><b>Send Recon Probe First</b><div class="dim">${freeProbes}/${maxActiveProbes(state)} probes ready</div></div>
-        <button type="button" data-action="launch-sys-probe" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${freeProbes > 0 ? '' : 'disabled'}>Launch Probe</button>
+        <button type="button" data-action="launch-sys-probe" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${isHere && freeProbes > 0 ? '' : 'disabled'}>Launch Probe</button>
       </div>
     `;
   } else if (busy) {
     const rem = Math.max(0, (busy.endTime - now) / 1000);
-    body = `<div class="stat-tile"><span>Survey Active</span><b>${escapeHtml(busy.label)} · ${formatDuration(rem)} remaining</b></div>`;
+    body = `${remoteBanner}<div class="stat-tile"><span>Survey Active</span><b>${escapeHtml(busy.label)} · ${formatDuration(rem)} remaining</b></div>`;
   } else if (onCooldown) {
-    body = `<div class="stat-tile"><span>Orbit Survey Cooling</span><b>Ready in ${formatDuration(cdSec)}</b></div>`;
+    body = `${remoteBanner}<div class="stat-tile"><span>Orbit Survey Cooling</span><b>Ready in ${formatDuration(cdSec)}</b></div>`;
   } else {
     body = `
+      ${remoteBanner}
+      ${
+        (poi.kind === 'planet' || poi.kind === 'moon') && !poi.explored
+          ? `<div class="row-item">
+               <div><b>Surface Geological Survey</b><div class="dim">Initial sample &amp; mapping (+${poi.dataBonus} Data)</div></div>
+               <button type="button" class="${isHere ? 'primary' : ''}" data-action="explore-celestial" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${isHere ? '' : 'disabled'}>Survey Surface</button>
+             </div>`
+          : poi.kind === 'planet' || poi.kind === 'moon'
+            ? `<div class="stat-tile" style="margin-bottom:8px"><span>Geological Survey</span><b style="color:var(--accent)">Surface Surveyed · Initial scan complete</b></div>`
+            : ''
+      }
       ${
         poi.kind === 'deposit'
           ? `<div class="row-item">
                <div><b>Tractor-Beam Harvest</b><div class="dim">Research Data &amp; Mineral Ore</div></div>
-               <button type="button" class="primary" data-action="quick-collect-poi" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}">Collect Now</button>
+               <button type="button" class="${isHere ? 'primary' : ''}" data-action="quick-collect-poi" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${isHere ? '' : 'disabled'}>Collect Now</button>
              </div>`
           : ''
       }
       <div class="row-item">
         <div><b>Send Recon Probe</b><div class="dim">${freeProbes}/${maxActiveProbes(state)} probes ready</div></div>
-        <button type="button" class="${freeProbes > 0 ? 'primary' : ''}" data-action="launch-sys-probe" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${freeProbes > 0 ? '' : 'disabled'}>Launch Probe</button>
+        <button type="button" class="${isHere && freeProbes > 0 ? 'primary' : ''}" data-action="launch-sys-probe" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${isHere && freeProbes > 0 ? '' : 'disabled'}>Launch Probe</button>
       </div>
       <div style="margin-top:10px">
         <div class="popup-kicker">Or Dispatch Personnel</div>
-        ${renderCrewDispatchList(state, 'launch-sys-crew', nodeId, poiId)}
+        ${renderCrewDispatchList(state, 'launch-sys-crew', nodeId, poiId, isHere)}
       </div>
     `;
   }
@@ -851,7 +906,7 @@ function renderCardsPopup(state: GameState, backLabel?: string | null): { html: 
           <div><div class="popup-kicker">Exploration Deck</div><h2>No Active Card Draw</h2></div>
           ${renderOverlayControls(backLabel, 'Close')}
         </div>
-        <p class="dim">Enter a Star System and click <b>Patrol Cards</b>, an <b>Asteroid Belt</b>, or a <b>Rolling Encounter</b> to draw from the deck.</p>
+        <p class="dim">Enter a Star System and click <b>Sweep Contacts</b>, an <b>Asteroid Belt</b>, or a <b>Rolling Encounter</b> to draw from the deck.</p>
       `,
     };
   }
@@ -929,11 +984,6 @@ function renderCardsPopup(state: GameState, backLabel?: string | null): { html: 
           .join('')}
       </div>
       <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:10px">
-        ${
-          run.mode === 'mining' && run.poiId
-            ? `<button type="button" data-action="start-mining-cards" data-node="${run.nodeId}" data-poi="${escapeHtml(run.poiId)}">Mine Again</button>`
-            : ''
-        }
         <button type="button" class="primary" data-action="close-overlay">Continue</button>
       </div>
     `;
@@ -1018,8 +1068,9 @@ function renderCrewPopup(state: GameState, detailId?: string, backLabel?: string
         .map((id) => {
           const def = getGoodDef(id);
           const have = state.cargo[id] || 0;
-          return `<button type="button" data-action="supply-crew" data-good="${id}" ${have > 0 && state.crew.length > 0 ? '' : 'disabled'}>
-            Use ${escapeHtml(def.name)} (${have})
+          const free = getUnreservedGoodQty(state, id);
+          return `<button type="button" data-action="supply-crew" data-good="${id}" ${free > 0 && state.crew.length > 0 ? '' : 'disabled'}>
+            Use ${escapeHtml(def.name)} (${free}${have > free ? `/${have}` : ''})
           </button>`;
         })
         .join('')}
@@ -1039,7 +1090,6 @@ function renderCrewPopup(state: GameState, detailId?: string, backLabel?: string
               ? ''
               : facilities
                   .filter((f) => !((c.assignment.kind === 'station' || c.assignment.kind === 'outpost') && c.assignment.poiId === f.poiId))
-                  .slice(0, 2)
                   .map(
                     (f) => `<button type="button" style="min-height:30px;padding:3px 7px;font-size:0.74rem" data-action="assign-crew-facility" data-crew="${escapeHtml(c.id)}" data-kind="${f.kind}" data-node="${f.nodeId}" data-poi="${escapeHtml(f.poiId)}" data-label="${escapeHtml(f.label)}" ${busy ? 'disabled' : ''}>Post: ${escapeHtml(f.label.split(' ')[0])}</button>`,
                   )
@@ -1068,7 +1118,7 @@ function renderCrewPopup(state: GameState, detailId?: string, backLabel?: string
                 }
                 ${
                   c.rank !== 'Captain'
-                    ? `<button type="button" class="danger" style="min-height:30px;padding:3px 8px;font-size:0.74rem" data-action="dismiss-crew" data-crew="${escapeHtml(c.id)}" ${busy ? 'disabled' : ''}>Dismiss</button>`
+                    ? `<button type="button" class="danger" style="min-height:30px;padding:3px 8px;font-size:0.74rem" data-action="ask-dismiss-crew" data-crew="${escapeHtml(c.id)}" ${busy ? 'disabled' : ''}>Dismiss</button>`
                     : ''
                 }
               </div>
@@ -1310,8 +1360,6 @@ function renderShipPopup(
 function renderFleetPopup(state: GameState, detailId?: string, now = Date.now(), backLabel?: string | null): { html: string; hasDrawer: boolean } {
   const cap = maxFleetSlots(state);
   const cost = fleetDeployCost(state.fleet.length);
-  const ferHave = state.cargo.ferronium || 0;
-  const canDeploy = cap > state.fleet.length && state.credits >= cost.credits && state.data >= cost.data && ferHave >= cost.ferronium;
 
   let drawerHtml: string | null = null;
   if (detailId?.startsWith('fleet:')) {
@@ -1358,33 +1406,34 @@ function renderFleetPopup(state: GameState, detailId?: string, now = Date.now(),
                 ${arrowBtn(`fleet:${v.id}`, detailId)}
               </div>
               <div class="tab-strip" style="margin:4px 0">
-                <button type="button" class="${v.order === 'trade' ? 'active' : ''}" data-action="set-fleet-order" data-fleet="${escapeHtml(v.id)}" data-order="trade">Trade</button>
-                <button type="button" class="${v.order === 'bounty' ? 'active' : ''}" data-action="set-fleet-order" data-fleet="${escapeHtml(v.id)}" data-order="bounty">Bounty</button>
-                <button type="button" class="${v.order === 'explore' ? 'active' : ''}" data-action="set-fleet-order" data-fleet="${escapeHtml(v.id)}" data-order="explore">Explore</button>
+                <button type="button" class="${v.order === 'trade' ? 'active' : ''}" data-action="set-fleet-order" data-fleet="${escapeHtml(v.id)}" data-order="trade" disabled>Trade</button>
+                <button type="button" class="${v.order === 'bounty' ? 'active' : ''}" data-action="set-fleet-order" data-fleet="${escapeHtml(v.id)}" data-order="bounty" disabled>Bounty</button>
+                <button type="button" class="${v.order === 'explore' ? 'active' : ''}" data-action="set-fleet-order" data-fleet="${escapeHtml(v.id)}" data-order="explore" disabled>Explore</button>
               </div>
               ${v.hullHp < v.hullMax ? `<button type="button" class="primary" data-action="repair-fleet" data-fleet="${escapeHtml(v.id)}">Repair Escort Hull</button>` : ''}
             </div>
           `;
         })
         .join('')
-    : `<div class="stat-tile" style="margin-top:10px"><span>Active Escorts: 0/${cap}</span><div class="dim">${cap === 0 ? 'Midgame Unlock: Evolve Hull Tier 2, claim 2 Stations, upgrade Officer Cabins Mk.2, or enter Sector 2.' : 'Hangar unlocked! Deploy your first Escort Ship to automate Trade, Bounties, or Uncharted Recon.'}</div></div>`;
+    : `<div class="stat-tile" style="margin-top:10px"><span>Active Escorts: 0/${cap}</span><div class="dim">No deployed escort vessels in this save.</div></div>`;
 
   const mainHtml = `
     <div class="popup-head">
       <div>
-        <div class="popup-kicker">Midgame Autonomous Fleet (${state.fleet.length}/${cap} Vessels)</div>
+        <div class="popup-kicker">Autonomous Fleet Hangar (${state.fleet.length}/${cap} Vessels)</div>
         <h2>Fleet Command Hangar</h2>
       </div>
       ${renderOverlayControls(backLabel, 'Close')}
     </div>
+    <div class="warn-callout" style="margin-bottom:10px">
+      <b>Unavailable Until Stage 5 Economy Grounding:</b> Autonomous fleet commissioning and synthetic-yield orders are locked in the UI until Stage 5 replaces currency-printing fleet cycles with physical trade and logistics runs. Existing vessels remain inspectable below.
+    </div>
     <div class="row-item" style="border-top:0;padding-top:2px">
       <div>
         <b>Commission Fleet Vessel (${state.fleet.length}/${cap})</b>
-        <div class="dim">Flies visible corridors across Sector Map · Cost: ${formatNum(cost.credits)} CR, ${cost.ferronium}x Ferronium, ${cost.data} Data</div>
+        <div class="dim">Cost: ${formatNum(cost.credits)} CR, ${cost.ferronium}x Ferronium, ${cost.data} Data · Gated until Stage 5</div>
       </div>
-      <button type="button" class="${canDeploy ? 'primary' : ''}" data-action="deploy-fleet" ${canDeploy ? '' : 'disabled'}>
-        ${cap === 0 ? 'Locked (Early)' : state.fleet.length >= cap ? 'Cap Reached' : 'Deploy Ship'}
-      </button>
+      <button type="button" data-action="deploy-fleet" disabled>Stage 5 Locked</button>
     </div>
     ${fleetHtml}
   `;
@@ -1452,6 +1501,7 @@ function renderJumpPopup(state: GameState, backLabel?: string | null): { html: s
   const preview = sectorJumpDarkMatterPreview(state);
   const atFrontier = state.sector.depth === state.unlockedSectorDepth;
   const readyToUnlock = preview.chartedCount >= 2;
+  const inTransit = Boolean(state.shipTravel);
 
   const unlockedCards = Array.from({ length: state.unlockedSectorDepth }, (_, i) => i + 1)
     .map((d) => {
@@ -1467,7 +1517,7 @@ function renderJumpPopup(state: GameState, backLabel?: string | null): { html: s
           ${
             isCurrent
               ? '<span class="badge-count">HERE</span>'
-              : `<button type="button" class="primary" data-action="visit-sector" data-depth="${d}">Travel Here</button>`
+              : `<button type="button" class="primary" data-action="visit-sector" data-depth="${d}" ${inTransit ? 'disabled' : ''}>Travel Here</button>`
           }
         </div>
       `;
@@ -1501,6 +1551,8 @@ function renderJumpPopup(state: GameState, backLabel?: string | null): { html: s
         ${renderOverlayControls(backLabel, 'Close')}
       </div>
 
+      ${inTransit ? '<div class="warn-callout" style="margin-bottom:10px">Flagship is currently in warp transit — wait for arrival before jumping sectors.</div>' : ''}
+
       <div class="popup-kicker">Unlocked Sectors</div>
       ${unlockedCards}
 
@@ -1517,7 +1569,7 @@ function renderJumpPopup(state: GameState, backLabel?: string | null): { html: s
              </div>
              <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px">
                <button type="button" data-action="close-overlay">Stay Here</button>
-               <button type="button" class="void-btn" data-action="execute-jump" ${readyToUnlock ? '' : 'disabled'}>
+               <button type="button" class="void-btn" data-action="execute-jump" ${!inTransit && readyToUnlock ? '' : 'disabled'}>
                  Unlock &amp; Jump to Sector ${state.sector.depth + 1} (+${preview.total} DM)
                </button>
              </div>`
@@ -1764,7 +1816,8 @@ export function renderPopupHtml(
           </div>
         `,
       };
-    case 'confirm':
+    case 'confirm': {
+      const attr = popup.confirmDataAttr || 'slot';
       return {
         narrow: true,
         hasDrawer: false,
@@ -1779,9 +1832,10 @@ export function renderPopupHtml(
           <p class="dim">${escapeHtml(popup.message)}</p>
           <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px">
             <button type="button" data-action="overlay-back">Cancel</button>
-            <button type="button" class="danger" data-action="${escapeHtml(popup.confirmAction)}" ${popup.confirmArg ? `data-slot="${escapeHtml(popup.confirmArg)}"` : ''}>Confirm</button>
+            <button type="button" class="danger" data-action="${escapeHtml(popup.confirmAction)}" ${popup.confirmArg ? `data-${attr}="${escapeHtml(popup.confirmArg)}"` : ''}>Confirm</button>
           </div>
         `,
       };
+    }
   }
 }

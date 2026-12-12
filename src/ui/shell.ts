@@ -2,14 +2,12 @@ import { formatStarwardClock } from '../scripts/calendar';
 import {
   acceptFactionContract,
   acknowledgeCriticalEventAction,
-  activateWarpPulse,
   assignCrewToFacility,
   assignFleetCommander,
   buyHubGood,
   cancelActivityAction,
   captainDowngradeCard,
   claimSystemStation,
-  deployFleetVessel,
   depositWarehouseGood,
   dismissCrewMember,
   dismissOfflineSummaryAction,
@@ -34,18 +32,15 @@ import {
   resolveCardTactic,
   runRadarScan,
   sellHubGood,
-  setFleetOrder,
   setOfflineBehaviorAction,
   setPowerProfileAction,
   setSimSpeedAction,
   settlePlanetOutpost,
-  simulateReactorDamageAction,
   startCardRun,
   startFacilityActivityAction,
   supplyCrewGood,
   toggleActivityNotificationPrefAction,
   transferCargoBetweenLocationsAction,
-  triggerSampleEventsAction,
   upgradeShipBay,
   upgradeShipHullTier,
   upgradeSystemStation,
@@ -57,7 +52,7 @@ import {
   type EngineActionOutcome,
 } from '../scripts/engine';
 import { fx } from '../scripts/fx';
-import type { GoodId } from '../scripts/goods';
+import { getGoodDef, type GoodId } from '../scripts/goods';
 import { MUSIC_TRACKS, musicSynth } from '../scripts/music';
 import { evaluatePowerNetwork, isModulePowered } from '../scripts/power';
 import {
@@ -73,9 +68,9 @@ import {
 import { deleteSlot, listSaveSlots, loadSlot, SAVE_SLOTS, saveSlot, setActiveSlotId } from '../scripts/storage';
 import type {
   ActivityKind,
+  ContextSelection,
   EventCategory,
   EventSeverity,
-  FleetOrderKind,
   GameState,
   MusicTrackId,
   PopupKind,
@@ -89,7 +84,7 @@ import type {
 import { renderHudBar, renderImportantBanner, renderMapEdgeControls } from './hud';
 import { MapViewportController } from './mapViewport';
 import { renderNavMenuHtml } from './navMenu';
-import { renderContextDrawerHtml, type EventFilterState } from './panels';
+import { areAllSectorTargetsMapped, areAllSystemPoisSwept, renderContextDrawerHtml, type EventFilterState } from './panels';
 import { renderPopupHtml } from './popups';
 import { renderStarMap } from './starMap';
 import { UIStateController, type PrimaryInterfaceState } from './uiState';
@@ -98,6 +93,7 @@ export class StarwardShell {
   private state: GameState;
   private ui = new UIStateController();
   private activeSystemNodeId: number | null = null;
+  private lastMapSelection: ContextSelection = null;
   private shipTab: 'power' | 'modules' | 'facilities' = 'power';
   private eventFilters: EventFilterState = { severity: 'all', category: 'all', cycle: 'all' };
   private heatOverlay = false;
@@ -144,9 +140,12 @@ export class StarwardShell {
     if (ev.key === 'Escape') {
       const changed = this.ui.handleEscape(this.state);
       if (changed) {
+        if (this.ui.getActive().kind === 'none') {
+          this.lastMapSelection = null;
+        }
         fx.playTone('click', this.state.sfxEnabled);
         this.syncOverlayHistoryState();
-        this.renderHudAndOverlays();
+        this.renderAll();
       } else if (this.ui.isCriticalLocked(this.state)) {
         this.showToast('Acknowledge critical alerts to resume command.');
       }
@@ -165,9 +164,10 @@ export class StarwardShell {
         this.ui.goBack(this.state);
         this.syncOverlayHistoryState();
       } else {
+        this.lastMapSelection = null;
         this.ui.closeToMap(this.state);
       }
-      this.renderHudAndOverlays();
+      this.renderAll();
     }
   };
 
@@ -363,7 +363,11 @@ export class StarwardShell {
     if (needsRender) {
       if (this.activeSystemNodeId !== null && !this.state.sector.nodes.some((n) => n.id === this.activeSystemNodeId)) {
         this.activeSystemNodeId = null;
+        this.lastMapSelection = null;
         this.viewport.reset();
+      }
+      if (this.ui.getActive().kind === 'none') {
+        this.lastMapSelection = null;
       }
       void this.persistState();
       this.renderAll();
@@ -493,7 +497,34 @@ export class StarwardShell {
     if (cargoHoldEl) {
       cargoHoldEl.innerHTML = `${usedCargoWeight(this.state)}<span class="hud-hide-xs">/${maxCargoCapacity(this.state)}t</span>`;
     }
-    if (clockEl) clockEl.textContent = formatStarwardClock(this.state.calendar.simTimeMs);
+    if (clockEl) {
+      const formattedClock = formatStarwardClock(this.state.calendar.simTimeMs);
+      clockEl.textContent = this.state.calendar.pausedByCriticalEvent
+        ? 'PAUSED (CRIT)'
+        : this.state.calendar.speed === 0
+          ? `|| ${formattedClock}`
+          : formattedClock;
+    }
+    const locSubEl = this.hudEl.querySelector('[data-bind="loc-sub"]');
+    const locBtnEl = this.hudEl.querySelector('.hud-loc-btn');
+    if (locSubEl) {
+      const travelDest = this.state.shipTravel
+        ? this.state.sector.nodes.find((n) => n.id === this.state.shipTravel?.toNodeId)
+        : null;
+      const viewNode =
+        this.activeSystemNodeId !== null
+          ? this.state.sector.nodes.find((n) => n.id === this.activeSystemNodeId)
+          : this.state.sector.nodes.find((n) => n.id === this.state.currentNodeId);
+      const isRemoteView = this.activeSystemNodeId !== null && this.activeSystemNodeId !== this.state.currentNodeId;
+      locSubEl.textContent = travelDest
+        ? `Transit → ${travelDest.name}`
+        : this.activeSystemNodeId !== null
+          ? `${viewNode?.name || 'System'}${isRemoteView ? ' (Remote)' : ' Orbital'}`
+          : viewNode?.name || 'Deep Space';
+      if (locBtnEl) {
+        locBtnEl.classList.toggle('in-transit', Boolean(this.state.shipTravel));
+      }
+    }
     if (powerMwEl || powerResEl || powerEl) {
       const pSnap = evaluatePowerNetwork(this.state);
       if (powerMwEl) powerMwEl.textContent = `${pSnap.deliveredMw}/${pSnap.reactorEffectiveMw} MW`;
@@ -506,23 +537,39 @@ export class StarwardShell {
       hullWarpEl.innerHTML = `${Math.round(this.state.ship.hullHp)}/${this.state.ship.hullMax}<span class="hud-hide-xs"> · ${Math.floor(this.state.warpCharge)}%</span>`;
     }
 
+    const allMapped =
+      this.activeSystemNodeId !== null
+        ? areAllSystemPoisSwept(this.state, this.activeSystemNodeId)
+        : areAllSectorTargetsMapped(this.state);
+
     const passiveEl = this.mapEdgeEl.querySelector('[data-bind="passive-scan"]');
     if (passiveEl) {
       const scanPowered = isModulePowered(this.state, 'scanner');
-      passiveEl.textContent = scanPowered
-        ? `Auto ${Math.round((this.state.passiveScanProgress || 0) * 100)}% · ${getScannerRangeLy(this.state)} LY`
-        : 'Scanner Off';
+      passiveEl.textContent = allMapped
+        ? this.activeSystemNodeId !== null
+          ? 'System Swept'
+          : 'All Mapped'
+        : scanPowered
+          ? `Auto ${Math.round((this.state.passiveScanProgress || 0) * 100)}% · ${getScannerRangeLy(this.state)} LY`
+          : 'Scanner Off';
     }
 
     const scanBtn = this.mapEdgeEl.querySelector('[data-bind="scan-btn"]') as HTMLButtonElement | null;
     if (scanBtn) {
       const label = scanBtn.dataset.systemLabel || 'Radar Scan';
+      const doneLabel = scanBtn.dataset.mappedLabel || (this.activeSystemNodeId !== null ? 'Area Swept' : 'Sector Mapped');
       const cdMs = radarCooldownSec(this.state) * 1000;
       const remSec = Math.max(0, Math.ceil((this.state.lastScanTime + cdMs - now) / 1000));
       const powered = isModulePowered(this.state, 'scanner');
-      scanBtn.disabled = !powered || remSec > 0;
-      scanBtn.className = `map-edge-btn ${powered && remSec <= 0 ? 'primary' : ''}`;
-      scanBtn.textContent = !powered ? `${label} (No Pwr)` : remSec <= 0 ? label : `${label} (${formatDuration(remSec)})`;
+      scanBtn.disabled = allMapped || !powered || remSec > 0;
+      scanBtn.className = `map-edge-btn ${!allMapped && powered && remSec <= 0 ? 'primary' : ''}`;
+      scanBtn.textContent = allMapped
+        ? doneLabel
+        : !powered
+          ? `${label} (No Pwr)`
+          : remSec <= 0
+            ? label
+            : `${label} (${formatDuration(remSec)})`;
     }
 
     this.ensureShipAnimationLoop();
@@ -655,7 +702,7 @@ export class StarwardShell {
 
   renderAll(now = Date.now()): void {
     const active = this.ui.getActive();
-    const selection = this.ui.getActiveContextSelection();
+    const selection = this.ui.getActiveContextSelection() || (active.kind !== 'none' ? this.lastMapSelection : null);
 
     this.hudEl.innerHTML = renderHudBar(this.state, this.activeSystemNodeId, active);
     const bannerHtml = renderImportantBanner(this.state);
@@ -725,6 +772,7 @@ export class StarwardShell {
       await setActiveSlotId(slotId);
       this.state = nextState;
       this.activeSystemNodeId = null;
+      this.lastMapSelection = null;
       this.ui.closeToMap(this.state);
       this.viewport.reset();
       fx.setVfxEnabled(this.state.vfxEnabled);
@@ -805,6 +853,7 @@ export class StarwardShell {
       this.eventFilters = { severity: 'all', category: 'all', cycle: 'all' };
       this.stopShipAnimationLoop();
       this.visualShipPos = null;
+      this.lastMapSelection = null;
       this.ui.closeToMap(this.state);
       this.viewport.reset();
       fx.setVfxEnabled(this.state.vfxEnabled);
@@ -827,21 +876,35 @@ export class StarwardShell {
     const now = Date.now();
     const hitActionEl = ev.target?.closest?.('[data-action]') as HTMLElement | null;
 
+    if (hitActionEl?.dataset.action === 'select-flagship') {
+      fx.playTone('scan', this.state.sfxEnabled);
+      const sel: ContextSelection = { kind: 'flagship' };
+      this.lastMapSelection = sel;
+      this.ui.selectContext(sel, this.state);
+      this.syncOverlayHistoryState();
+      this.renderAll(now);
+      return;
+    }
+
     if (hitActionEl?.dataset.action === 'select-node') {
       const nodeId = Number(hitActionEl.dataset.node ?? 0);
       fx.playTone('scan', this.state.sfxEnabled);
-      this.ui.selectContext({ kind: 'node', nodeId }, this.state);
+      const sel: ContextSelection = { kind: 'node', nodeId };
+      this.lastMapSelection = sel;
+      this.ui.selectContext(sel, this.state);
       this.syncOverlayHistoryState();
-      this.renderHudAndOverlays(now);
+      this.renderAll(now);
       return;
     }
 
     if (hitActionEl?.dataset.action === 'select-neighbor') {
       const markerId = hitActionEl.dataset.marker ?? '';
       fx.playTone('scan', this.state.sfxEnabled);
-      this.ui.selectContext({ kind: 'neighbor', markerId }, this.state);
+      const sel: ContextSelection = { kind: 'neighbor', markerId };
+      this.lastMapSelection = sel;
+      this.ui.selectContext(sel, this.state);
       this.syncOverlayHistoryState();
-      this.renderHudAndOverlays(now);
+      this.renderAll(now);
       return;
     }
 
@@ -849,9 +912,11 @@ export class StarwardShell {
       const nodeId = Number(hitActionEl.dataset.node ?? 0);
       const poiId = hitActionEl.dataset.poi ?? '';
       fx.playTone('scan', this.state.sfxEnabled);
-      this.ui.selectContext({ kind: 'poi', nodeId, poiId }, this.state);
+      const sel: ContextSelection = { kind: 'poi', nodeId, poiId };
+      this.lastMapSelection = sel;
+      this.ui.selectContext(sel, this.state);
       this.syncOverlayHistoryState();
-      this.renderHudAndOverlays(now);
+      this.renderAll(now);
       return;
     }
 
@@ -861,9 +926,11 @@ export class StarwardShell {
         .find((n) => Math.hypot(n.x - ev.worldX, n.y - ev.worldY) <= n.size + 18);
       if (nearestNode) {
         fx.playTone('scan', this.state.sfxEnabled);
-        this.ui.selectContext({ kind: 'node', nodeId: nearestNode.id }, this.state);
+        const sel: ContextSelection = { kind: 'node', nodeId: nearestNode.id };
+        this.lastMapSelection = sel;
+        this.ui.selectContext(sel, this.state);
         this.syncOverlayHistoryState();
-        this.renderHudAndOverlays(now);
+        this.renderAll(now);
         return;
       }
 
@@ -872,9 +939,11 @@ export class StarwardShell {
         .find((m) => Math.hypot(m.x - ev.worldX, m.y - ev.worldY) <= 20);
       if (nearestMarker) {
         fx.playTone('scan', this.state.sfxEnabled);
-        this.ui.selectContext({ kind: 'neighbor', markerId: nearestMarker.id }, this.state);
+        const sel: ContextSelection = { kind: 'neighbor', markerId: nearestMarker.id };
+        this.lastMapSelection = sel;
+        this.ui.selectContext(sel, this.state);
         this.syncOverlayHistoryState();
-        this.renderHudAndOverlays(now);
+        this.renderAll(now);
         return;
       }
     } else {
@@ -884,17 +953,21 @@ export class StarwardShell {
         .find((p) => Math.hypot(p.x - ev.worldX, p.y - ev.worldY) <= Math.max(16, p.size + 14));
       if (sysNode && nearestPoi) {
         fx.playTone('scan', this.state.sfxEnabled);
-        this.ui.selectContext({ kind: 'poi', nodeId: sysNode.id, poiId: nearestPoi.id }, this.state);
+        const sel: ContextSelection = { kind: 'poi', nodeId: sysNode.id, poiId: nearestPoi.id };
+        this.lastMapSelection = sel;
+        this.ui.selectContext(sel, this.state);
         this.syncOverlayHistoryState();
-        this.renderHudAndOverlays(now);
+        this.renderAll(now);
         return;
       }
     }
 
     fx.playTone('scan', this.state.sfxEnabled);
-    this.ui.selectContext({ kind: 'empty', worldX: ev.worldX, worldY: ev.worldY }, this.state);
+    const sel: ContextSelection = { kind: 'empty', worldX: ev.worldX, worldY: ev.worldY };
+    this.lastMapSelection = sel;
+    this.ui.selectContext(sel, this.state);
     this.syncOverlayHistoryState();
-    this.renderHudAndOverlays(now);
+    this.renderAll(now);
   }
 
   private handleClick(ev: MouseEvent): void {
@@ -909,8 +982,9 @@ export class StarwardShell {
           return;
         }
         fx.playTone('click', this.state.sfxEnabled);
+        this.lastMapSelection = null;
         this.ui.closeToMap(this.state);
-        this.renderHudAndOverlays();
+        this.renderAll();
         return;
       }
     }
@@ -920,6 +994,7 @@ export class StarwardShell {
       // Tapping empty space on the map clears an open contextual drawer cleanly
       if (this.ui.getActive().kind === 'contextual' && targetEl && this.mapEl.contains(targetEl)) {
         fx.playTone('click', this.state.sfxEnabled);
+        this.lastMapSelection = null;
         this.ui.closeToMap(this.state);
         this.renderAll();
       }
@@ -936,6 +1011,7 @@ export class StarwardShell {
           return;
         }
         fx.playTone('click', this.state.sfxEnabled);
+        this.lastMapSelection = null;
         this.ui.openNavMenu(this.state);
         this.syncOverlayHistoryState();
         this.renderAll(now);
@@ -945,6 +1021,9 @@ export class StarwardShell {
       case 'overlay-back': {
         fx.playTone('click', this.state.sfxEnabled);
         this.ui.goBack(this.state);
+        if (this.ui.getActive().kind === 'none') {
+          this.lastMapSelection = null;
+        }
         this.syncOverlayHistoryState();
         this.renderAll(now);
         return;
@@ -958,6 +1037,7 @@ export class StarwardShell {
           return;
         }
         fx.playTone('click', this.state.sfxEnabled);
+        this.lastMapSelection = null;
         this.ui.closeToMap(this.state);
         this.renderAll(now);
         return;
@@ -986,10 +1066,45 @@ export class StarwardShell {
         this.showToast(this.heatOverlay ? 'Market Heat Overlay ON (Amber Shortage · Teal Surplus).' : 'Market Heat Overlay OFF.');
         return;
 
+      case 'select-flagship': {
+        fx.playTone('click', this.state.sfxEnabled);
+        const sel: ContextSelection = { kind: 'flagship' };
+        this.lastMapSelection = sel;
+        this.ui.selectContext(sel, this.state);
+        this.syncOverlayHistoryState();
+        this.renderAll(now);
+        return;
+      }
+
+      case 'inspect-space': {
+        fx.playTone('scan', this.state.sfxEnabled);
+        if (this.activeSystemNodeId !== null) {
+          this.activeSystemNodeId = null;
+          this.viewport.reset();
+        }
+        const shipPos = getFlagshipSectorPosition(this.state);
+        const sel: ContextSelection = {
+          kind: 'empty',
+          worldX: Math.round(shipPos.x + 24),
+          worldY: Math.round(shipPos.y + 18),
+        };
+        this.lastMapSelection = sel;
+        this.ui.selectContext(sel, this.state);
+        this.syncOverlayHistoryState();
+        this.renderAll(now);
+        return;
+      }
+
       case 'select-node': {
         fx.playTone('click', this.state.sfxEnabled);
         const nodeId = Number(trigger.dataset.node ?? 0);
-        this.ui.selectContext({ kind: 'node', nodeId }, this.state);
+        if (trigger.dataset.scope === 'sector' && this.activeSystemNodeId !== null) {
+          this.activeSystemNodeId = null;
+          this.viewport.reset();
+        }
+        const sel: ContextSelection = { kind: 'node', nodeId };
+        this.lastMapSelection = sel;
+        this.ui.selectContext(sel, this.state);
         this.syncOverlayHistoryState();
         this.renderAll(now);
         return;
@@ -998,7 +1113,9 @@ export class StarwardShell {
       case 'select-neighbor': {
         fx.playTone('click', this.state.sfxEnabled);
         const markerId = trigger.dataset.marker ?? '';
-        this.ui.selectContext({ kind: 'neighbor', markerId }, this.state);
+        const sel: ContextSelection = { kind: 'neighbor', markerId };
+        this.lastMapSelection = sel;
+        this.ui.selectContext(sel, this.state);
         this.syncOverlayHistoryState();
         this.renderAll(now);
         return;
@@ -1008,7 +1125,9 @@ export class StarwardShell {
         fx.playTone('click', this.state.sfxEnabled);
         const nodeId = Number(trigger.dataset.node ?? 0);
         const poiId = trigger.dataset.poi ?? '';
-        this.ui.selectContext({ kind: 'poi', nodeId, poiId }, this.state);
+        const sel: ContextSelection = { kind: 'poi', nodeId, poiId };
+        this.lastMapSelection = sel;
+        this.ui.selectContext(sel, this.state);
         this.syncOverlayHistoryState();
         this.renderAll(now);
         return;
@@ -1019,6 +1138,7 @@ export class StarwardShell {
         const out = warpToSystem(this.state, nodeId, now);
         if (this.state.shipTravel?.toNodeId === nodeId) {
           this.activeSystemNodeId = null;
+          this.lastMapSelection = null;
           this.ui.closeToMap(this.state);
         }
         this.applyOutcomes([out]);
@@ -1030,6 +1150,7 @@ export class StarwardShell {
         const markerId = trigger.dataset.marker ?? '';
         const out = warpToNeighborSector(this.state, markerId, now);
         this.activeSystemNodeId = null;
+        this.lastMapSelection = null;
         this.ui.closeToMap(this.state);
         this.viewport.reset();
         this.applyOutcomes([out]);
@@ -1044,6 +1165,10 @@ export class StarwardShell {
       }
 
       case 'transfer-good': {
+        if (this.state.shipTravel) {
+          this.showToast('Cargo transfers pause during warp transit.');
+          return;
+        }
         const fromKey = trigger.dataset.from ?? '';
         const toKey = trigger.dataset.to ?? '';
         const goodId = trigger.dataset.good as GoodId;
@@ -1053,6 +1178,10 @@ export class StarwardShell {
       }
 
       case 'transfer-all': {
+        if (this.state.shipTravel) {
+          this.showToast('Cargo transfers pause during warp transit.');
+          return;
+        }
         const fromKey = trigger.dataset.from ?? '';
         const toKey = trigger.dataset.to ?? '';
         this.applyOutcomes([transferCargoBetweenLocationsAction(this.state, fromKey, toKey, null, 0, true, now)]);
@@ -1107,21 +1236,11 @@ export class StarwardShell {
         return;
       }
 
-      case 'sim-reactor-hit': {
-        const dmg = Number(trigger.dataset.dmg ?? 45);
-        this.applyOutcomes([simulateReactorDamageAction(this.state, dmg, now)]);
-        return;
-      }
-
       case 'ack-critical': {
         const id = trigger.dataset.id ?? 'all';
         this.applyOutcomes([acknowledgeCriticalEventAction(this.state, id)]);
         return;
       }
-
-      case 'trigger-sample-events':
-        this.applyOutcomes([triggerSampleEventsAction(this.state, now)]);
-        return;
 
       case 'filter-events-sev': {
         fx.playTone('click', this.state.sfxEnabled);
@@ -1244,15 +1363,9 @@ export class StarwardShell {
         return;
 
       case 'deploy-fleet':
-        this.applyOutcomes([deployFleetVessel(this.state, now)]);
+      case 'set-fleet-order':
+        this.showToast('Fleet commissioning and orders unlock in Stage 5 once vessel revenue and upkeep are grounded.');
         return;
-
-      case 'set-fleet-order': {
-        const fleetId = trigger.dataset.fleet ?? '';
-        const order = (trigger.dataset.order as FleetOrderKind) || 'trade';
-        this.applyOutcomes([setFleetOrder(this.state, fleetId, order, now)]);
-        return;
-      }
 
       case 'assign-fleet-commander': {
         const fleetId = trigger.dataset.fleet ?? '';
@@ -1283,6 +1396,7 @@ export class StarwardShell {
         const node = this.state.sector.nodes.find((n) => n.id === nodeId);
         if (node && node.revealed && (node.entered || this.state.currentNodeId === nodeId)) {
           this.activeSystemNodeId = nodeId;
+          this.lastMapSelection = null;
           this.ui.closeToMap(this.state);
           this.viewport.reset();
           fx.triggerBurst(this.lastClick.x, this.lastClick.y, node.color, 16);
@@ -1297,6 +1411,7 @@ export class StarwardShell {
       case 'exit-system':
         fx.playTone('click', this.state.sfxEnabled);
         this.activeSystemNodeId = null;
+        this.lastMapSelection = null;
         this.ui.closeToMap(this.state);
         this.viewport.reset();
         this.renderAll(now);
@@ -1452,6 +1567,38 @@ export class StarwardShell {
         return;
       }
 
+      case 'ask-jettison-cargo': {
+        const goodId = trigger.dataset.good as GoodId;
+        const qty = Math.max(1, Number(trigger.dataset.qty ?? 1));
+        const def = getGoodDef(goodId);
+        const goodName = def?.name || goodId;
+        this.ui.openPopup(
+          {
+            type: 'confirm',
+            title: `Jettison ${qty} × ${goodName}?`,
+            message: `Expels ${qty}t of unreserved ${goodName} from your ship cargo hold into deep space. This cannot be undone.`,
+            confirmAction: 'confirm-jettison-cargo',
+            confirmArg: `${goodId}:${qty}`,
+            confirmDataAttr: 'good',
+          },
+          { pushBack: true },
+        );
+        this.syncOverlayHistoryState();
+        this.renderOverlayLayer(now);
+        return;
+      }
+
+      case 'confirm-jettison-cargo': {
+        const raw = trigger.dataset.good ?? '';
+        const [goodId, qtyStr] = raw.split(':');
+        const qty = Math.max(1, Number(qtyStr ?? 1));
+        if (goodId) {
+          this.ui.goBack(this.state);
+          this.applyOutcomes([jettisonCargoItem(this.state, goodId as GoodId, qty, now)]);
+        }
+        return;
+      }
+
       case 'jettison-cargo': {
         const goodId = trigger.dataset.good as GoodId;
         const qty = Number(trigger.dataset.qty ?? 1);
@@ -1494,10 +1641,6 @@ export class StarwardShell {
         this.applyOutcomes([res]);
         return;
       }
-
-      case 'warp-pulse':
-        this.applyOutcomes([activateWarpPulse(this.state, now)]);
-        return;
 
       case 'dispatch-crew': {
         const nodeId = Number(trigger.dataset.node ?? -1);
@@ -1557,14 +1700,38 @@ export class StarwardShell {
         this.applyOutcomes([refreshCrewPool(this.state, now)]);
         return;
 
+      case 'ask-dismiss-crew': {
+        const id = trigger.dataset.crew ?? '';
+        const crew = this.state.crew.find((c) => c.id === id);
+        if (!crew) return;
+        this.ui.openPopup(
+          {
+            type: 'confirm',
+            title: `Dismiss ${crew.name}?`,
+            message: `Permanently removes ${crew.name} (${crew.role} · Rank ${crew.rank}) from your crew roster.`,
+            confirmAction: 'dismiss-crew',
+            confirmArg: id,
+            confirmDataAttr: 'crew',
+          },
+          { pushBack: true },
+        );
+        this.syncOverlayHistoryState();
+        this.renderOverlayLayer(now);
+        return;
+      }
+
       case 'dismiss-crew': {
         const id = trigger.dataset.crew ?? '';
+        if (this.ui.getActivePopup()?.type === 'confirm') {
+          this.ui.goBack(this.state);
+        }
         this.applyOutcomes([dismissCrewMember(this.state, id, now)]);
         return;
       }
 
       case 'execute-jump':
         this.activeSystemNodeId = null;
+        this.lastMapSelection = null;
         this.ui.closeToMap(this.state);
         this.viewport.reset();
         this.applyOutcomes([executeSectorJump(this.state, now)]);
@@ -1573,6 +1740,7 @@ export class StarwardShell {
       case 'visit-sector': {
         const depth = Number(trigger.dataset.depth ?? 1);
         this.activeSystemNodeId = null;
+        this.lastMapSelection = null;
         this.ui.closeToMap(this.state);
         this.viewport.reset();
         this.applyOutcomes([visitUnlockedSector(this.state, depth, now)]);

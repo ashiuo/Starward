@@ -291,12 +291,14 @@ function renderSystemOrbitalMap(
     .join('');
 
   const flagshipHere = state.currentNodeId === node.id && !state.shipTravel;
+  const isFlagshipSelected = selection?.kind === 'flagship';
   const mooredPoi = flagshipHere && state.currentPoiId ? activePois.find((p) => p.id === state.currentPoiId) : undefined;
   const shipX = mooredPoi ? mooredPoi.x + mooredPoi.size + 14 : cx + 52;
   const shipY = mooredPoi ? mooredPoi.y - 12 : cy - 28;
   const flagshipSysSvg = flagshipHere
-    ? `<g class="flagship-sprite" data-flagship="system" data-x="${shipX}" data-y="${shipY}" data-heading="-22" transform="translate(${shipX},${shipY}) rotate(-22)" aria-label="Flagship">
-         <circle cx="0" cy="0" r="14" fill="rgba(100,244,223,0.12)" stroke="rgba(100,244,223,0.45)" stroke-dasharray="2 2"/>
+    ? `<g class="flagship-sprite map-node ${isFlagshipSelected ? 'selected' : ''}" tabindex="0" role="button" data-action="select-flagship" data-flagship="system" data-x="${shipX}" data-y="${shipY}" data-heading="-22" transform="translate(${shipX},${shipY}) rotate(-22)" aria-label="Flagship">
+         <circle cx="0" cy="0" r="18" fill="transparent"/>
+         <circle cx="0" cy="0" r="${isFlagshipSelected ? 16 : 14}" fill="rgba(100,244,223,0.12)" stroke="rgba(100,244,223,${isFlagshipSelected ? '0.95' : '0.45'})" stroke-width="${isFlagshipSelected ? '2' : '1'}" stroke-dasharray="${isFlagshipSelected ? 'none' : '2 2'}"/>
          ${shipSpriteSvg('crew')}
        </g>`
     : '';
@@ -417,9 +419,11 @@ export function renderStarMap(
        </g>`
     : '';
 
+  const isFlagshipSelected = selection?.kind === 'flagship';
   const flagshipSectorSvg = `
-    <g class="flagship-sprite" data-flagship="sector" data-x="${shipPos.x.toFixed(1)}" data-y="${shipPos.y.toFixed(1)}" data-heading="${shipPos.headingDeg.toFixed(1)}" data-in-transit="${shipPos.inTransit ? 'true' : 'false'}" transform="translate(${shipPos.x.toFixed(1)},${shipPos.y.toFixed(1)}) rotate(${shipPos.headingDeg.toFixed(1)})" aria-label="Flagship">
-      <circle cx="0" cy="0" r="${shipPos.inTransit ? 14 : 11}" fill="rgba(100,244,223,0.12)" stroke="rgba(100,244,223,${shipPos.inTransit ? '0.68' : '0.32'})" stroke-width="1" stroke-dasharray="2 2"/>
+    <g class="flagship-sprite map-node ${isFlagshipSelected ? 'selected' : ''}" tabindex="0" role="button" data-action="select-flagship" data-flagship="sector" data-x="${shipPos.x.toFixed(1)}" data-y="${shipPos.y.toFixed(1)}" data-heading="${shipPos.headingDeg.toFixed(1)}" data-in-transit="${shipPos.inTransit ? 'true' : 'false'}" transform="translate(${shipPos.x.toFixed(1)},${shipPos.y.toFixed(1)}) rotate(${shipPos.headingDeg.toFixed(1)})" aria-label="Flagship">
+      <circle cx="0" cy="0" r="18" fill="transparent"/>
+      <circle cx="0" cy="0" r="${isFlagshipSelected ? 16 : shipPos.inTransit ? 14 : 11}" fill="rgba(100,244,223,0.12)" stroke="rgba(100,244,223,${isFlagshipSelected ? '0.95' : shipPos.inTransit ? '0.68' : '0.32'})" stroke-width="${isFlagshipSelected ? '2' : '1'}" stroke-dasharray="${isFlagshipSelected ? 'none' : '2 2'}"/>
       ${shipSpriteSvg('crew')}
     </g>
   `;
@@ -485,8 +489,9 @@ export function renderStarMap(
     .map((m) => {
       const isSelected = selection?.kind === 'neighbor' && selection.markerId === m.id;
       return `
-        <g class="map-node" tabindex="0" role="button" aria-label="${escapeHtml(m.name)}" data-action="select-neighbor" data-marker="${escapeHtml(m.id)}">
+        <g class="map-node ${isSelected ? 'selected' : ''}" tabindex="0" role="button" aria-label="${escapeHtml(m.name)}" data-action="select-neighbor" data-marker="${escapeHtml(m.id)}">
           <circle cx="${m.x}" cy="${m.y}" r="18" fill="transparent"/>
+          ${isSelected ? `<circle cx="${m.x}" cy="${m.y}" r="15" fill="none" stroke="#64f4df" stroke-width="1.8"/>` : ''}
           <polygon class="node-core" points="${m.x},${m.y - 9} ${m.x + 8},${m.y} ${m.x},${m.y + 9} ${m.x - 8},${m.y}" fill="#2b1b54" stroke="${isSelected ? '#64f4df' : '#b78cff'}" stroke-width="${isSelected ? 2.2 : 1.6}" style="color:#b78cff"/>
           <text class="node-label" x="${m.x}" y="${m.y + 20}" text-anchor="middle" style="fill:#dec8ff">${escapeHtml(m.name)}</text>
           <text class="node-sublabel num" x="${m.x}" y="${m.y + 30}" text-anchor="middle">S${m.targetDepth} · ${m.distanceLy} LY</text>

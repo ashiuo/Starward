@@ -257,6 +257,11 @@ h3 {
   gap: 10px;
 }
 
+.hud-loc-btn.in-transit {
+  border-color: rgba(100, 244, 223, 0.56);
+  background: rgba(12, 34, 58, 0.9);
+}
+
 .hud-stat,
 .hud-stat-btn {
   display: inline-flex;
@@ -268,6 +273,16 @@ h3 {
   background: rgba(10, 22, 44, 0.72);
   border: 1px solid rgba(112, 168, 232, 0.18);
   box-shadow: none;
+}
+
+.hud-stat-btn.warn {
+  border-color: rgba(255, 180, 105, 0.56);
+  background: rgba(46, 28, 12, 0.78);
+}
+
+.hud-stat-btn.danger {
+  border-color: rgba(255, 122, 122, 0.7);
+  background: rgba(62, 15, 26, 0.84);
 }
 
 .hud-stat-label {
@@ -460,6 +475,18 @@ h3 {
 
 .map-flight-chip.fleet {
   border-color: rgba(100, 244, 223, 0.42);
+}
+
+.heat-legend-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: var(--radius-sm);
+  background: rgba(7, 15, 34, 0.9);
+  border: 1px solid var(--line);
+  font-size: 0.72rem;
+  color: var(--dim);
+  pointer-events: none;
 }
 
 .map-action-strip {
@@ -987,7 +1014,8 @@ button:disabled {
 }
 
 .flagship-sprite {
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: pointer;
   will-change: transform;
 }
 
@@ -1766,7 +1794,12 @@ button:disabled {
 
 @media (max-width: 860px) {
   .hud-clock-btn {
-    display: none;
+    max-width: 112px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 2px 6px;
+    font-size: 0.7rem;
   }
   .hud-loc-sub {
     max-width: 88px;
