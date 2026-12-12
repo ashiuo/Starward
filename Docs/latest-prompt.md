@@ -1,658 +1,230 @@
-# Starward — Commerce & Economy Design
+# STARWARD — PHASE B: ECONOMIC DATA MODEL & SAVE COMPATIBILITY
 
-**Status:** Initial architecture specification  
-**Project:** Starward  
-**Implementation:** Vanilla TypeScript + Vite  
-**Core principle:** Every resource has an origin, every product has a production process, every market has a physical location, and every important economic location persists.
+You are working on Starward, an existing Vanilla TypeScript + Vite space exploration and management game.
 
----
+Read these documents first:
 
-## 1. Vision
+- `Docs/latest-prompt.md` — Commerce & Economy Design.
+- `Docs/phase-a-economy-audit.md` — Existing Economy Audit.
 
-Starward's universe should contain an interconnected economy.
+Your task is to transform the audit and design into a concrete, implementation-ready technical architecture.
 
-Planets provide natural resources and biological opportunities. Extraction facilities exploit those resources. Industrial stations transform raw materials into intermediate and finished goods. Settlements and facilities consume goods. Markets connect producers and consumers. Factions own and operate economic infrastructure. The player participates through exploration, mining, transportation, manufacturing, construction, and trade.
+## IMPORTANT: DESIGN ONLY
 
-The economy must create meaningful gameplay rather than merely provide menus for buying and selling.
+Do not implement production, mining, trading, market simulation, new UI, or gameplay behavior.
 
-The player should be able to discover an economically valuable planet, establish extraction operations, transport materials, supply factories, exploit shortages, build infrastructure, and eventually operate an economic network.
+Do not modify existing TypeScript source files.
 
-## 2. Fundamental principles
+Do not change the save schema version.
 
-1. Goods must have a source.
-2. Production requires appropriate inputs, facilities, energy, and capacity.
-3. Natural resources do not automatically become commercial inventory.
-4. A planet's resources and environment determine what can potentially be produced there.
-5. Stations specialize in activities supported by their facilities and supply chains.
-6. Every market belongs to a specific location.
-7. Trading requires actual goods, available cargo capacity, credits, and valid market access.
-8. Factions own and operate persistent locations.
-9. Production, consumption, imports, exports, and player transactions change local inventories.
-10. Economic state must persist when the player leaves a system.
-11. The player must be able to influence local economies.
-12. No unlimited or unexplained credit, cargo, material, or Research Data generation.
+Your task is to design the data structures, relationships, persistence strategy, and migration plan before implementation begins.
 
-## 3. Economic resource categories
+## 1. Preserve the existing architecture
 
-### 3.1 Natural resources
+- Keep Vanilla TypeScript + Vite + existing DOM/SVG architecture.
+- Do not migrate to React or another framework.
+- Do not replace existing systems wholesale.
+- Reuse existing goods, inventory, market, procedural generation, and save systems where appropriate.
+- Do not create a second parallel economy.
+- Preserve existing identifiers wherever possible.
+- Maintain save compatibility.
+- No orbital mechanics. Planets and moons remain at fixed positions.
 
-Resources occurring naturally at planets, moons, asteroids, and other suitable locations.
+## 2. Design the goods catalogue
 
-Examples include:
-- Iron ore
-- Copper ore
-- Rare minerals
-- Crystalline deposits
-- Water ice
-- Organic compounds
-- Atmospheric gases
-- Biological resources
+Audit all 11 existing goods and map each existing ID into a coherent taxonomy:
 
-The actual resource catalogue must be reconciled with Starward's existing goods and deposit definitions before implementation.
+- Raw natural resources.
+- Intermediate materials.
+- Finished goods.
+- Consumables.
+- Components and equipment.
+- Special non-cargo resources.
 
-Natural deposits have properties such as:
-- Resource type
-- Estimated quantity
-- Concentration or quality
-- Extraction difficulty
-- Extraction rate
-- Discovery status
-- Depletion state
+Explain how existing goods such as `ferronium`, `rarium`, `aetherium`, `sparklight`, `plants`, `vitamins`, and `medicines` fit into the new taxonomy.
 
-A deposit is not an inventory. It represents a source from which infrastructure or an appropriate activity can extract materials.
+Identify only the additional goods genuinely needed for the first production chains.
 
-### 3.2 Intermediate materials
+For every proposed good, document:
 
-Materials produced by processing raw resources.
+- Stable ID.
+- Classification.
+- Physical cargo status.
+- Cargo weight.
+- Purpose.
+- Production source or recipe.
 
-Examples:
-- Refined metals
-- Alloys
-- Industrial chemicals
-- Processed biological compounds
-- Electronic substrates
-- Construction materials
+Research Data, Dark Matter, and Credits must remain separate from physical cargo.
 
-### 3.3 Finished goods
+Do not rename or delete existing IDs casually.
 
-Products ready for consumption, sale, construction, or further use.
+## 3. Design natural resource deposits
 
-Examples:
-- Food
-- Medical supplies
-- Electronics
-- Machinery
-- Ship components
-- Industrial equipment
-- Pharmaceuticals
+Planets, moons, and asteroids need persistent natural resource deposits.
 
-### 3.4 Energy and operational inputs
+Define a model supporting:
 
-Energy and other operational requirements used by extraction and production facilities.
+- Stable deposit identity.
+- Resource type.
+- Remaining quantity.
+- Quality or concentration.
+- Extraction difficulty.
+- Extraction rate.
+- Discovery and survey state.
+- Depletion.
+- Suitable extraction capabilities.
 
-Energy must be accounted for in production. A facility without sufficient power cannot operate at full capacity.
+Distinguish clearly between:
 
-### 3.5 Research Data
+1. A planet having geological potential.
+2. A deposit being discovered.
+3. An extraction facility operating.
+4. Physical material being produced.
+5. Material entering an inventory.
 
-Research Data remains a distinct scientific resource.
+A deposit is not cargo and is not market stock.
 
-It is not ordinary physical cargo and must not be treated as a normal commodity. Exploration, scientific activities, and research systems provide its legitimate sources and uses.
+Use deterministic procedural generation based on stable system and celestial-body identifiers. Re-entering a system must not regenerate its deposits.
 
-Any future commercial scientific services must be designed separately from ordinary physical trading.
+Not every planet should have every resource.
 
-### 3.6 Credits
+## 4. Design facilities and infrastructure
 
-Credits are the economy's medium of exchange.
+Create a reusable facility model that can eventually support:
 
-Credits move between the player and economic entities through actual transactions. They must not be generated simply because a player activates a trade or fleet order.
+- Mines.
+- Water extractors.
+- Atmospheric harvesters.
+- Farms.
+- Refineries.
+- Alloy foundries.
+- Chemical plants.
+- Electronics factories.
+- Pharmaceutical facilities.
+- Component manufacturers.
+- Shipyards.
+- Research facilities.
+- Storage facilities.
 
----
+A facility should support appropriate properties such as:
 
-## 4. Planetary resources and production
+- Stable identity.
+- Facility type.
+- Level or capacity.
+- Operational state.
+- Required capabilities.
+- Energy demand.
+- Construction or upgrade state.
+- Ownership or operator.
+- Production configuration.
 
-Every generated celestial body may have characteristics that influence its economic potential.
+Do not force every facility to use every field.
 
-Examples:
-- Geological composition
-- Mineral deposits
-- Surface conditions
-- Water availability
-- Atmospheric composition
-- Biological potential
-- Environmental suitability
+Most importantly, distinguish a station's specialization label from the facilities it actually owns. A station being called an industrial station must not automatically manufacture goods.
 
-These characteristics determine what activities are possible.
+## 5. Design recipes and production jobs
 
-### 4.1 Resource availability versus exploitation
+Define data-driven production recipes.
 
-A planet containing iron does not automatically produce iron ore.
+A recipe should describe:
 
-Production requires suitable infrastructure or an explicitly supported extraction activity.
+- Required inputs and quantities.
+- Outputs and quantities.
+- Required facility.
+- Energy requirements.
+- Cycle duration.
+- Production capacity.
+- Optional by-products.
 
-For example:
+Design persistent production jobs or queues.
 
-Iron deposit → Mining facility → Iron ore inventory.
+Document how production handles:
 
-Likewise:
+- Missing inputs.
+- Insufficient energy.
+- Full output storage.
+- Disabled facilities.
+- Depleted deposits.
+- Interrupted production.
+- Saving and reloading during a production cycle.
 
-Suitable agricultural environment → Agricultural infrastructure → Food inventory.
+Inputs must not be consumed twice, and outputs must not be generated twice after loading a save.
 
-A resource can exist without being discovered, exploited, or commercially available.
+Production must never create goods without the required inputs.
 
-### 4.2 Discovery progression
+## 6. Design economic locations and ownership
 
-Keep separate states for:
-- Celestial body discovered.
-- Body surveyed.
-- Resource deposits identified.
-- Commercial infrastructure identified.
-- Market access established.
+Define the relationships between:
 
-Discovering a planet must not reveal all its economic information.
+- Celestial body or POI.
+- Station or settlement.
+- Owner.
+- Operator.
+- Facilities.
+- Inventories.
+- Market.
+- Access policy.
 
-Surveying reveals scientific information. Commercial infrastructure and market access are separate matters.
+A location can exist without a market.
 
-### 4.3 Planetary infrastructure
+A station can have facilities without being a commercial trading hub.
 
-Possible infrastructure categories:
-- Mining operations
-- Water extraction
-- Atmospheric harvesting
-- Agriculture
-- Biological cultivation
-- Research facilities
-- Industrial settlements
-- Storage facilities
-- Commercial ports
+Clarify the current contradiction in which the anchor station has faction identity while also being marked claimed.
 
-Infrastructure must have construction costs, operational requirements, output capacity, and persistence.
+Distinguish:
 
-Not every planet needs infrastructure. Many locations should remain undeveloped.
+- Faction ownership.
+- Independent ownership.
+- Corporation ownership.
+- Player ownership.
+- Player storage rights.
+- Claim or lease rights.
+- Market access.
 
----
+Do not use one `claimed` boolean to represent all these concepts.
 
-## 5. Industrial stations and production
+Keep faction diplomacy manageable. We need ownership and meaningful access rules first, not a massive political simulation.
 
-Stations are economic entities with defined facilities.
+## 7. Design the inventory relationships
 
-Possible facilities:
-- Ore refineries
-- Alloy foundries
-- Chemical plants
-- Electronics factories
-- Pharmaceutical plants
-- Food processors
-- Component manufacturers
-- Shipyards
-- Research laboratories
-- Storage and distribution facilities
+Map the proposed model onto the existing logistics abstraction.
 
-A station's specialization should emerge from its facilities, resources, faction identity, and economic role.
+Account for:
 
-### 5.1 Production recipes
+- Ship cargo.
+- Station storage.
+- Outpost storage.
+- Market stock.
+- Facility input storage.
+- Facility output storage.
+- Fleet inventory, if genuinely needed.
 
-Every production process is defined by a recipe.
+Explain whether facility buffers are separate inventories or reserved quantities in a shared location inventory.
 
-A recipe contains:
-- Required inputs and quantities
-- Produced outputs and quantities
-- Production duration
-- Energy requirements
-- Facility requirements
-- Production capacity
-- Optional by-products
+Prevent the same physical goods from being counted simultaneously in a market, warehouse, and facility buffer.
 
-Illustrative example:
+Respect cargo capacity, reservations, and access permissions.
 
-**Iron refinery**
-- Input: Iron ore
-- Input: Energy
-- Output: Refined iron
+Address the existing bug that allows warehouse transfers at unclaimed NPC stations.
 
-**Alloy foundry**
-- Input: Refined iron
-- Input: Rare minerals
-- Input: Energy
-- Output: Advanced alloys
+## 8. Save compatibility and migration
 
-**Electronics factory**
-- Input: Refined metals
-- Input: Rare minerals
-- Input: Energy
-- Output: Electronics
+This is one of the most important parts of the assignment.
 
-**Pharmaceutical plant**
-- Input: Organic compounds
-- Input: Industrial chemicals
-- Input: Energy
-- Output: Pharmaceuticals
+Inspect the actual schema v3 structures:
 
-Exact quantities, production durations, and balancing values are deferred until the existing goods catalogue has been audited.
+- `PoiDelta`.
+- `NodeDelta`.
+- `SectorDelta`.
+- `CompactSavePayload`.
+- `dehydrateSector`.
+- `hydrateSector`.
+- `dehydrateState`.
+- `hydrateState`.
 
-### 5.2 Production rules
+For every new mutable field, document:
 
-A production facility:
-1. Checks whether it has the required facility.
-2. Checks input inventory.
-3. Checks available energy.
-4. Checks remaining production capacity.
-5. Consumes inputs when production begins or according to a defined production cycle.
-6. Produces outputs when the cycle completes.
-7. Adds outputs to local inventory, subject to storage capacity.
-
-Production must never create outputs without consuming the appropriate inputs.
-
-If an input is unavailable, production stops or slows according to its operating rules.
-
-If storage is full, production must stop, pause, or handle output according to an explicit overflow policy. It must not silently discard valuable goods.
-
----
-
-## 6. Consumption and demand
-
-Locations consume resources for different reasons.
-
-Examples:
-- Settlements consume food, water, and medical supplies.
-- Industrial stations consume energy, metals, and chemicals.
-- Shipyards consume components and construction materials.
-- Research facilities consume specialized equipment and materials.
-
-Consumption influences inventories and prices.
-
-Demand should be associated with the location's population, facilities, production recipes, and economic role.
-
-A shortage should have consequences:
-- Reduced inventory
-- Higher purchase prices
-- Increased demand
-- Reduced production where inputs are missing
-- Potentially reduced services or operational capacity
-
-Consumption must be bounded and explainable. Background simulation must not destroy inventories arbitrarily.
-
----
-
-## 7. Markets and trade
-
-### 7.1 Local markets
-
-Every market belongs to a location.
-
-There is no universal market accessible from anywhere.
-
-Potential trading locations:
-- Commercial stations
-- Trading hubs
-- Industrial stations with commercial facilities
-- Planetary settlements with ports or markets
-- Player-owned facilities with appropriate commercial infrastructure
-
-An empty planet or an undiscovered location does not provide a market.
-
-### 7.2 Access requirements
-
-Market access depends on:
-- Location discovery
-- Required commercial information being available
-- Actual commercial infrastructure
-- Physical presence where required
-- Docking or landing requirements
-- Faction permissions
-- Any applicable hostility or embargo restrictions
-
-The engine must enforce access rules. Hiding a market interface is not sufficient.
-
-### 7.3 Buying
-
-A purchase requires:
-- Accessible market
-- Available stock
-- Sufficient credits
-- Sufficient cargo capacity
-- Valid quantity
-
-A successful transaction:
-- Deducts credits.
-- Removes goods from local inventory.
-- Adds goods to player cargo.
-- Records the transaction.
-
-All changes must be atomic.
-
-### 7.4 Selling
-
-A sale requires:
-- Accessible market
-- Goods in player cargo
-- Buyer willing and able to purchase
-- Available storage capacity where applicable
-- Valid price and quantity
-
-A successful transaction:
-- Removes goods from player cargo.
-- Adds goods to local inventory.
-- Transfers credits to the player.
-- Records the transaction.
-
-### 7.5 Prices
-
-Prices should be influenced by:
-- Current local inventory
-- Demand
-- Production
-- Consumption
-- Import and export activity
-- Scarcity
-- Faction policies and tariffs where applicable
-
-Prices should not be random on every visit.
-
-A market should retain its economic state and price behavior between visits.
-
-### 7.6 Market stock
-
-Market stock comes from:
-- Local production
-- Imports
-- Player sales
-- Other explicitly simulated economic activity
-
-It decreases through:
-- Player purchases
-- Local consumption
-- Exports
-- Industrial input consumption
-
-No unlimited inventory.
-
----
-
-## 8. Factions and economic ownership
-
-Every significant generated station or settlement should have an owner.
-
-Ownership may belong to:
-- A faction
-- An independent organization
-- A corporation
-- A player-controlled entity
-
-A location should retain:
-- Persistent identity
-- Owner
-- Specialization
-- Facilities
-- Production and consumption rules
-- Market inventory
-- Access policy
-- Economic state
-- Security characteristics
-
-### 8.1 Faction economic identity
-
-Factions should have economic specializations.
-
-Illustrative directions:
-- Frontier League: civilian settlements, agriculture, medicine, infrastructure.
-- Industrial organizations: mining, refining, machinery, shipbuilding.
-- Research organizations: scientific equipment, advanced materials, research services.
-- Independent traders: distribution, logistics, commercial hubs.
-
-These are design examples, not finalized faction assignments.
-
-### 8.2 Ownership and access
-
-Faction ownership can influence:
-- Trading permissions
-- Tariffs
-- Prices
-- Services
-- Contracts
-- Security
-- Hostility restrictions
-
-Diplomacy should begin with a manageable set of explicit relationship and access rules, not a complicated political simulation.
-
-### 8.3 Economic networks
-
-A faction may own multiple locations connected through supply chains.
-
-For example:
-- A mining colony extracts ore.
-- An industrial station refines it.
-- A manufacturing station creates components.
-- A shipyard consumes components to construct ships.
-
-Locations should be interdependent rather than universally self-sufficient.
-
----
-
-## 9. Persistent procedural generation
-
-Procedural generation must create persistent economic identities.
-
-When a system is generated for the first time, its important economic locations should receive stable identifiers and generated characteristics.
-
-Generation should establish:
-- Location identity and coordinates
-- Owner faction or organization
-- Natural resource potential
-- Facilities
-- Specialization
-- Production recipes
-- Consumption requirements
-- Storage capacity
-- Market availability
-- Access policy
-- Initial economic conditions
-
-Use deterministic generation based on stable system and location identifiers.
-
-Re-entering a system must not regenerate its stations, ownership, resource deposits, or economic identity.
-
-Economic state must persist:
-- Inventories
-- Production progress
-- Consumption
-- Prices or the inputs needed to derive them
-- Ownership
-- Player transactions
-- Infrastructure condition
-
-The implementation must remain compatible with existing save files. Any necessary schema changes require an explicit migration plan.
-
----
-
-## 10. Simulation and performance
-
-The economy should advance through controlled simulation updates.
-
-Not every factory needs a continuously running real-time process.
-
-A practical model can calculate production and consumption using elapsed simulation cycles, while retaining enough state to produce consistent results.
-
-Requirements:
-- Respect the game's pause and simulation-speed rules.
-- Avoid duplicate production updates.
-- Prevent offline or elapsed-time calculations from generating unlimited wealth.
-- Use deterministic calculations where possible.
-- Bound resource consumption and production.
-- Keep background simulation efficient across discovered locations.
-- Preserve economic consistency when the player returns to a system.
-
-The economic simulation should not introduce another competing clock.
-
----
-
-## 11. Logistics and the player
-
-The player's ship is part of the economy.
-
-Cargo is physical inventory with capacity constraints.
-
-The player should eventually be able to:
-- Buy and sell goods.
-- Transport goods between locations.
-- Mine and extract resources.
-- Store goods at owned or authorized facilities.
-- Transfer cargo between ships and facilities.
-- Supply production facilities.
-- Establish mining and agricultural operations.
-- Build and operate factories.
-- Develop commercial infrastructure.
-- Create trade routes and logistics networks.
-
-Remote trading, remote mining, remote docking, and remote storage access must not be allowed unless a specific implemented service supports them.
-
-NPC logistics can be abstracted initially, but their economic effects must be consistent with the quantities and rules of the simulation.
-
----
-
-## 12. Economic integrity and anti-exploit rules
-
-The following are non-negotiable:
-
-- No credits generated by fictitious fleet orders.
-- No goods sold that were never held in cargo.
-- No purchases exceeding local market stock.
-- No production without inputs.
-- No unlimited surveys producing repeat Research Data.
-- No markets exposed solely because a planet was discovered.
-- No remote access to facilities without a valid rule.
-- No duplicate transactions.
-- No inventory regeneration on system re-entry.
-- No silent destruction of goods due to capacity or simulation updates.
-
-Transactions and production updates must be validated by the authoritative game engine, not just the UI.
-
----
-
-## 13. Implementation roadmap
-
-### Phase A — Existing economy audit
-
-Inventory existing:
-- Goods and resource definitions
-- Planet deposits
-- Production systems
-- Station types and facilities
-- Market and price calculations
-- Cargo and storage
-- Faction definitions
-- Save structures
-- Fleet economic activity
-
-Identify reusable systems and gaps. Do not rewrite anything during this audit.
-
-### Phase B — Economic data foundation
-
-Define consistent representations for:
-- Goods
-- Resource deposits
-- Facilities
-- Production recipes
-- Economic locations
-- Inventories
-- Market access
-- Ownership
-- Production state
-
-Preserve compatibility with existing save data.
-
-### Phase C — Production simulation
-
-Implement:
-- Resource extraction
-- Industrial recipes
-- Input consumption
-- Output creation
-- Capacity and energy checks
-- Local inventory persistence
-
-### Phase D — Real commerce
-
-Implement:
-- Market access validation
-- Buying
-- Selling
-- Cargo transfers
-- Local stock changes
-- Credit transfers
-- Price calculation
-- Transaction records
-
-### Phase E — Faction economies
-
-Implement:
-- Persistent ownership
-- Specialization
-- Faction permissions
-- Tariffs and access policies
-- Connected production networks
-
-### Phase F — Player industry
-
-Expand into:
-- Player-owned mines
-- Planetary operations
-- Factories
-- Storage
-- Commercial infrastructure
-- Shipyards
-- Logistics networks
-
-Do not implement all phases in a single task.
-
----
-
-## 14. Acceptance criteria
-
-The economic foundation is not complete until these scenarios work:
-
-1. A planet contains a resource deposit but produces nothing without extraction infrastructure.
-2. A suitable extraction facility consumes its operational inputs and creates physical resources.
-3. A refinery consumes those resources and produces refined materials.
-4. A factory consumes refined materials and produces finished goods.
-5. Missing inputs prevent production.
-6. Energy shortages affect production.
-7. Production outputs enter persistent local inventory.
-8. A market cannot sell more than its available stock.
-9. A player purchase changes both market inventory and ship cargo.
-10. A player sale changes both ship cargo and market inventory.
-11. Credits change correctly in both transactions.
-12. A location retains its owner and economic state after leaving and returning.
-13. Faction ownership and permissions affect market access.
-14. A newly discovered planet does not automatically expose commercial information.
-15. Existing saves load without losing established locations or player inventory.
-16. Economic updates do not create money or materials without a defined source.
-
----
-
-## 15. Design decisions still requiring detailed balancing
-
-The architecture is established, but the following values and content must be determined through the existing game audit:
-
-- Complete goods catalogue and classifications.
-- Actual planetary resource distributions.
-- Production recipe quantities and durations.
-- Facility construction and operating costs.
-- Energy consumption and production.
-- Storage capacities.
-- Population and industrial demand.
-- Market pricing formulas.
-- Faction specializations and ownership distribution.
-- NPC logistics abstraction.
-- Economic simulation frequency.
-
-These should not be invented independently by implementation agents. They must be documented and tested against the existing gameplay systems.
-
----
-
-## Final design principle
-
-Starward is not a collection of independent markets.
-
-It is a persistent economic universe where natural resources, extraction, industry, consumption, logistics, factions, and player activity form interconnected systems.
-
-Every resource has an origin. Every product has a production process. Every market has a location. Every transaction changes the world.
+- Its authoritative owner.
+- Where it is saved.
+- How it is restored.
+- Whether
