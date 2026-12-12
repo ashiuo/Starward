@@ -1,486 +1,238 @@
-STARWARD — CORE EXPERIENCE CORRECTION
+STARWARD — STAGE 0: COMPLETE BASELINE AUDIT
 
-Map Priority, Interface Simplification, Ship Movement, Touch Interaction & Starting Economy
+You are working on Starward, an existing TypeScript/Vite space exploration and management game.
 
-OBJECTIVE
+Before doing anything, read:
 
-The current interface still feels cramped, exposes too many options, contains nonfunctional or premature features, and does not yet deliver a convincing sense of space exploration.
+"Docs/experience-recovery-plan.md"
 
-This task is about correcting the existing experience, not adding more features.
+This document establishes the product vision, design principles, known problems, recovery roadmap and implementation rules. Treat it as the authoritative product direction.
 
-The priorities are:
+YOUR ASSIGNMENT
 
-1. Eliminate nonfunctional and misleading options.
-2. Make the map the dominant part of the game.
-3. Make ship movement visually continuous and believable.
-4. Fix long-press interactions on the map.
-5. Simplify the interface and information displayed.
-6. Start the player with zero resources and zero credits.
-7. Provide a reliable game reset option.
+Perform Stage 0: a comprehensive audit of the existing game.
 
-Do not add new gameplay systems during this task.
+You are NOT being asked to implement features, redesign the interface, refactor code or fix bugs yet.
 
----
+Your responsibility is to understand what currently exists, how it works, how the systems connect, and where the actual problems are.
 
-1. STRICT FUNCTIONALITY AUDIT
+The goal is to give us a reliable picture of the game before making further development decisions.
 
-This is the highest priority.
+1. Complete screen and navigation inventory
 
-Inspect every visible button, menu item, action, tab, and interaction.
+Inspect the entire UI implementation.
 
-Classify each one:
+Identify:
 
-- WORKING: Fully functional and appropriate for the current stage of the game.
-- INCOMPLETE: Partially implemented or dependent on unfinished systems.
-- BROKEN: Does not perform its advertised action.
-- UNNECESSARY: Provides information or functionality that is not currently useful.
+- Every screen, panel, popup, modal and menu.
+- Every navigation entry and submenu.
+- Every visible button, tab, toggle, filter and interactive element.
+- What each element is supposed to do.
+- Whether it actually performs that action.
+- Whether multiple screens or controls duplicate the same functionality.
+- Whether any controls are misleading, inaccessible, incomplete or unnecessary.
 
-Apply these rules:
+Do not merely list filenames. Describe the actual player-facing experience.
 
-- Keep working and relevant functionality.
-- Fix broken functionality when it is part of the core experience.
-- Hide incomplete functionality until it is ready.
-- Remove unnecessary options from the current interface.
-- Never present a placeholder as a completed feature.
-- Never display buttons that do nothing.
-- Never simulate successful actions without actually performing them.
+2. Action-to-engine mapping
 
-Do not delete underlying systems simply because their interfaces are being hidden.
+For every important player action, trace its implementation.
 
-Keep the existing architecture and data structures wherever possible.
+Follow the chain:
 
-Produce a list of removed, hidden, corrected, and retained options.
+Player interaction → UI handler → engine function → state mutation → resulting UI feedback.
 
-2. MAP MUST DOMINATE THE SCREEN
+Investigate:
 
-The map must be the main experience.
+- Sector navigation and warp travel.
+- Local movement and planetary interactions.
+- Station approach and docking.
+- Planetary surveys and probes.
+- Scanning and discoveries.
+- Mining and resource collection.
+- Cargo transfers.
+- Trading and refining.
+- Research.
+- Ship engineering and power distribution.
+- Crew management.
+- Ship upgrades and repairs.
+- Stations and outposts.
+- Fleet operations.
+- Missions, contracts and factions.
+- Save and reset functionality.
 
-Currently, the interface still feels cramped toward the top.
+Identify actions that appear functional in the UI but have no meaningful underlying implementation.
 
-Correct the layout hierarchy rather than simply moving existing elements around.
+3. System maturity assessment
 
-Requirements:
+Create an inventory of the major gameplay systems.
 
-- The map occupies the full available landscape viewport.
-- No permanent panel should reduce the map's available area.
-- HUD elements must overlay the map.
-- Contextual panels should slide over the map when opened.
-- The map should remain visible behind contextual interfaces wherever practical.
-- Eliminate unnecessary permanent controls.
-- Respect Android browser viewport dimensions and safe areas.
-- Check "100dvh", "100vw", parent sizing, flex/grid constraints, overflow, and positioning.
-- Prevent interface elements from covering important map content.
+Classify each as:
 
-The player should immediately see the space environment when opening the game.
+- FUNCTIONAL: works as an actual gameplay system.
+- PARTIAL: implemented but missing important behavior.
+- BROKEN: implementation exists but produces incorrect behavior.
+- PLACEHOLDER: mostly presentation or nonfunctional controls.
+- UNVERIFIED: insufficient evidence to establish its actual behavior.
 
-HUD
+For each system, explain:
 
-Keep only essential information visible:
+- What currently exists.
+- What the player can actually do.
+- What is missing.
+- What other systems it depends on.
+- Relevant source files and functions.
 
-- Ship identity and essential condition.
-- Available credits.
-- Essential resources or cargo indicators.
-- Current location or navigation context.
-- Important warnings.
+Do not classify something as functional merely because a data structure or UI button exists.
 
-Move secondary telemetry into contextual panels.
+4. Simulation and world investigation
 
-Do not turn the HUD into a dashboard.
+Investigate the underlying world simulation.
 
-3. SIMPLIFY NAVIGATION
+In particular:
 
-Review the entire navigation structure.
+- Do planets and moons actually move along simulated orbits?
+- Do asteroid fields move, rotate visually, or remain stationary?
+- Are positions calculated from orbital parameters?
+- Does time acceleration affect world movement?
+- Are moving objects persistent across saves?
+- Do moving objects affect gameplay or only presentation?
+- How are ships positioned relative to planets and stations?
 
-Classify all options into four groups:
+Distinguish actual simulation from CSS animations and decorative effects.
 
-CORE
+5. Economy and resource audit
 
-- Essential gameplay actions.
-- Frequently used navigation.
-- Important ship and exploration functions.
+Trace every source and sink of:
 
-CONTEXTUAL
+- Credits.
+- Research Data.
+- Physical materials.
+- Minerals.
+- Other consumable resources.
 
-- Actions that appear only when relevant.
-- Station services when docked.
-- Planetary interactions when exploring.
-- Cargo operations when appropriate.
-- Navigation actions when selecting a destination.
+Investigate whether every credit reward corresponds to a legitimate transaction, contract or other explainable economic activity.
 
-ADVANCED
+Identify:
 
-- Detailed information and management tools.
-- Available only when the player needs them or the relevant system is unlocked.
+- Free or passive generation.
+- Repeated reward exploits.
+- Resource duplication.
+- Missing costs.
+- Activities that consume resources without meaningful results.
+- Activities that grant rewards without performing the corresponding action.
 
-INACTIVE
+Pay particular attention to fleet operations, surveying, mining, refining and trading.
 
-- Unimplemented, broken, or unavailable functionality.
-- Remove these from the current interface.
+6. Dependency map
 
-The primary navigation should remain compact and understandable.
+Explain how the major gameplay systems depend on one another.
 
-Avoid several menus exposing the same actions.
+For example:
 
-Only one primary interface layer should be active at a time.
+Exploration → discoveries → research → equipment and construction opportunities.
 
-Maintain consistent back, close, and browser navigation behavior.
+Mining → physical materials → refining → manufacturing → upgrades and infrastructure.
 
-4. SHIP MOVEMENT — NO MORE TELEPORTATION
+Trading → cargo → transportation → market supply and demand → credits.
 
-The ship icon currently jumps directly to its next destination.
+Crew → skills → ship capabilities → expedition outcomes.
 
-This must be corrected.
+Show where these relationships already exist and where they are missing.
 
-The ship should visibly travel through space.
+A Mermaid dependency diagram is welcome.
 
-Required behavior
+7. Technical and architectural assessment
 
-- Ship movement must be continuous.
-- The ship should travel from its current position toward its destination.
-- Its displayed position should update smoothly over time.
-- The ship should orient itself toward its direction of travel.
-- Turning should be visually smooth.
-- Arrival should not look like an instantaneous position change.
-- Movement should reflect the actual travel duration and speed used by the simulation.
-- If the ship changes destination, the visual movement should adapt appropriately.
-- If travel is interrupted, the displayed position must remain consistent with the simulation.
+Inspect:
 
-Technical requirements
+- Current project architecture.
+- State management.
+- Save/load behavior.
+- Schema and migration strategy.
+- Event and activity processing.
+- UI rendering approach.
+- Simulation timing.
+- Automated tests.
+- Mobile and landscape behavior.
+- Touch interaction handling.
 
-Separate the simulation position from the visual presentation position.
+Identify technical risks that could make future improvements difficult.
 
-The simulation remains authoritative.
+Do not recommend replacing the architecture simply because another approach exists.
 
-The visual layer should interpolate between positions using an appropriate animation technique, such as "requestAnimationFrame" or an equivalent existing rendering mechanism.
+Preserving working systems and existing save compatibility is important.
 
-Requirements:
+8. Prioritized findings
 
-- Do not make visual animation responsible for game progression.
-- Do not alter actual travel calculations just to create an animation.
-- Do not let the visual ship drift away from its authoritative simulation position.
-- Avoid animation restarting from the beginning every time the UI renders.
-- Ensure movement remains smooth at different frame rates.
-- Respect reduced-motion settings.
-- Preserve correct position and travel state when saving and loading.
+Produce a prioritized list of findings.
 
-The result should feel like a ship physically travelling across a star map, not an icon being moved between coordinates.
+Use these categories:
 
-5. MAP LONG-PRESS — FIX AND VERIFY
+- CRITICAL: incorrect game state, exploits, broken essential mechanics.
+- HIGH: problems that significantly damage the core experience.
+- MEDIUM: incomplete or poorly integrated gameplay systems.
+- LOW: polish, convenience and secondary improvements.
 
-Long-pressing a point on the map currently does not work.
+For every finding include:
 
-Implement reliable touch interaction.
+1. The observed or verified problem.
+2. Evidence from the code.
+3. The affected player experience.
+4. Dependencies.
+5. Recommended direction.
+6. Whether it requires a design decision or can be addressed technically.
 
-Required behavior
+Clearly distinguish verified defects from suspected problems.
 
-A long-press should recognize the location under the user's finger and open the appropriate contextual interaction.
+9. Deliverable
 
-It should work on:
+Create:
 
-- Planets.
-- Moons.
-- Stations.
-- Discovered objects.
-- Empty map locations where contextual navigation or inspection is appropriate.
+"Docs/stage-0-baseline-audit.md"
 
-The exact available actions should depend on the selected object and its current state.
+It must contain the complete audit, not a brief summary.
 
-Gesture requirements
+Include:
 
-Distinguish between:
+- Executive summary.
+- Complete UI and navigation inventory.
+- Action-to-engine mapping.
+- Gameplay system maturity assessment.
+- Simulation findings.
+- Economy and resource findings.
+- System dependency map.
+- Architecture and save compatibility assessment.
+- Prioritized findings.
+- Recommended implementation sequence.
+- Unanswered questions requiring product-owner decisions.
 
-- Tap.
-- Long-press.
-- Map dragging.
-- Pinch-to-zoom.
-- Normal map navigation.
+Reference actual source files, functions and relevant line numbers wherever possible.
 
-Do not trigger a long-press when the user is dragging the map.
+STRICT RULES
 
-Do not accidentally select an object when the user is zooming.
+1. Do not modify application source code.
+2. Do not modify game mechanics.
+3. Do not redesign the UI.
+4. Do not add or remove features.
+5. Do not change the save schema.
+6. Do not create implementation prompts for speculative changes.
+7. Do not claim something works without tracing or testing its implementation.
+8. Do not invent missing functionality.
+9. Preserve the existing architecture.
+10. If something cannot be verified, explicitly mark it UNVERIFIED.
 
-Ensure the interaction works on Android touchscreens and does not depend on mouse-only events.
+You may run existing tests and builds for diagnostic purposes, but do not alter application code to make them pass.
 
-Use appropriate pointer or touch event handling.
+FINAL REPORT
 
-Ensure timers and event listeners are cleaned up correctly.
+When finished:
 
-Provide clear visual feedback when a long-press is recognized.
+- Create "Docs/stage-0-baseline-audit.md".
+- Update no other project files.
+- Report the files inspected.
+- Report tests and builds actually executed, including their results.
+- Identify anything you could not inspect.
+- Confirm that application source code and save schemas remain unchanged.
 
-If an object cannot currently be interacted with, show an appropriate inspection option or explanation instead of pretending an action is available.
-
-6. STARTING ECONOMY — ZERO RESOURCES
-
-The player must start with nothing.
-
-There must be no free credits or resource generation at the start of a new game.
-
-Initial state
-
-- Credits: 0.
-- All stored resources: 0.
-- All inventory quantities: 0.
-- All cargo quantities: 0.
-- No free materials.
-- No hidden starting balances.
-- No automatic credit grants.
-- No automatic resource grants.
-
-Do not initialize the player with demonstration funds or materials.
-
-Do not silently create credits through initialization, offline progression, placeholder transactions, or other unrelated systems.
-
-Credit generation is not allowed
-
-Do not implement or retain any automatic credit-generation mechanism that creates money without a legitimate gameplay transaction.
-
-Credits must only change through legitimate, explicitly implemented economic transactions.
-
-If a feature currently generates credits without a real gameplay basis, disable it.
-
-Do not invent a replacement income system for this task.
-
-Preserve legitimate economic systems that already exist, but ensure they cannot create money from nothing.
-
-Important distinction
-
-Zero starting resources does not mean destroying the world.
-
-The player can still discover locations, inspect objects, navigate, and use existing exploration systems.
-
-Only the player's initial economic and inventory balances must be zero.
-
-Review new-game initialization and migration behavior to ensure this is enforced correctly.
-
-7. GAME RESET FUNCTION
-
-Add a clearly accessible Reset Game option.
-
-It should be available from an appropriate settings or game menu without cluttering the main HUD.
-
-Reset behavior
-
-When selected:
-
-1. Display a confirmation dialog.
-2. Explain that the current game progress will be erased.
-3. Require explicit confirmation.
-4. Reset the game to its initial state.
-5. Set credits, resources, and inventory quantities to zero.
-6. Reset ship and progression state to the intended new-game starting conditions.
-7. Clear applicable exploration, discovery, and progression data.
-8. Reinitialize the game using the normal new-game initialization path.
-9. Confirm that the game has been reset.
-
-Do not delete unrelated application preferences unless required.
-
-Do not leave old inventory, credits, progression, or cached simulation state behind.
-
-Avoid creating a second, inconsistent initialization mechanism. Reuse the existing save and new-game architecture where possible.
-
-Make the reset safe against accidental activation.
-
-8. REDUCE INFORMATION OVERLOAD
-
-Review every panel and remove information that the player does not need yet.
-
-Use progressive disclosure.
-
-Ask:
-
-Does the player need this information to make a decision right now?
-
-If not:
-
-- Hide it by default.
-- Move it into a secondary details section.
-- Remove it from the current interface if it has no practical purpose.
-
-Examples:
-
-Ship
-
-- Show condition and essential systems first.
-- Move detailed power statistics into advanced information.
-- Do not overwhelm the player with technical telemetry.
-
-Cargo
-
-- Prioritize storage capacity, current resources, and available transfer actions.
-- Hide unnecessary inventory metadata.
-
-Solar system
-
-- Prioritize discoveries, destinations, and available interactions.
-- Avoid large technical information dumps.
-
-Exploration
-
-- Show the next useful action.
-- Do not expose advanced options before the relevant gameplay situation exists.
-
-Economy
-
-- Show the actual available balance.
-- Never display fabricated income or placeholder transactions.
-
-9. VISUAL AND INTERACTION DIRECTION
-
-Preserve the established Starward visual direction:
-
-- Immersive space environment.
-- Dark interface.
-- Restrained cyan and blue accents.
-- Clear typography.
-- Smooth, purposeful transitions.
-- Landscape-first mobile experience.
-- Contextual overlays.
-- Minimal permanent HUD.
-
-Avoid:
-
-- Dashboard-like layouts.
-- Excessive cards and borders.
-- Large blocks of technical text.
-- Competing menus.
-- Unnecessary permanent controls.
-- Cluttered headers.
-- Decorative animations that interfere with interaction.
-
-The interface should feel like an actual spacecraft exploration environment.
-
-10. ORIENTATION AND RESPONSIVENESS
-
-Preserve the landscape-first experience.
-
-- Landscape should be the primary supported gameplay orientation.
-- Keep the existing portrait orientation gate.
-- Use the Screen Orientation API only as a best-effort enhancement.
-- Retain a graceful fallback when the browser does not support orientation locking.
-- Do not pause simulation simply because the portrait gate is visible, unless the existing game design explicitly requires it.
-
-Verify that the interface remains usable at:
-
-- 640 × 360.
-- 800 × 360.
-- 915 × 412.
-- 1180 × 820.
-- 360 × 800.
-
-11. PROTECT THE EXISTING GAME
-
-This is a correction task, not an engine rewrite.
-
-Do not:
-
-- Replace the game architecture.
-- Rewrite the simulation.
-- Change game balance unnecessarily.
-- Introduce new gameplay systems.
-- Add mock data.
-- Change the save schema without a demonstrated technical requirement.
-- Break existing save compatibility.
-- Delete functioning gameplay systems simply to simplify the UI.
-
-Preserve existing working functionality and progression logic.
-
-If a required correction genuinely needs an architectural change, explain why before making a broad change.
-
-12. TESTING AND ACCEPTANCE CRITERIA
-
-Run the existing test suite, TypeScript checks, and production build.
-
-Add or update tests for:
-
-Interface
-
-- Map fills the available viewport.
-- HUD remains compact.
-- Contextual panels do not permanently shrink the map.
-- Hidden and inactive options cannot be activated through visible controls.
-- Navigation layers behave correctly.
-
-Ship movement
-
-- Ship visual position changes continuously during travel.
-- Ship orientation follows its direction of travel.
-- Visual movement stays synchronized with simulation state.
-- Save/load preserves correct travel state.
-- Changing destinations does not cause visual teleportation.
-
-Map interaction
-
-- Long-press works on touch input.
-- Dragging does not trigger long-press.
-- Pinch-to-zoom does not trigger long-press.
-- Object selection identifies the correct map location.
-- Event listeners and timers are cleaned up.
-
-Economy
-
-- New games start with zero credits.
-- New games start with zero resources.
-- New games start with empty inventories.
-- No automatic credit or resource grants occur.
-- Legitimate transactions update balances correctly.
-
-Reset
-
-- Reset requires confirmation.
-- Reset clears the correct game state.
-- Reset leaves the player with zero credits and resources.
-- No previous progression or cached balances survive.
-- The reset game can be saved and loaded normally.
-
-Visual verification
-
-Capture screenshots of:
-
-1. Main map with minimal HUD.
-2. Main navigation.
-3. Ship panel.
-4. Cargo panel.
-5. Solar-system contextual panel.
-6. Long-press interaction.
-7. Reset confirmation.
-8. Portrait orientation gate.
-
-Test actual touch interactions on an Android device if possible. Automated tests and CSS checks alone are not sufficient to prove that the interface works correctly on a phone.
-
-13. FINAL REPORT
-
-After implementation, update "Docs/latest-answer.md".
-
-Report:
-
-1. What was changed.
-2. Which options were removed.
-3. Which options were hidden because they are incomplete.
-4. Which broken interactions were fixed.
-5. How ship movement now works.
-6. How map long-press works.
-7. How zero-resource initialization is enforced.
-8. How game reset works.
-9. Tests, TypeScript, and build results.
-10. Screenshots and actual device-testing results.
-11. Remaining known problems.
-
-Do not claim a feature works unless it has been tested.
-
----
-
-FINAL ACCEPTANCE STANDARD
-
-When the player opens Starward:
-
-- The space map is the first thing they experience.
-- The map occupies the screen instead of competing with the interface.
-- The ship visibly travels through space.
-- Touching and holding a map location produces the correct contextual interaction.
-- Only functional and relevant options are exposed.
-- Information is presented when it is useful.
-- The player starts with zero credits and zero resources.
-- A safe reset option is available.
-- Existing working gameplay and save compatibility are preserved.
-
-Do not add more features. Make the existing experience work properly first.
+Remember: We are not trying to make the code look better. We are trying to understand the game well enough to make Starward a genuinely enjoyable game to play.
