@@ -38,12 +38,12 @@
 
 | Existing Structure / Field | File & Lines | Proposed Concept | Action | Rationale |
 | --- | --- | --- | --- | --- |
-| `SystemPoi` (`id`, `kind`, `x`, `y`, `orbitRadius`, `angleDeg`, `explored`, `installationsRevealed`) | `types.ts:149-176` | Spatial POI anchor + `deposits?: NaturalDeposit[]` + `economy?: LocationEconomyMeta` | **Extend** | Keeps fixed `(x, y)` coordinates (no orbital mechanics); stops setting `installationsRevealed: true` before survey. |
+| `SystemPoi` (`id`, `kind`, `x`, `y`, `orbitRadius`, `angleDeg`, `explored`, `installationsRevealed`) | `types.ts:149-176`, `procedural.ts:497` | Spatial POI anchor + `deposits?: NaturalDeposit[]` + `economy?: LocationEconomyMeta` (`commercialFacilityDiscovered`, `hasCommercialInfrastructure`) | **Extend** | Keeps fixed `(x, y)` coordinates (no orbital mechanics); stops setting `installationsRevealed: true` on unsurveyed new systems while preserving legacy entered saves. |
 | `StationSpecialty` (`'Mining' \| 'Refinery' \| 'Orbital' \| 'Research'`) | `types.ts:15` | Descriptive commercial/UI classification | **Keep separate** | Purely flavor/identity; never grants production without actual `FacilityInstance` objects. |
 | `HubArchetype` (`'Agrarian' \| 'Industrial' \| ...`) | `types.ts:17` | Descriptive settlement archetype | **Keep separate** | Unify `HUB_PROFILES` & `HUB_CHAINS`; actual production comes from settlement `facilities[]`. |
 | `StationMeta.claimed` | `types.ts:124` | `LocationOwnership` + `LocationAccessPolicy` (`storageRights`, `owner`, `operator`) | **Migrate** | Separates faction/player ownership from storage leasing and market discounts; fixes Helios Anchor contradiction. |
 | `StationMeta.capabilities`, `PlanetHubMeta.outpostCapabilities` | `types.ts:130, 145` | `FacilityCapability[]` derived from installed `FacilityInstance[]` | **Migrate** | Capabilities are aggregated from operational facilities rather than inferred solely from station level. |
-| `MarketState` (`produces`, `consumes`, `stock`, `lastTickAt`) | `types.ts:113-118` | `MarketState` with `allowedGoods`, `maxStockUnits`, `creditReserve`, `lastTickSimMs` | **Extend** | Replace `lastTickAt` wall-clock ms with `lastTickSimMs` (`CalendarAndSimState`); stop stocking unrelated goods everywhere. |
+| `MarketState` (`produces`, `consumes`, `stock`, `lastTickAt`) | `types.ts:113-118` | `MarketStateExtended` (`allowedGoods`, `maxStockUnits`, `creditReserve`, `maxCreditReserve`, `lastTickSimMs`) | **Extend** | Replace `lastTickAt` wall-clock ms with `lastTickSimMs` (`CalendarAndSimState`); cap buyer liquidity & stock and only create markets where commercial infrastructure exists. |
 | `FacilityCapability` (`ordinary_engineering`, `advanced_engineering`, `research_lab`, `refinery`, `outpost_fab`) | `types.ts:78-83` | Expanded capability tags + `FacilityType` (`mine` .. `storage_facility`) | **Extend** | Preserve existing 5 capability IDs for `ACTIVITY_RECIPES` while adding industrial facility types. |
 | `ActivityRecipe` / `TimedActivity` | `activities.ts:16-29`, `types.ts:377-399` | Ship/outpost build & research jobs alongside `ProductionRecipe` / `ProductionJob` | **Reuse** | Keep `TimedActivity` for one-off ship/station/outpost construction & upgrades; use `ProductionJob` for continuous/facility production lines. |
 | `PowerNetworkState` (Flagship) | `types.ts:368-375`, `power.ts` | Ship power network (unchanged) + parallel `LocationPowerState` on stations/outposts | **Keep separate** | Flagship reactor/reserve/profiles remain ship-scoped; stations/outposts track their own `LocationPowerState`. |
@@ -53,17 +53,17 @@
 
 ---
 
-## 3. Inventory & Logistics Mapping (`src/scripts/logistics.ts`, `src/scripts/state.ts`)
+## 3. Inventory & Logistics Mapping (6 Storage Scopes + 1 Commercial Pool = 7 Containers)
 
-| Inventory Scope | Current Backing Store | Proposed Backing Store & `InventoryLocationRef` | Action | Anti-Duplication & Access Rules |
-| --- | --- | --- | --- | --- |
-| Flagship Hold | `state.cargo` / `state.shipReservedCargo` (`kind: 'ship'`) | Same (`kind: 'ship'`) | **Reuse** | Capacity via `maxCargoCapacity(state)`. |
-| Station Private Storage | `poi.station.warehouse` / `reservedCargo` (`kind: 'station'`) | Same (`kind: 'station'`) | **Extend** | Fix `getLocationInventoryView` (`logistics.ts:112-136`): require `storageRights === 'owned' \| 'leased_storage'` (or legacy withdraw-only grace). |
-| Planet Outpost Storage | `poi.hub.outpostStorage` / `outpostReserved` (`kind: 'outpost'`) | Same (`kind: 'outpost'`) | **Reuse** | Expandable via `storage_facility` / `outpostCargoModules`. |
-| Facility Input Buffer | *Did not exist* | `facility.inputBuffer` (`kind: 'facility_in'`) | **Extend** | Dedicated input staging per `FacilityInstance`; zero overlap with warehouse/market. |
-| Facility Output Buffer | *Did not exist* (wrote directly to `outpostStorage`) | `facility.outputBuffer` (`kind: 'facility_out'`) | **Extend** | Holds produced items until hauled; stalls facility cleanly when full. |
-| Commercial Market Stock | `market.stock` (unbounded) | `market.stock` bounded by `maxStockUnits` & `creditReserve` | **Keep separate** | Distinct from player storage & facility buffers; never included in `getTotalHoardedQty`. |
-| Fleet Cargo Hold | `vessel.cargo` / `vessel.cargoReserved` (`kind: 'fleet'`) | Same (`kind: 'fleet'`) | **Reuse** | Must hold real goods for autonomous hauling. |
+| Container # | Inventory Scope | Current Backing Store | Proposed Backing Store & Ownership | Action | Anti-Duplication & Access Rules |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Flagship Hold | `state.cargo` / `state.shipReservedCargo` (`kind: 'ship'`) | Same (`kind: 'ship'`, **Player-owned**) | **Reuse** | Capacity via `maxCargoCapacity(state)`. |
+| 2 | Station Private Storage | `poi.station.warehouse` / `reservedCargo` (`kind: 'station'`) | Same (`kind: 'station'`, **Player-owned** cargo in leased/owned bay) | **Extend** | Fix `getLocationInventoryView` (`logistics.ts:112-136`): require `storageRights === 'owned' \| 'leased_storage'` (or legacy withdraw-only grace). |
+| 3 | Planet Outpost Storage | `poi.hub.outpostStorage` / `outpostReserved` (`kind: 'outpost'`) | Same (`kind: 'outpost'`, **Player-owned**) | **Reuse** | Expandable via `storage_facility` / `outpostCargoModules`. |
+| 4 | Facility Input Buffer | *Did not exist* | `facility.inputBuffer` (`kind: 'facility_in'`, **Facility-owned/staged**) | **Extend** | Dedicated input staging per `FacilityInstance`; zero overlap with warehouse or market. |
+| 5 | Facility Output Buffer | *Did not exist* (wrote directly to `outpostStorage`) | `facility.outputBuffer` (`kind: 'facility_out'`, **Facility-owned**) | **Extend** | Holds produced items until hauled; stalls facility cleanly when full. |
+| 6 | Fleet Cargo Hold | `vessel.cargo` / `vessel.cargoReserved` (`kind: 'fleet'`) | Same (`kind: 'fleet'`, **Player-owned**) | **Reuse** | Must hold real physical goods for autonomous hauling. |
+| 7 | Commercial Market Stock | `market.stock` (unbounded) | `market.stock` (**Commercial-entity-owned**, not an `InventoryLocationRef`) | **Keep separate** | Bounded by `maxStockUnits` & `creditReserve`; never included in `getTotalHoardedQty` or player storage capacity. |
 
 ---
 
@@ -80,6 +80,8 @@
 | `exploreCelestialBody` | `engine.ts:2860-2915` | **Migrate** | Reveal `NaturalDeposit` entries and `installationsRevealed` on first survey; remove infinite repeat `+2 Data` and `+1 cargo` farming. |
 | `claimSystemStation` | `engine.ts:1692-1723` | **Migrate** | Split into leasing storage rights at faction stations vs acquiring/building player stations (no longer flipping arbitrary faction stations for 140 CR + positive rep). |
 | `resolveFleetCycle` | `engine.ts:387-459` | **Deprecate later** | Disable/replace thin-air Credit/Data/cargo printing with physical cargo transport or bounded logistic routes in Phase E/F. |
+| `buyHubGood`, `sellHubGood`, UI market console | `engine.ts:1297-1407`, `panels.ts:459,472-476` | **Extend** | Add 7-stage market discovery, commercial infrastructure, `accessPolicy` standing/embargo, `maxStockUnits`, and finite `creditReserve` liquidity checks; hide unsurveyed planetary market UI until discovered. |
+| `rejectUnlessDockedAtStation`, `rejectUnlessLocalPoiApproach` | `engine.ts:516-575` | **Reuse** | Preserve physical docking/approach range enforcement for all station & planetary commercial actions. |
 | `outpost_process_ore` | `activities.ts:189-198, 542-551` | **Migrate** | Preserve recipe continuity (`2x stardust_ore -> 1x ferronium`), but route through `ProductionJob` / check free storage capacity before completing so output is never silently lost. |
-| `PoiDelta`, `NodeDelta`, `SectorDelta`, `CompactSavePayload` | `types.ts:236-275, 566-611` | **Extend** | Add optional additive delta fields (`depositDeltas`, `facilityDeltas`, `addedFacilities`, `ownershipOverride`, `marketLastTickSimMs`, `lastSimulatedSimMs`) without bumping `SCHEMA_VERSION = 3`. |
-| `dehydrateSector`, `hydrateSector`, `dehydrateState`, `hydrateState` | `state.ts:589-1090` | **Extend** | Emit/restore all new mutable economic deltas, run non-destructive v3 legacy migration defaults, and enforce dirty checks on every new mutable field. |
+| `PoiDelta`, `NodeDelta`, `SectorDelta`, `CompactSavePayload` | `types.ts:236-275, 566-611` | **Extend** | Add optional additive delta fields (`depositDeltas`, `facilityDeltas`, `addedFacilities`, `ownershipOverride`, `commercialFacilityDiscovered`, `marketCreditReserve`, `marketLastTickSimMs`, `lastSimulatedSimMs`) without bumping `SCHEMA_VERSION = 3`. |
+| `dehydrateSector`, `hydrateSector`, `dehydrateState`, `hydrateState` | `state.ts:589-1090` | **Extend** | Emit/restore all new mutable economic deltas, run non-destructive v3 legacy migration defaults (preserving `entered` hubs & `explored` bodies), and enforce dirty checks on every new mutable field. |

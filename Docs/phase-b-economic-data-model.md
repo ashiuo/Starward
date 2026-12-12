@@ -334,14 +334,29 @@ export interface LocationAccessPolicy {
   embargoedGoods?: GoodId[];
 }
 
+export interface MarketStateExtended {
+  marketId: string;
+  marketOwner: EconomicEntityRef; // Faction, corporation, independent merchant, or player exchange
+  produces: GoodId[];
+  consumes: GoodId[];
+  allowedGoods: GoodId[]; // Only goods backed by local infrastructure, consumption, or port trade role
+  stock: Partial<Record<GoodId, number>>;
+  maxStockUnits: number; // Physical warehouse cap of the commercial port
+  creditReserve: number; // Finite liquid Credits available to buy goods from the player
+  maxCreditReserve: number; // Deterministic ceiling for bounded tax/trade liquidity
+  lastTickSimMs: number; // Authoritative Starward Calendar timestamp (replaces wall-clock lastTickAt)
+}
+
 export interface LocationEconomyMeta {
   locationId: string; // `${nodeId}:${poiId}`
   owner: EconomicEntityRef;
   operator: EconomicEntityRef;
   accessPolicy: LocationAccessPolicy;
+  commercialFacilityDiscovered: boolean; // Must be true before UI/engine exposes market quotes or trading
+  hasCommercialInfrastructure: boolean;  // True only if station port, settlement exchange, or trade facility exists
   facilities: FacilityInstance[];
   powerBudget: LocationPowerState; // Generation Mw vs total facility demand Mw
-  market?: MarketState | null;     // Explicitly nullable: a location can exist WITHOUT a market
+  market?: MarketStateExtended | null; // Explicitly null when hasCommercialInfrastructure === false
 }
 ```
 
@@ -370,27 +385,35 @@ export interface LocationEconomyMeta {
 
 ## 7. Inventory Relationships & Anti-Duplication Rules
 
-### 7.1 Complete Inventory Map (`InventoryLocationRef`)
+### 7.1 Complete Inventory Map (6 Storage Scopes + 1 Commercial Market Pool = 7 Physical Containers)
 
-Extend `logistics.ts` `InventoryLocationRef` from 4 kinds to 6 explicitly isolated inventory scopes:
+To eliminate ambiguity, physical goods in Starward exist in **6 `InventoryLocationRef` logistics storage scopes** plus **1 separate commercial market pool (`MarketState.stock`)** — **7 strictly disjoint containers total**:
 
-1. `ship`: `state.cargo` / `state.shipReservedCargo` (Flagship hold).
-2. `station`: `poi.station.warehouse` / `poi.station.reservedCargo` (Player-accessible private storage at owned or `leased_storage` stations).
-3. `outpost`: `poi.hub.outpostStorage` / `poi.hub.outpostReserved` (Player planetary outpost storage).
-4. `facility_in`: `facility.inputBuffer` (Inputs delivered/staged for a facility's production recipes).
-5. `facility_out`: `facility.outputBuffer` (Finished outputs awaiting haulage to warehouse/ship/market).
-6. `fleet`: `vessel.cargo` / `vessel.cargoReserved` (Autonomous/escort cargo vessel holds; **must physically haul** goods rather than printing value).
-7. **Commercial Market Stock (`market.stock`)**: Held exclusively inside `MarketState` with an explicit `maxStockUnits` storage cap and `creditReserve` / settlement budget. **Never included in player warehouse totals or `getTotalHoardedQty` double-counts.**
+| # | Container / Scope | Backing Store | Ownership Semantics | Included in `logistics.ts` `InventoryLocationRef`? | Capacity & Access Rule |
+| --- | --- | --- | --- | --- | --- |
+| 1 | **`ship`** | `state.cargo` / `state.shipReservedCargo` | **Player-owned** transport hold | Yes (`kind: 'ship'`) | `maxCargoCapacity(state)`; always reachable for shipboard actions |
+| 2 | **`station`** | `poi.station.warehouse` / `reservedCargo` | **Player-owned** cargo in private leased/owned bay | Yes (`kind: 'station'`) | `getStationStorageCapacity(poi)`; requires `docked` AND (`storageRights === 'owned' \| 'leased_storage'`) |
+| 3 | **`outpost`** | `poi.hub.outpostStorage` / `outpostReserved` | **Player-owned** planetary outpost depot | Yes (`kind: 'outpost'`) | `getOutpostStorageCapacity(poi)`; requires `outpostSettled` & approach range |
+| 4 | **`facility_in`** | `facility.inputBuffer` | **Facility-owned/staged** (`facility.owner`) inputs | Yes (`kind: 'facility_in'`) | `facility.inputCapacityUnits`; accepts only inputs for facility's configured recipes; player cannot pull NPC-owned buffer stock |
+| 5 | **`facility_out`** | `facility.outputBuffer` | **Facility-owned** (`facility.owner`) finished outputs | Yes (`kind: 'facility_out'`) | `facility.outputCapacityUnits`; player can withdraw only when `facility.owner` grants operator/player retrieval rights |
+| 6 | **`fleet`** | `vessel.cargo` / `vessel.cargoReserved` | **Player-owned** courier/escort ship hold | Yes (`kind: 'fleet'`) | `getFleetCargoCapacity(vessel)`; must hold physical goods for any hauling route |
+| 7 | **`market.stock`** | `market.stock` | **Commercial-entity-owned** (`marketOwner`: faction/corp/independent/player exchange) | **No** (market trade pool only) | Bounded by `market.maxStockUnits` & `market.creditReserve`; **never** counted as player storage or `getTotalHoardedQty` |
 
-### 7.2 Facility Buffer Architecture Decision
+### 7.2 Facility Buffer Architecture & Atomic Transfer Invariants
 
-**Decision: Dedicated per-facility buffers (`inputBuffer` and `outputBuffer`) rather than mixing unsegregated goods inside a single shared warehouse pool.**
+**Decision: Dedicated per-facility buffers (`inputBuffer` and `outputBuffer`) rather than mixing facility queues inside private station/outpost warehouses.**
 
 - **Why:**
-  1. Prevents a facility owned by a faction/corporation from accidentally consuming the player's private warehouse cargo (and vice versa).
-  2. Guarantees a clean 1:1 physical ownership boundary: goods sit in **at most one** map at any instant (`ship`, `station` warehouse, `outpost`, `facility_in`, `facility_out`, `fleet`, or `market.stock`).
-  3. Allows local logistics transfers (`warehouse -> facility_in`, `facility_out -> warehouse`, or `ship <-> station` / `outpost`) to be atomic, capacity-checked mutations without double-counting the same crate in both a market and a factory buffer.
-- **Unclaimed NPC Station Storage Fix (`logistics.ts:112-136`):** `getLocationInventoryView` for `kind: 'station'` **must** enforce `accessPolicy.storageRights === 'owned' || accessPolicy.storageRights === 'leased_storage'`. Unclaimed/non-leased NPC faction stations will return `reachableForTransfer: false` (`unreachableReason: 'Lease storage rights or own this station to store private cargo here.'`), closing the bypass where the Cargo modal could stash unlimited player cargo in any docked NPC station.
+  1. Keeps **player-owned warehouse goods**, **NPC/faction facility inputs/outputs**, and **commercial market stock** legally and physically separated.
+  2. Prevents a station's commercial stock or NPC factory from ever consuming goods stored in a player's private warehouse (and prevents `getTotalHoardedQty` from double-counting market stock or NPC buffers).
+- **Atomic Transfer & Anti-Duplication Invariants (Engine-Enforced):**
+  Every transfer (`transferGoodsBetweenLocations`, `transferStorageToFacility`, `transferFacilityOutputToStorage`, `buyHubGood`, `sellHubGood`) MUST execute as an **all-or-nothing single-step validation before any state mutation**:
+  1. **Spatial & Access Check:** Verify system match, non-transit state, docking/approach state, and `storageRights` / `facility.operator` / `accessPolicy` permissions **before** checking quantities.
+  2. **Unreserved Source Check:** Compute `available = Math.floor(src.held[goodId] - src.reserved[goodId])`. Reject or clamp cleanly to `available` (never allow negative balances or reserved-item bypasses).
+  3. **Destination Capacity Check:** Compute `fitQty = Math.floor((dst.maxCapacity - dst.usedCapacity) / good.weight)`. Never overflow capacity and never silently discard excess units (`src` only deducts `movedQty = Math.min(requestedQty, available, fitQty)`).
+  4. **Market Liquidity & Stock Check (Trades only):** For `buy`, clamp `qty` to `Math.floor(market.stock[goodId])` and require `state.credits >= quote.total`; for `sell`, require `market` free capacity `>= sellQty * good.weight` AND `market.creditReserve >= quote.total`.
+  5. **Single Mutation Commit:** Decrement source and increment destination in the same synchronous block using the exact same `movedQty`. No physical unit may exist in two maps simultaneously.
+- **Unclaimed NPC Station Storage Fix (`logistics.ts:112-136`):** `getLocationInventoryView` for `kind: 'station'` **must** enforce `accessPolicy.storageRights === 'owned' || accessPolicy.storageRights === 'leased_storage'` (or legacy `withdrawOnly` grace for pre-fix v3 saves with existing cargo). Unclaimed NPC stations return `reachableForTransfer: false` for deposits, closing the free-storage exploit.
 
 ---
 
@@ -465,3 +488,48 @@ Extend `logistics.ts` `InventoryLocationRef` from 4 kinds to 6 explicitly isolat
 - **Energy (Provisional):** `7 MW` (reduced to `4 MW` on `Verdant Exoplanet` biomes); Cycle: `2.5 Starward hours`.
 - **Storage Destination:** `facility.outputBuffer` -> planetary settlement `market.stock` or `outpostStorage`.
 - **Owner / Operator:** Frontier League agrarian settlements or player planetary outposts.
+
+---
+
+## 10. Finalized Market Discovery, Access & NPC Liquidity Rules
+
+### 10.1 Seven-Stage Market Discovery & Permission Gate
+
+Each discovery and permission step is an independent state check so discovery never leaks commercial pricing prematurely and surveys never fabricate trading hubs out of thin air:
+
+| Stage | Authoritative Condition | Trigger | What It Does **Not** Do |
+| --- | --- | --- | --- |
+| **1. Celestial Body Discovered** | `node.entered === true` (POI exists in `node.system.pois`) | Flagship warps into system / system structure generated | Does **not** reveal deposits, installations, or commercial markets |
+| **2. Celestial Body Surveyed** | `poi.explored === true` | Player completes orbital/approach survey (`exploreCelestialBody`) or deep survey probe | Does **not** create a market or mint endless repeat cargo/Data |
+| **3. Installations Revealed** | `poi.installationsRevealed === true` | Survey completes on body (or transponder handshake at station) | Reveals presence of surface settlements/outposts/facilities; does **not** grant trading rights if hostile |
+| **4. Commercial Facility Discovered** | `economy.commercialFacilityDiscovered === true` | Reveals whether a commercial exchange / dockyard market operates here (`hasCommercialInfrastructure`) | Does **not** imply the player can dock or trade if embargoed or out of range |
+| **5. Market Exists** | `economy.hasCommercialInfrastructure && Boolean(market)` | Created deterministically **only** for locations with commercial facilities (NPC station ports, inhabited trade settlements, or player trade posts) | Uninhabited bodies, basic mines, and non-commercial outposts have `market: null` |
+| **6. Market Accessible** | Spatial check (`isDockedAt` for stations; `isWithinApproachRange` for planetary hubs) **AND** `accessPolicy.dockingAllowed` (`rep >= minReputationForDocking`) | Evaluated live per action | Never allows remote sector-wide trading |
+| **7. Buy / Sell Permitted** | `accessPolicy.marketBuyAllowed` / `marketSellAllowed`, `!embargoedGoods.includes(goodId)`, plus stock/capacity/liquidity checks | Checked atomically inside `buyHubGood` / `sellHubGood` | Rejects if hostile standing, out of stock, port storage full, or NPC `creditReserve` depleted |
+
+**Required Engine-Level Validation (`buyHubGood` / `sellHubGood` & UI):**
+1. Reject if `!economy.hasCommercialInfrastructure || !market` (`"No commercial market operates at this location."`).
+2. Reject if `!poi.installationsRevealed || !economy.commercialFacilityDiscovered` (`"Survey or hail this location first to confirm commercial facilities."`).
+3. Reject if spatial check fails (`rejectUnlessDockedAtStation` for orbital stations; `rejectUnlessLocalPoiApproach` for planetary markets).
+4. Reject if `state.reputation[faction] < accessPolicy.minReputationForTrade` or side/good is embargoed (`"Trade embargo active due to faction standing."`).
+5. For **`buy`**: require `Math.floor(market.stock[goodId]) >= 1`, `maxFit >= 1`, and `state.credits >= order.total`.
+6. For **`sell`**: require `getFreeShipCargoQty(state, goodId) >= 1`, `marketFreeCapacity >= good.weight`, and `market.creditReserve >= payout` (clamping `sellQty` or rejecting cleanly when NPC buyer liquidity or warehouse space hits `0`).
+7. UI (`panels.ts`) hides commercial market buttons/quotes on planets until `poi.installationsRevealed && commercialFacilityDiscovered` and `hasCommercialInfrastructure === true`.
+
+### 10.2 NPC Economy, Market Credit Reserves & Off-Screen Liquidity
+
+To keep NPC commerce responsive without infinite cash sinks or thin-air production:
+
+1. **Finite `creditReserve` per NPC Market:**
+   - Every NPC market starts with a deterministic `creditReserve` and `maxCreditReserve` scaled by `sector.depth` and port tier (provisional baseline: `900 + depth * 450` CR for hubs, `1200 + depth * 600` CR for stations).
+   - Player **purchases** inject `order.gross` (or `order.total - factionTax`) into `market.creditReserve`, clamped at `maxCreditReserve`.
+   - Player **sales** deduct `payout` from `market.creditReserve`.
+   - **Zero-Liquidity Behavior:** When `market.creditReserve < unitSellPrice`, the market cannot pay Credits for additional goods (`sellHubGood` returns an explicit insufficient-liquidity notice). Liquidity recovers naturally as: (a) the player buys goods from that market, or (b) local NPC population/settlement commerce taxes and bounded inter-port exports generate revenue per Starward Cycle (never exceeding `maxCreditReserve`).
+2. **Stock Replenishment & Off-Screen Production/Consumption:**
+   - NPC facilities attached to a station/hub (`mine`, `farm`, `refinery`, `chemical_plant`, etc.) consume inputs from local stocks and place outputs into `market.stock` (bounded by `market.maxStockUnits`) using the **exact same `ProductionRecipe` + energy rules**—zero production occurs when required inputs are `0`.
+   - Settled NPC habitats consume essential `consumable` / maintenance goods (`rations`, `water`, `vitamins`/`medicines`) on `calendar.simTimeMs`, converting fulfilled consumption into bounded local tax revenue for `market.creditReserve`.
+   - **Bounded External Convoy Trickle (Anti-Deadlock Safety):** Major commercial ports (`Orbital`, `Frontier`, `Agrarian`, `Medical`) may receive small, Starward-Calendar-paced NPC import/export adjustments only up to a low safety floor (e.g., `<= 4` units of critical deficits per Starward Cycle, capped by `maxStockUnits` and `creditReserve`), preventing permanent soft-locks on remote systems without creating runaway surplus wealth.
+3. **Leave-and-Return Consistency (`sectorsByDepth`):**
+   - Leaving a sector freezes its `lastSimulatedSimMs` inside `SectorDelta`.
+   - Returning via `visitUnlockedSector` or `warpToNeighborSector` executes one bounded catch-up pass over `min(MAX_AWAY_CATCHUP_SIM_MS, state.calendar.simTimeMs - sector.lastSimulatedSimMs)` (stepping facilities, bounded consumption, and market liquidity in deterministic Starward-hour chunks) and updates `lastSimulatedSimMs = state.calendar.simTimeMs`. Leaving and immediately re-entering produces `deltaSimMs = 0`—preventing double-simulation exploits.
+
