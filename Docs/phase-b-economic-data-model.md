@@ -92,7 +92,7 @@ Goods may also carry optional `roleTags` (e.g., `'life_support'`, `'medical'`, `
 ### 3.1 Five-Stage Resource Lifecycle (Strict Separation)
 
 1. **Geological Potential:** A planet, moon, or asteroid belt has deterministic mineral/volatile biases derived from `PlanetSubtype` / `NodeBiome` + `sector.depth`. Potential alone cannot be traded or refined.
-2. **Deposit Discovery (`surveyState`):** Deposits start `'unscanned'` (for uninhabited worlds/moons) or `'orbital_detected'` (basic mass signatures). An active survey (`exploreCelestialBody` or deep-scanner probe pass) transitions deposits to `'surveyed'`, revealing exact `resourceId`, `quality`, `remainingQuantity`, and `difficulty`. Surveying does **not** endlessly spawn free cargo on repeat clicks.
+2. **Deposit Discovery (`surveyState`):** Deposits start `'unscanned'` (for uninhabited worlds/moons) or `'sensor_detected'` (basic mass signatures). An active planetary/sensor survey (`exploreCelestialBody` or deep-scanner probe pass) transitions deposits to `'surveyed'`, revealing exact `resourceId`, `quality`, `remainingQuantity`, and `difficulty`. Surveying reveals existing geological/installation facts only—it never creates settlements, markets, or endless cargo drops.
 3. **Extraction Facility Operating:** Only an active extraction `FacilityInstance` (`mine`, `water_extractor`, `atmospheric_harvester`) bound to `depositId` extracts material, consuming **Energy (MW)** and operational upkeep (when configured).
 4. **Physical Material Produced:** Completing an extraction `ProductionJob` decrements `deposit.remainingQuantity` by the extracted raw mass and emits output units.
 5. **Material Entering Inventory:** Produced units enter the facility's `outputBuffer` (bounded by storage capacity) and must then be hauled via logistics/ship/station pipelines to become sellable market stock or factory inputs.
@@ -102,7 +102,7 @@ Goods may also carry optional `roleTags` (e.g., `'life_support'`, `'medical'`, `
 ### 3.2 Interface Sketch
 
 ```ts
-export type DepositSurveyState = 'unscanned' | 'orbital_detected' | 'surveyed' | 'depleted';
+export type DepositSurveyState = 'unscanned' | 'sensor_detected' | 'surveyed' | 'depleted';
 
 export interface NaturalDeposit {
   id: string; // Deterministic: `${nodeId}:${poiId}:dep:${slotIndex}`
@@ -319,7 +319,7 @@ export type EconomicEntityRef =
 export type PlayerRelationRight =
   | 'none'
   | 'leased_storage'    // Can rent/use warehouse bay; does NOT own station/market
-  | 'facility_lease'    // Can operate specific leased/built planetary or orbital facilities
+  | 'facility_lease'    // Can operate specific leased/built planetary or station facilities
   | 'owned';            // Full player ownership (e.g., player-settled outposts / acquired frontier stations)
 
 export interface LocationAccessPolicy {
@@ -500,17 +500,17 @@ Each discovery and permission step is an independent state check so discovery ne
 | Stage | Authoritative Condition | Trigger | What It Does **Not** Do |
 | --- | --- | --- | --- |
 | **1. Celestial Body Discovered** | `node.entered === true` (POI exists in `node.system.pois`) | Flagship warps into system / system structure generated | Does **not** reveal deposits, installations, or commercial markets |
-| **2. Celestial Body Surveyed** | `poi.explored === true` | Player completes orbital/approach survey (`exploreCelestialBody`) or deep survey probe | Does **not** create a market or mint endless repeat cargo/Data |
-| **3. Installations Revealed** | `poi.installationsRevealed === true` | Survey completes on body (or transponder handshake at station) | Reveals presence of surface settlements/outposts/facilities; does **not** grant trading rights if hostile |
-| **4. Commercial Facility Discovered** | `economy.commercialFacilityDiscovered === true` | Reveals whether a commercial exchange / dockyard market operates here (`hasCommercialInfrastructure`) | Does **not** imply the player can dock or trade if embargoed or out of range |
-| **5. Market Exists** | `economy.hasCommercialInfrastructure && Boolean(market)` | Created deterministically **only** for locations with commercial facilities (NPC station ports, inhabited trade settlements, or player trade posts) | Uninhabited bodies, basic mines, and non-commercial outposts have `market: null` |
-| **6. Market Accessible** | Spatial check (`isDockedAt` for stations; `isWithinApproachRange` for planetary hubs) **AND** `accessPolicy.dockingAllowed` (`rep >= minReputationForDocking`) | Evaluated live per action | Never allows remote sector-wide trading |
+| **2. Celestial Body Surveyed** | `poi.explored === true` | Player completes local planetary/sensor survey (`exploreCelestialBody`) or survey probe | Reveals existing geological data only; does **not** create a settlement, market, stock, or trading permission |
+| **3. Installations Revealed** | `poi.installationsRevealed === true` | Local/sensor survey completes on body (or transponder handshake at station) | Reveals existing installations/outposts/facilities; does **not** create a market or grant trading rights |
+| **4. Commercial Facility Discovered** | `economy.commercialFacilityDiscovered === true` | Reveals whether an existing commercial exchange / dockyard market operates here (`hasCommercialInfrastructure`) | Does **not** imply the player can dock or trade if embargoed or out of range |
+| **5. Market Exists** | `economy.hasCommercialInfrastructure && Boolean(market)` | Present deterministically **only** where actual commercial infrastructure exists (NPC station ports, inhabited trade settlements, or player trade posts) | Uninhabited bodies, mining facilities alone (`mine`, `water_extractor`, `atmospheric_harvester`), and non-commercial outposts have `market: null` |
+| **6. Market Accessible** | Spatial check (`isDockedAt` for space stations; `isWithinApproachRange` for planetary hubs) **AND** `accessPolicy.dockingAllowed` (`rep >= minReputationForDocking`) | Evaluated live per action | Never allows remote sector-wide trading |
 | **7. Buy / Sell Permitted** | `accessPolicy.marketBuyAllowed` / `marketSellAllowed`, `!embargoedGoods.includes(goodId)`, plus stock/capacity/liquidity checks | Checked atomically inside `buyHubGood` / `sellHubGood` | Rejects if hostile standing, out of stock, port storage full, or NPC `creditReserve` depleted |
 
 **Required Engine-Level Validation (`buyHubGood` / `sellHubGood` & UI):**
-1. Reject if `!economy.hasCommercialInfrastructure || !market` (`"No commercial market operates at this location."`).
-2. Reject if `!poi.installationsRevealed || !economy.commercialFacilityDiscovered` (`"Survey or hail this location first to confirm commercial facilities."`).
-3. Reject if spatial check fails (`rejectUnlessDockedAtStation` for orbital stations; `rejectUnlessLocalPoiApproach` for planetary markets).
+1. Reject if `!economy.hasCommercialInfrastructure || !market` (`"No commercial market operates at this location."`) — a mining facility or surveyed planet alone never implies a market.
+2. Reject if `!poi.installationsRevealed || !economy.commercialFacilityDiscovered` (`"Run a local planetary/sensor survey or hail this location first to confirm commercial facilities."`).
+3. Reject if spatial check fails (`rejectUnlessDockedAtStation` for space stations; `rejectUnlessLocalPoiApproach` for planetary markets).
 4. Reject if `state.reputation[faction] < accessPolicy.minReputationForTrade` or side/good is embargoed (`"Trade embargo active due to faction standing."`).
 5. For **`buy`**: require `Math.floor(market.stock[goodId]) >= 1`, `maxFit >= 1`, and `state.credits >= order.total`.
 6. For **`sell`**: require `getFreeShipCargoQty(state, goodId) >= 1`, `marketFreeCapacity >= good.weight`, and `market.creditReserve >= payout` (clamping `sellQty` or rejecting cleanly when NPC buyer liquidity or warehouse space hits `0`).
