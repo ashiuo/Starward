@@ -1,346 +1,116 @@
-# STARWARD — PHASE B: ECONOMIC DATA MODEL & SAVE COMPATIBILITY
+# STARWARD — PHASE B.1: FINALIZE ECONOMIC ARCHITECTURE
 
-You are working on Starward, an existing Vanilla TypeScript + Vite space exploration and management game.
+## Objective
 
-Read these documents first:
+Complete the architecture review of Phase B before any economic implementation begins.
 
-- `Docs/latest-prompt.md` — Commerce & Economy Design.
-- `Docs/phase-a-economy-audit.md` — Existing Economy Audit.
+The three Phase B documents have now been committed:
 
-Your task is to transform the audit and design into a concrete, implementation-ready technical architecture.
+- `Docs/phase-b-economic-data-model.md`
+- `Docs/phase-b-save-migration-plan.md`
+- `Docs/phase-b-existing-to-proposed-mapping.md`
 
-## IMPORTANT: DESIGN ONLY
+Review them against the actual current source code and resolve the remaining ambiguities identified below.
 
-Do not implement production, mining, trading, market simulation, new UI, or gameplay behavior.
+## 1. Market discovery and access
 
-Do not modify existing TypeScript source files.
+Define separate, explicit conditions for:
 
-Do not change the save schema version.
+- A celestial body being discovered.
+- A celestial body being surveyed.
+- Its installations being revealed.
+- A commercial facility being discovered.
+- A market existing at that location.
+- The market being accessible to the player.
+- The player being permitted to buy or sell.
 
-Your task is to design the data structures, relationships, persistence strategy, and migration plan before implementation begins.
+A discovered planet must not automatically reveal its market.
 
-## 1. Preserve the existing architecture
+A survey must not automatically create a market.
 
-- Keep Vanilla TypeScript + Vite + existing DOM/SVG architecture.
-- Do not migrate to React or another framework.
-- Do not replace existing systems wholesale.
-- Reuse existing goods, inventory, market, procedural generation, and save systems where appropriate.
-- Do not create a second parallel economy.
-- Preserve existing identifiers wherever possible.
-- Maintain save compatibility.
-- No orbital mechanics. Planets and moons remain at fixed positions.
+A market must only exist where actual commercial infrastructure supports it.
 
-## 2. Design the goods catalogue
+Trading must respect physical location, docking or landing requirements, faction permissions, and market access rules.
 
-Audit all 11 existing goods and map each existing ID into a coherent taxonomy:
+Define the exact engine-level validation requirements.
 
-- Raw natural resources.
-- Intermediate materials.
-- Finished goods.
-- Consumables.
-- Components and equipment.
-- Special non-cargo resources.
+## 2. Legacy installation discovery
 
-Explain how existing goods such as `ferronium`, `rarium`, `aetherium`, `sparklight`, `plants`, `vitamins`, and `medicines` fit into the new taxonomy.
+The save migration document currently leaves open whether old unsurveyed hubs should have `installationsRevealed` reset.
 
-Identify only the additional goods genuinely needed for the first production chains.
+Resolve this explicitly.
 
-For every proposed good, document:
+Preserve legitimate player discoveries and progress from existing saves. Do not silently erase information the player has already earned.
 
-- Stable ID.
-- Classification.
-- Physical cargo status.
-- Cargo weight.
-- Purpose.
-- Production source or recipe.
+Explain how old saves with generated hubs, existing stations, explored bodies, and existing market stock will behave after migration.
 
-Research Data, Dark Matter, and Credits must remain separate from physical cargo.
+## 3. Inventory architecture correction
 
-Do not rename or delete existing IDs casually.
+The economic model describes six inventory scopes but lists seven when market stock is included.
 
-## 3. Design natural resource deposits
+Correct the terminology and document all inventory locations consistently.
 
-Planets, moons, and asteroids need persistent natural resource deposits.
+Clarify which inventories represent player-owned goods, NPC-owned goods, facility-owned inputs/outputs, and commercial market stock.
 
-Define a model supporting:
+Define atomic transfer rules and prevent duplication, loss, unauthorized access, or capacity bypass.
 
-- Stable deposit identity.
-- Resource type.
-- Remaining quantity.
-- Quality or concentration.
-- Extraction difficulty.
-- Extraction rate.
-- Discovery and survey state.
-- Depletion.
-- Suitable extraction capabilities.
+## 4. NPC economy and market liquidity
 
-Distinguish clearly between:
+Resolve the currently open questions about:
 
-1. A planet having geological potential.
-2. A deposit being discovered.
-3. An extraction facility operating.
-4. Physical material being produced.
-5. Material entering an inventory.
+- NPC market credit reserves.
+- NPC market stock replenishment.
+- Off-screen production and consumption.
+- Market liquidity and what happens when an NPC market runs out of credits.
+- Consistent behavior when the player leaves a sector and returns later.
 
-A deposit is not cargo and is not market stock.
+No infinite credits, unlimited market stock, or unexplained goods generation.
 
-Use deterministic procedural generation based on stable system and celestial-body identifiers. Re-entering a system must not regenerate its deposits.
+Use deterministic and bounded simulation rules.
 
-Not every planet should have every resource.
+## 5. Consistency and implementation readiness
 
-## 4. Design facilities and infrastructure
+Review all three documents for contradictions, missing definitions, ambiguous ownership, and incompatible requirements.
 
-Create a reusable facility model that can eventually support:
+In particular:
 
-- Mines.
-- Water extractors.
-- Atmospheric harvesters.
-- Farms.
-- Refineries.
-- Alloy foundries.
-- Chemical plants.
-- Electronics factories.
-- Pharmaceutical facilities.
-- Component manufacturers.
-- Shipyards.
-- Research facilities.
-- Storage facilities.
+- Verify every existing GoodId against the actual source.
+- Confirm all proposed new goods and facility types have coherent roles.
+- Resolve the inventory scope count.
+- Ensure production, market simulation, and save migration share one authoritative Starward Calendar.
+- Confirm no orbital mechanics are introduced. Planets, moons, and other celestial bodies remain at fixed coordinates.
+- Preserve the existing Vanilla TypeScript, Vite, DOM/SVG architecture.
+- Preserve existing save compatibility and player progress.
 
-A facility should support appropriate properties such as:
+## Deliverables
 
-- Stable identity.
-- Facility type.
-- Level or capacity.
-- Operational state.
-- Required capabilities.
-- Energy demand.
-- Construction or upgrade state.
-- Ownership or operator.
-- Production configuration.
+Update:
 
-Do not force every facility to use every field.
+1. `Docs/phase-b-economic-data-model.md`
+2. `Docs/phase-b-save-migration-plan.md`
+3. `Docs/phase-b-existing-to-proposed-mapping.md`
+4. `Docs/latest_answer.md`
 
-Most importantly, distinguish a station's specialization label from the facilities it actually owns. A station being called an industrial station must not automatically manufacture goods.
+Add a concise section to the economic model documenting the finalized market-discovery and NPC liquidity rules.
 
-## 5. Design recipes and production jobs
+## Strict constraints
 
-Define data-driven production recipes.
+- DESIGN AND DOCUMENTATION ONLY.
+- Do not modify runtime TypeScript or JavaScript.
+- Do not change `SCHEMA_VERSION` or database versions.
+- Do not implement production, markets, facilities, or inventory changes.
+- Do not introduce orbital mechanics.
+- Do not begin Phase C.
+- Inspect actual source code rather than assuming the previous documents are correct.
 
-A recipe should describe:
+## Verification
 
-- Required inputs and quantities.
-- Outputs and quantities.
-- Required facility.
-- Energy requirements.
-- Cycle duration.
-- Production capacity.
-- Optional by-products.
+Before committing:
 
-Design persistent production jobs or queues.
+- Check that all four documents are present and mutually consistent.
+- Confirm the changes contain documentation only.
+- Report the exact files changed and commit hash.
+- List any remaining unresolved decisions honestly.
+- Update `Docs/latest_answer.md` with the final Phase B.1 status.
 
-Document how production handles:
-
-- Missing inputs.
-- Insufficient energy.
-- Full output storage.
-- Disabled facilities.
-- Depleted deposits.
-- Interrupted production.
-- Saving and reloading during a production cycle.
-
-Inputs must not be consumed twice, and outputs must not be generated twice after loading a save.
-
-Production must never create goods without the required inputs.
-
-## 6. Design economic locations and ownership
-
-Define the relationships between:
-
-- Celestial body or POI.
-- Station or settlement.
-- Owner.
-- Operator.
-- Facilities.
-- Inventories.
-- Market.
-- Access policy.
-
-A location can exist without a market.
-
-A station can have facilities without being a commercial trading hub.
-
-Clarify the current contradiction in which the anchor station has faction identity while also being marked claimed.
-
-Distinguish:
-
-- Faction ownership.
-- Independent ownership.
-- Corporation ownership.
-- Player ownership.
-- Player storage rights.
-- Claim or lease rights.
-- Market access.
-
-Do not use one `claimed` boolean to represent all these concepts.
-
-Keep faction diplomacy manageable. We need ownership and meaningful access rules first, not a massive political simulation.
-
-## 7. Design the inventory relationships
-
-Map the proposed model onto the existing logistics abstraction.
-
-Account for:
-
-- Ship cargo.
-- Station storage.
-- Outpost storage.
-- Market stock.
-- Facility input storage.
-- Facility output storage.
-- Fleet inventory, if genuinely needed.
-
-Explain whether facility buffers are separate inventories or reserved quantities in a shared location inventory.
-
-Prevent the same physical goods from being counted simultaneously in a market, warehouse, and facility buffer.
-
-Respect cargo capacity, reservations, and access permissions.
-
-Address the existing bug that allows warehouse transfers at unclaimed NPC stations.
-
-## 8. Save compatibility and migration
-
-This is one of the most important parts of the assignment.
-
-Inspect the actual schema v3 structures:
-
-- `PoiDelta`.
-- `NodeDelta`.
-- `SectorDelta`.
-- `CompactSavePayload`.
-- `dehydrateSector`.
-- `hydrateSector`.
-- `dehydrateState`.
-- `hydrateState`.
-
-For every new mutable field, document:
-
-- Its authoritative owner.
-- Where it is saved.
-- How it is restored.
-- Whether it is deterministic or mutable.
-- How inactive sectors preserve it.
-- What happens when an existing v3 save is loaded.
-
-Preserve existing:
-
-- Credits.
-- Research Data.
-- Dark Matter.
-- Ship cargo.
-- Cargo reservations.
-- Station warehouses.
-- Outpost storage.
-- Market inventories.
-- Discovered systems and POIs.
-- Ownership/claim state where possible.
-- Existing activities and upgrades.
-
-Do not silently reset old saves.
-
-Do not change the schema version in this task. Recommend a version bump only if necessary and explain the migration requirements.
-
-## 9. Simulation time
-
-The Phase A audit identified that market simulation currently uses wall-clock time outside calendar pause and speed rules.
-
-Design one consistent economic time contract:
-
-- Starward Calendar simulation time is authoritative.
-- Pause and simulation speed must be respected.
-- Offline progression must be bounded.
-- Inactive sectors must not duplicate production or consumption.
-- Production jobs must not complete twice.
-- The economy must not introduce a competing clock.
-
-Do not implement the simulation loop.
-
-## 10. First production chains
-
-Design a small, coherent first group of production chains:
-
-1. Natural resource extraction.
-2. Raw material refining.
-3. Intermediate material manufacturing.
-4. Finished goods production.
-5. One suitable planetary agricultural or biological chain.
-
-For each chain show:
-
-- Required deposit or environmental condition.
-- Required facility.
-- Inputs.
-- Outputs.
-- Energy requirements.
-- Storage destination.
-- Possible owner/operator.
-
-Mark all balancing quantities as provisional. Do not invent a huge catalogue.
-
-## 11. Required documentation
-
-Create these files:
-
-### `Docs/phase-b-economic-data-model.md`
-
-The complete proposed data model, TypeScript interface sketches, relationships, diagrams, and rationale.
-
-### `Docs/phase-b-save-migration-plan.md`
-
-Field-by-field persistence and schema v3 compatibility plan.
-
-### `Docs/phase-b-existing-to-proposed-mapping.md`
-
-Map current source types, fields, goods IDs, inventories, and save structures to proposed concepts.
-
-For every item classify it:
-
-- Reuse.
-- Extend.
-- Migrate.
-- Deprecate later.
-- Keep separate.
-
-### `Docs/latest_answer.md`
-
-Summarize the design decisions, risks, unresolved questions, and next recommended implementation task.
-
-## 12. Acceptance checklist
-
-Before completing:
-
-- All existing goods IDs have a documented mapping.
-- Every proposed physical output has a defined source.
-- Deposits are distinct from extracted inventory.
-- Station specialization does not imply free production.
-- Ownership, claims, access, and storage rights are distinct.
-- Inventories cannot duplicate the same goods.
-- Every mutable field has a persistence owner.
-- Existing v3 saves have a non-destructive migration strategy.
-- Economic updates use the Starward Calendar.
-- Deterministic generation preserves existing locations.
-- No orbital mechanics are introduced.
-- No gameplay source code or save schema has been changed.
-
-## Final instruction
-
-This is an architecture and documentation task only.
-
-Do not begin implementation.
-
-Do not rewrite the economy.
-
-Do not create new runtime systems.
-
-Stop when the proposed data model, mapping, and save migration documents are complete.
-
-We will review the design before authorizing Phase C.
+Commit the completed work to `main`.
