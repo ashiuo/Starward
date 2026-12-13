@@ -89,7 +89,12 @@ export const STATION_CHAINS: Record<StationSpecialty, { produces: GoodId[]; cons
   },
 };
 
-export function createMarketForPoi(produces: GoodId[], consumes: GoodId[], depth: number): MarketState {
+export function createMarketForPoi(
+  produces: GoodId[],
+  consumes: GoodId[],
+  depth: number,
+  kind: 'hub' | 'station' = 'hub',
+): MarketState {
   const stock: Partial<Record<GoodId, number>> = {};
   for (const g of GOODS_LIST) {
     if (produces.includes(g.id)) {
@@ -100,10 +105,13 @@ export function createMarketForPoi(produces: GoodId[], consumes: GoodId[], depth
       stock[g.id] = 5 + Math.floor(depth / 2);
     }
   }
+  const baseReserve = kind === 'station' ? 1200 + depth * 600 : 900 + depth * 450;
   return {
     produces: [...produces],
     consumes: [...consumes],
     stock,
+    creditReserve: baseReserve,
+    maxCreditReserve: baseReserve * 3,
     lastTickAt: 0,
   };
 }
@@ -177,6 +185,14 @@ export function tickSectorMarkets(state: GameState, elapsedSec: number, now = Da
           const boost = poi.station?.claimed ? 1.25 : 1;
           market.stock[prod] = Math.min(cap, Number((cur + 0.36 * healthRatio * boost * cycleProgress).toFixed(2)));
         }
+      }
+
+      const defaultMax = poi.station ? (1200 + state.sector.depth * 600) * 3 : (900 + state.sector.depth * 450) * 3;
+      const maxRes = market.maxCreditReserve ?? defaultMax;
+      const curRes = market.creditReserve ?? Math.round(maxRes / 3);
+      if (curRes < maxRes) {
+        const regen = Math.max(0, (maxRes - curRes) * 0.08 * healthRatio * cycleProgress);
+        market.creditReserve = Math.min(maxRes, Math.round(curRes + regen));
       }
 
       market.lastTickAt = now;
@@ -271,6 +287,7 @@ export function getNodeEconomyHeat(node: SectorNode): {
   const surplusItems: string[] = [];
 
   for (const poi of node.system.pois) {
+    if (poi.hub && !poi.commercialFacilityDiscovered) continue;
     const market = poi.hub?.market || poi.station?.market;
     if (!market) continue;
     for (const c of market.consumes) {

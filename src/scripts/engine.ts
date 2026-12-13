@@ -57,6 +57,7 @@ import {
   countOfficers,
   crewHireCost,
   dehydrateSector,
+  evaluateMarketAccess,
   fleetDeployCost,
   formatNum,
   getDistanceToPoi,
@@ -92,6 +93,7 @@ import {
   SYSTEM_ENTRY_Y,
   totalPayrollCost,
   usedCargoWeight,
+  validateSystemCoordinates,
   voidPerkCost,
 } from './state';
 import { aggregateCrewTraitEffects, aggregateShipTraitEffects } from './traits';
@@ -584,6 +586,18 @@ function completeLocalArrival(state: GameState, now: number): EngineActionOutcom
     y: flight.toY,
     headingDeg: flight.headingDeg,
   };
+  if (!flight.targetPoiId) {
+    state.currentPoiId = null;
+    const label = flight.destinationLabel || `(${Math.round(flight.toX)}, ${Math.round(flight.toY)})`;
+    const msg = `Arrived at local coordinates ${label}.`;
+    addFeed(state, msg, now);
+    return {
+      toast: msg,
+      sound: 'success',
+      burstColor: '#64f4df',
+      floatText: `ARRIVED · ${label}`,
+    };
+  }
   const node = state.sector.nodes.find((n) => n.id === flight.nodeId);
   const targetPoi = node?.system?.pois.find((p) => p.id === flight.targetPoiId && !p.consumed);
   if (!targetPoi) {
@@ -1302,15 +1316,17 @@ export function buyHubGood(
   qty: number,
   now = Date.now(),
 ): EngineActionOutcome {
+  const access = evaluateMarketAccess(state, nodeId, poiId);
+  if (!access.allowed) {
+    return { toast: access.reason, sound: 'warn' };
+  }
+
   const node = state.sector.nodes.find((n) => n.id === nodeId);
   const poi = node?.system?.pois.find((p) => p.id === poiId && (p.hub || p.station));
   const market = poi?.hub?.market || poi?.station?.market;
-  if (!node || !poi || !market) return {};
-
-  const accessErr = poi.station
-    ? rejectUnlessDockedAtStation(state, nodeId, poiId, 'trade with station market')
-    : rejectUnlessLocalPoiApproach(state, nodeId, poiId, 'trade at planetary market');
-  if (accessErr) return accessErr;
+  if (!node || !poi || !market) {
+    return { toast: 'No commercial market exists at this destination.', sound: 'warn' };
+  }
 
   const faction = getPoiFaction(poi);
   const skills = getShipSkillPools(state);
@@ -1336,6 +1352,10 @@ export function buyHubGood(
 
   state.credits -= totalCost;
   market.stock[goodId] = Math.max(0, Number(((market.stock[goodId] ?? 0) - buyQty).toFixed(2)));
+  const defaultMaxRes = poi.station ? (1200 + state.sector.depth * 600) * 3 : (900 + state.sector.depth * 450) * 3;
+  const maxRes = market.maxCreditReserve ?? defaultMaxRes;
+  const curRes = market.creditReserve ?? Math.round(maxRes / 3);
+  market.creditReserve = Math.min(maxRes, Math.round(curRes + totalCost));
   addCargoToHold(state, goodId, buyQty);
 
   // Buying out the last units shifts Syndicate respect vs League distaste for hoarding
@@ -1359,15 +1379,17 @@ export function sellHubGood(
   qty: number,
   now = Date.now(),
 ): EngineActionOutcome {
+  const access = evaluateMarketAccess(state, nodeId, poiId);
+  if (!access.allowed) {
+    return { toast: access.reason, sound: 'warn' };
+  }
+
   const node = state.sector.nodes.find((n) => n.id === nodeId);
   const poi = node?.system?.pois.find((p) => p.id === poiId && (p.hub || p.station));
   const market = poi?.hub?.market || poi?.station?.market;
-  if (!node || !poi || !market) return {};
-
-  const accessErr = poi.station
-    ? rejectUnlessDockedAtStation(state, nodeId, poiId, 'trade with station market')
-    : rejectUnlessLocalPoiApproach(state, nodeId, poiId, 'trade at planetary market');
-  if (accessErr) return accessErr;
+  if (!node || !poi || !market) {
+    return { toast: 'No commercial market exists at this destination.', sound: 'warn' };
+  }
 
   const have = getFreeShipCargoQty(state, goodId);
   const sellQty = Math.min(qty, have);
@@ -1383,6 +1405,15 @@ export function sellHubGood(
   // Per-unit ladder (selling lowers the price), capped below the local buy price, minus the trading fee.
   const order = quoteTrade(goodId, poi, 'sell', state, skills.trade, sellQty);
   const payout = order.total;
+  const defaultMaxRes = poi.station ? (1200 + state.sector.depth * 600) * 3 : (900 + state.sector.depth * 450) * 3;
+  const curReserve = market.creditReserve ?? Math.round(defaultMaxRes / 3);
+  if (curReserve < payout) {
+    return {
+      toast: `${poi.name} market credit reserve (${formatNum(curReserve)} CR) cannot cover +${formatNum(payout)} CR payout. Sell fewer units or wait for market recovery.`,
+      sound: 'warn',
+    };
+  }
+  market.creditReserve = Math.max(0, Math.round(curReserve - payout));
   consumeShipCargo(state, goodId, sellQty);
   market.stock[goodId] = Number(((market.stock[goodId] ?? 0) + sellQty).toFixed(2));
   state.credits += payout;
@@ -1587,6 +1618,129 @@ export function flyToSystemPoi(
     sound: 'launch',
     burstColor: poi.color,
     floatText: `APPROACH → ${poi.name.toUpperCase()}`,
+  };
+}
+
+export function flyToSystemCoordinates(
+  state: GameState,
+  nodeId: number,
+  x: number,
+  y: number,
+  now = Date.now(),
+): EngineActionOutcome {
+  if (state.shipTravel) {
+    return { toast: 'Flagship is in sector warp transit — wait until arrival.', sound: 'warn' };
+  }
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  if (!node || !node.revealed) {
+    return { toast: 'Target star system is uncharted or unavailable.', sound: 'warn' };
+  }
+  if (state.currentNodeId !== nodeId) {
+    return {
+      toast: `Warp your Flagship to ${node.name} before plotting local system coordinates.`,
+      sound: 'warn',
+    };
+  }
+  const coordCheck = validateSystemCoordinates(x, y);
+  if (!coordCheck.valid) {
+    return { toast: coordCheck.reason || 'Invalid system coordinates.', sound: 'warn' };
+  }
+  if (!isModulePowered(state, 'engines')) {
+    return {
+      toast: 'Helios Sublight Drive is unpowered — reallocate Ship Power Priority.',
+      sound: 'warn',
+    };
+  }
+  if (isDockedAt(state, state.currentNodeId)) {
+    return { toast: 'Undock from station before engaging sublight thrusters.', sound: 'warn' };
+  }
+
+  const curPos = getFlagshipLocalPosition(state);
+  const distPx = Math.hypot(coordCheck.x - curPos.x, coordCheck.y - curPos.y);
+  if (!state.localFlight && distPx <= 2) {
+    return {
+      toast: `Flagship is already holding at (${Math.round(coordCheck.x)}, ${Math.round(coordCheck.y)}).`,
+      sound: 'click',
+    };
+  }
+  if (
+    state.localFlight &&
+    state.localFlight.targetPoiId === null &&
+    Math.hypot(state.localFlight.toX - coordCheck.x, state.localFlight.toY - coordCheck.y) <= 2
+  ) {
+    return {
+      toast: `Already flying toward coordinates (${Math.round(coordCheck.x)}, ${Math.round(coordCheck.y)}).`,
+      sound: 'click',
+    };
+  }
+
+  const label = `(${Math.round(coordCheck.x)}, ${Math.round(coordCheck.y)})`;
+  const headingDeg =
+    distPx > 0.5
+      ? Number(((Math.atan2(coordCheck.y - curPos.y, coordCheck.x - curPos.x) * 180) / Math.PI).toFixed(1))
+      : curPos.headingDeg;
+  const speedMult = Math.max(0.8, Math.min(2.4, shipCruiseSpeedMult(state)));
+  const durationMs = Math.round(Math.max(850, Math.min(5400, (distPx * 18) / speedMult)));
+
+  const rerouted = Boolean(state.localFlight);
+  state.dockedStation = null;
+  state.currentPoiId = null;
+  state.localPosition = { nodeId, x: curPos.x, y: curPos.y, headingDeg };
+  state.localFlight = {
+    scope: 'system',
+    nodeId,
+    targetPoiId: null,
+    destinationLabel: label,
+    fromX: curPos.x,
+    fromY: curPos.y,
+    toX: coordCheck.x,
+    toY: coordCheck.y,
+    elapsedMs: 0,
+    durationMs,
+    headingDeg,
+  };
+
+  const msg = rerouted
+    ? `Rerouted sublight course toward ${label}.`
+    : `Plotted sublight course toward ${label}.`;
+  addFeed(state, msg, now);
+  return {
+    toast: msg,
+    sound: 'launch',
+    burstColor: '#64f4df',
+    floatText: `COURSE → ${label}`,
+  };
+}
+
+export function cancelLocalFlight(state: GameState, now = Date.now()): EngineActionOutcome {
+  if (state.shipTravel) {
+    return { toast: 'Cannot cancel local maneuver while in sector warp transit.', sound: 'warn' };
+  }
+  if (!state.localFlight) {
+    return { toast: 'No active local sublight course to cancel.', sound: 'click' };
+  }
+
+  const curPos = getFlagshipLocalPosition(state);
+  state.localFlight = null;
+  state.localPosition = {
+    nodeId: curPos.nodeId,
+    x: Number(curPos.x.toFixed(1)),
+    y: Number(curPos.y.toFixed(1)),
+    headingDeg: curPos.headingDeg,
+  };
+
+  const curNode = state.sector.nodes.find((n) => n.id === curPos.nodeId);
+  const nearbyPoi = curNode?.system?.pois.find(
+    (p) => !p.consumed && Math.hypot(p.x - curPos.x, p.y - curPos.y) <= getPoiApproachRangePx(p) + 0.5,
+  );
+  state.currentPoiId = nearbyPoi ? nearbyPoi.id : null;
+
+  const msg = `Stopped sublight course — holding position at (${Math.round(curPos.x)}, ${Math.round(curPos.y)}).`;
+  addFeed(state, msg, now);
+  return {
+    toast: msg,
+    sound: 'click',
+    floatText: 'ALL STOP',
   };
 }
 
@@ -2254,10 +2408,13 @@ export function dispatchCrewMission(state: GameState, nodeId: number, crewId: st
   if (crew.assignment.kind !== 'ship') return { toast: `${crew.name} is stationed off-ship. Reassign to Ship first.`, sound: 'warn' };
   if (isCrewBusy(state, crewId)) return { toast: `${crew.name} is currently on another flight.`, sound: 'warn' };
 
+  const origin = getFlagshipSectorPosition(state);
+  const distLy = calculateDistanceLy(origin.x, origin.y, node.x, node.y);
+  const distFactor = Math.max(0.65, Math.min(1.65, distLy / 4.2));
   const driveSpeed = shipCruiseSpeedMult(state);
   const navSpeed = crew.role === 'Pilot' ? 0.85 : 1;
   const baseSec = 13 + node.riskTier * 5 + state.sector.depth * 2;
-  const durationSec = Math.max(6, Math.round((baseSec * navSpeed) / driveSpeed));
+  const durationSec = Math.max(6, Math.round((baseSec * distFactor * navSpeed) / driveSpeed));
 
   state.missions.push({
     id: `m-crew-${hashSeed(`${nodeId}-${crewId}-${now}`)}`,
@@ -2266,6 +2423,9 @@ export function dispatchCrewMission(state: GameState, nodeId: number, crewId: st
     nodeId,
     crewId,
     label: `${crew.name} → ${node.name}`,
+    originNodeId: state.currentNodeId,
+    originX: Number(origin.x.toFixed(1)),
+    originY: Number(origin.y.toFixed(1)),
     startTime: now,
     endTime: now + durationSec * 1000,
     durationSec,
@@ -2284,12 +2444,15 @@ export function launchProbeMission(state: GameState, nodeId: number, now = Date.
     return { toast: 'All Recon Probes are deployed. Upgrade Sensor Array or wait for return.', sound: 'warn' };
   }
 
+  const origin = getFlagshipSectorPosition(state);
+  const distLy = calculateDistanceLy(origin.x, origin.y, node.x, node.y);
+  const distFactor = Math.max(0.65, Math.min(1.65, distLy / 4.2));
   const probeSpeed =
     1 +
     (state.ship.scannerLevel - 1) * 0.16 +
     (state.crew.some((c) => c.role === 'Engineer' && c.assignment.kind === 'ship') ? 0.15 : 0);
   const baseSec = 10 + node.riskTier * 5 + state.sector.depth * 1.5;
-  const durationSec = Math.max(5, Math.round(baseSec / probeSpeed));
+  const durationSec = Math.max(5, Math.round((baseSec * distFactor) / probeSpeed));
 
   state.missions.push({
     id: `m-probe-${hashSeed(`${nodeId}-${now}`)}`,
@@ -2298,6 +2461,9 @@ export function launchProbeMission(state: GameState, nodeId: number, now = Date.
     nodeId,
     crewId: null,
     label: `Probe → ${node.name}`,
+    originNodeId: state.currentNodeId,
+    originX: Number(origin.x.toFixed(1)),
+    originY: Number(origin.y.toFixed(1)),
     startTime: now,
     endTime: now + durationSec * 1000,
     durationSec,
@@ -2345,6 +2511,9 @@ export function launchSystemPoiMission(
     return { toast: 'All Recon Probes are currently deployed.', sound: 'warn' };
   }
 
+  const origin = getFlagshipLocalPosition(state);
+  const distPx = Math.hypot(poi.x - origin.x, poi.y - origin.y);
+  const distFactor = Math.max(0.5, Math.min(2.2, distPx / 140));
   const baseSec =
     poi.kind === 'deposit'
       ? INITIAL_PRICES.systemPoi.depositCollectSec
@@ -2360,7 +2529,7 @@ export function launchSystemPoiMission(
     mode === 'crew'
       ? shipCruiseSpeedMult(state) * (crew?.role === 'Pilot' ? 1.15 : 1)
       : 1 + (state.ship.scannerLevel - 1) * 0.16;
-  const durationSec = Math.max(3, Math.round(baseSec / speedMult));
+  const durationSec = Math.max(2, Math.round((baseSec * distFactor) / speedMult));
 
   state.missions.push({
     id: `m-sys-${hashSeed(`${nodeId}-${poiId}-${now}`)}`,
@@ -2370,6 +2539,9 @@ export function launchSystemPoiMission(
     poiId,
     crewId: crew?.id ?? null,
     label: `${crew ? crew.name : 'Probe'} → ${poi.name}`,
+    originNodeId: nodeId,
+    originX: Number(origin.x.toFixed(1)),
+    originY: Number(origin.y.toFixed(1)),
     startTime: now,
     endTime: now + durationSec * 1000,
     durationSec,
@@ -2873,6 +3045,11 @@ export function exploreCelestialBody(
   const firstTime = !poi.explored;
   poi.explored = true;
   poi.installationsRevealed = true;
+  const discoveredHub = Boolean(poi.kind === 'planet' && (poi.hasCommercialInfrastructure || poi.hub));
+  if (discoveredHub && !poi.commercialFacilityDiscovered) {
+    poi.commercialFacilityDiscovered = true;
+    poi.hasCommercialInfrastructure = true;
+  }
   state.currentPoiId = poi.id;
 
   const dataGain = firstTime ? Math.max(4, poi.dataBonus) : 2;
@@ -2896,18 +3073,19 @@ export function exploreCelestialBody(
   }
 
   const title = `${firstTime ? 'Explored' : 'Re-Surveyed'} ${poi.name}`;
-  addFeed(state, `${title}: +${dataGain} Data${storeMsg}.`, now);
+  const hubNote = discoveredHub ? ` · Revealed ${poi.hub!.archetype} Market` : '';
+  addFeed(state, `${title}: +${dataGain} Data${storeMsg}${hubNote}.`, now);
   if (firstTime) {
     emitEvent(state, {
       severity: 'routine',
       category: 'exploration',
       title,
-      detail: `${poi.kind === 'moon' ? 'Lunar' : 'Planetary'} survey complete (+${dataGain} Data${storeMsg}).`,
+      detail: `${poi.kind === 'moon' ? 'Lunar' : 'Planetary'} survey complete (+${dataGain} Data${storeMsg}${hubNote}).`,
       realTimeMs: now,
     });
   }
   return {
-    toast: `${title} (+${dataGain} Data${storeMsg}).`,
+    toast: `${title} (+${dataGain} Data${storeMsg}${hubNote}).`,
     sound: 'success',
     burstColor: poi.color,
     floatText: `+${dataGain} Data`,

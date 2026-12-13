@@ -34,8 +34,11 @@ import {
   POWER_MODULES,
   POWER_PROFILES,
 } from '../scripts/power';
-import { calculateDistanceLy } from '../scripts/procedural';
 import {
+  calculateDistanceLy,
+} from '../scripts/procedural';
+import {
+  evaluateMarketAccess,
   formatDuration,
   formatNum,
   getDistanceToPoi,
@@ -51,6 +54,7 @@ import {
   isWithinDockingRange,
   maxCargoCapacity,
   usedCargoWeight,
+  validateSystemCoordinates,
 } from '../scripts/state';
 import type {
   ActivityKind,
@@ -123,6 +127,7 @@ export function renderContextDrawerHtml(
   state: GameState,
   selection: ContextSelection,
   now = Date.now(),
+  activeSystemNodeId: number | null = null,
 ): string {
   if (!selection) return '';
   const curNode = state.sector.nodes.find((n) => n.id === state.currentNodeId) || state.sector.nodes[0];
@@ -143,12 +148,17 @@ export function renderContextDrawerHtml(
     const dockedPoi = isDockedAt(state, curNode.id)
       ? curNode.system?.pois.find((p) => p.id === state.dockedStation?.poiId)
       : undefined;
+    const activeLocalFlight = !state.shipTravel && state.localFlight?.nodeId === curNode.id ? state.localFlight : null;
     const localTargetPoi =
-      !state.shipTravel && state.localFlight?.nodeId === curNode.id
-        ? curNode.system?.pois.find((p) => p.id === state.localFlight?.targetPoiId)
+      activeLocalFlight?.targetPoiId
+        ? curNode.system?.pois.find((p) => p.id === activeLocalFlight.targetPoiId)
         : undefined;
-    const localPct = state.localFlight
-      ? Math.min(100, Math.round((state.localFlight.elapsedMs / Math.max(1, state.localFlight.durationMs)) * 100))
+    const localTargetCoord =
+      activeLocalFlight && !localTargetPoi
+        ? activeLocalFlight.destinationLabel || `(${Math.round(activeLocalFlight.toX)}, ${Math.round(activeLocalFlight.toY)})`
+        : null;
+    const localPct = activeLocalFlight
+      ? Math.min(100, Math.round((activeLocalFlight.elapsedMs / Math.max(1, activeLocalFlight.durationMs)) * 100))
       : 0;
     const powerSnap = evaluatePowerNetwork(state);
     const cargoUsed = usedCargoWeight(state);
@@ -161,17 +171,21 @@ export function renderContextDrawerHtml(
       ? `In Warp Transit (${travelPct}%)`
       : localTargetPoi
         ? `Approaching ${escapeHtml(localTargetPoi.name)} (<span class="num" data-bind="local-flight-pct">${localPct}%</span>)`
-        : dockedPoi
-          ? `Docked · ${escapeHtml(dockedPoi.name)}`
-          : `${escapeHtml(curNode.name)} Orbit`;
+        : localTargetCoord
+          ? `Course to ${escapeHtml(localTargetCoord)} (<span class="num" data-bind="local-flight-pct">${localPct}%</span>)`
+          : dockedPoi
+            ? `Docked · ${escapeHtml(dockedPoi.name)}`
+            : `${escapeHtml(curNode.name)} Orbit`;
 
     const summaryLine = state.shipTravel
       ? `Warping toward <b>${escapeHtml(destNode?.name || 'destination')}</b>. Docking, local surveys, and cargo transfers resume upon arrival.`
       : localTargetPoi
         ? `Sublight thrusters engaged toward <b>${escapeHtml(localTargetPoi.name)}</b> inside <b>${escapeHtml(curNode.name)}</b>.`
-        : dockedPoi
-          ? `Moored at <b>${escapeHtml(dockedPoi.name)}</b> in <b>${escapeHtml(curNode.name)}</b>. Station markets, warehouse storage, and engineering bays are accessible. Undock to maneuver or warp.`
-          : `Holding orbital position (<span class="num">${Math.round(localPos.x)}, ${Math.round(localPos.y)}</span>) in <b>${escapeHtml(curNode.name)}</b> (${escapeHtml(state.sector.name)}).`;
+        : localTargetCoord
+          ? `Sublight course plotted to local coordinates <b class="num">${escapeHtml(localTargetCoord)}</b> inside <b>${escapeHtml(curNode.name)}</b>.`
+          : dockedPoi
+            ? `Moored at <b>${escapeHtml(dockedPoi.name)}</b> in <b>${escapeHtml(curNode.name)}</b>. Station markets, warehouse storage, and engineering bays are accessible. Undock to maneuver or warp.`
+            : `Holding local position (<span class="num">${Math.round(localPos.x)}, ${Math.round(localPos.y)}</span>) in <b>${escapeHtml(curNode.name)}</b> (${escapeHtml(state.sector.name)}).`;
 
     return `
       <div class="drawer-head">
@@ -194,6 +208,11 @@ export function renderContextDrawerHtml(
             ? `<button type="button" class="primary" data-action="undock-station">Undock from ${escapeHtml(dockedPoi.name)}</button>`
             : ''
         }
+        ${
+          activeLocalFlight
+            ? `<button type="button" class="warn-btn" data-action="cancel-local-flight">Cancel Course (All Stop)</button>`
+            : ''
+        }
         <button type="button" class="${dockedPoi ? '' : 'primary'}" data-action="open-popup" data-popup="ship" data-tab="power" data-push-back="true">Ship Systems &amp; Power</button>
         <button type="button" data-action="open-popup" data-popup="cargo" data-push-back="true">Cargo Hold &amp; Transfers</button>
         <button type="button" data-action="open-popup" data-popup="crew" data-push-back="true">Crew Roster</button>
@@ -208,11 +227,61 @@ export function renderContextDrawerHtml(
   }
 
   if (selection.kind === 'empty') {
+    const sysNodeId = selection.nodeId ?? activeSystemNodeId;
+    const sysNode = sysNodeId !== null ? state.sector.nodes.find((n) => n.id === sysNodeId && n.system) : undefined;
+
+    if (sysNode) {
+      const coordCheck = validateSystemCoordinates(selection.worldX, selection.worldY);
+      const isHere = !state.shipTravel && state.currentNodeId === sysNode.id;
+      const dockedHere = isHere && isDockedAt(state, sysNode.id);
+      const enginesPowered = evaluatePowerNetwork(state).activeModules.includes('engines');
+      const localPos = getFlagshipLocalPosition(state);
+      const distPx = isHere ? Math.round(Math.hypot(selection.worldX - localPos.x, selection.worldY - localPos.y)) : null;
+      const activeFlight = isHere && state.localFlight?.nodeId === sysNode.id ? state.localFlight : null;
+      const canPlot = Boolean(coordCheck.valid && isHere && !dockedHere && enginesPowered);
+
+      const blockReason = !coordCheck.valid
+        ? coordCheck.reason || 'Coordinates are outside navigable system boundaries.'
+        : state.shipTravel
+          ? 'Flagship is currently in sector warp transit. Wait for arrival before plotting local coordinates.'
+          : !isHere
+            ? `Flagship is currently in ${curNode.name}. Warp to ${sysNode.name} first to fly to these coordinates.`
+            : dockedHere
+              ? 'Flagship is docked. Undock from your station before engaging sublight thrusters.'
+              : !enginesPowered
+                ? 'Helios Sublight Drive is unpowered — reallocate Ship Power Priority.'
+                : '';
+
+      const coordLabel = `${Math.round(selection.worldX)}, ${Math.round(selection.worldY)}`;
+
+      return `
+        <div class="drawer-head">
+          <div>
+            <div class="popup-kicker">${escapeHtml(sysNode.name)} · Free Navigation</div>
+            <h3>Local System Coordinates</h3>
+          </div>
+          <button type="button" class="drawer-close" data-action="close-overlay" aria-label="Close inspector">✕</button>
+        </div>
+        <div class="stat-grid" style="grid-template-columns:1fr 1fr">
+          <div class="stat-tile"><span>Selected Point</span><b class="num">${coordLabel}</b></div>
+          <div class="stat-tile"><span>From Flagship</span><b class="num">${distPx !== null ? `${distPx}u` : 'Remote System'}</b></div>
+          <div class="stat-tile"><span>Navigable Bounds</span><b class="num" style="color:${coordCheck.valid ? 'var(--accent)' : 'var(--warn)'}">${coordCheck.valid ? 'Valid Sector Space' : 'Out of Bounds'}</b></div>
+          <div class="stat-tile"><span>Sublight Drive</span><b style="color:${enginesPowered ? 'var(--accent)' : 'var(--warn)'}">${enginesPowered ? 'Online' : 'Offline'}</b></div>
+        </div>
+        <p class="dim" style="font-size:0.82rem">Open space inside <b>${escapeHtml(sysNode.name)}</b>. Plot a direct sublight course to hold position at these exact coordinates.</p>
+        ${blockReason ? `<div class="warn-callout">${escapeHtml(blockReason)}</div>` : ''}
+        <div class="drawer-actions">
+          ${dockedHere ? `<button type="button" data-action="undock-station">Undock from Station</button>` : ''}
+          <button type="button" class="${canPlot ? 'primary' : ''}" data-action="fly-coords" data-node="${sysNode.id}" data-x="${selection.worldX}" data-y="${selection.worldY}" ${canPlot ? '' : 'disabled'}>
+            ${activeFlight ? `Reroute Here (${coordLabel})${distPx !== null ? ` · ${distPx}u` : ''}` : `Plot Course (${coordLabel})${distPx !== null ? ` · ${distPx}u` : ''}`}
+          </button>
+          ${activeFlight ? `<button type="button" class="warn-btn" data-action="cancel-local-flight">Cancel Active Course</button>` : ''}
+          <button type="button" data-action="select-flagship">Inspect Flagship</button>
+        </div>
+      `;
+    }
+
     const distLy = calculateDistanceLy(shipPos.x, shipPos.y, selection.worldX, selection.worldY);
-    const revealedNodes = state.sector.nodes.filter((n) => n.revealed);
-    const nearest = revealedNodes
-      .map((n) => ({ node: n, dist: calculateDistanceLy(n.x, n.y, selection.worldX, selection.worldY) }))
-      .sort((a, b) => a.dist - b.dist)[0];
     const sectorMapped = areAllSectorTargetsMapped(state);
     const scannerPowered = evaluatePowerNetwork(state).activeModules.includes('scanner');
 
@@ -230,12 +299,12 @@ export function renderContextDrawerHtml(
         <div class="stat-tile"><span>Radar Reach</span><b class="num" style="color:${distLy <= scanRangeLy ? 'var(--accent)' : 'var(--dim)'}">${distLy <= scanRangeLy ? 'Within Scan' : `${scanRangeLy} LY Max`}</b></div>
         <div class="stat-tile"><span>Warp Reach</span><b class="num" style="color:${distLy <= warpSpecs.maxRangeLy ? 'var(--accent)' : 'var(--warn)'}">${distLy <= warpSpecs.maxRangeLy ? 'In Warp Range' : `${warpSpecs.maxRangeLy} LY Max`}</b></div>
       </div>
-      <p class="dim" style="font-size:0.82rem">Open space inside <b>${escapeHtml(state.sector.name)}</b>. ${nearest ? `Nearest revealed beacon: <b>${escapeHtml(nearest.node.name)}</b> (${nearest.dist} LY away).` : ''}</p>
+      <p class="dim" style="font-size:0.82rem">Open interstellar space in <b>${escapeHtml(state.sector.name)}</b>. Warp Drive locks onto revealed star beacons; enter a star system map to plot free sublight coordinates.</p>
       ${sectorMapped ? '<div class="dim" style="font-size:0.78rem">All star systems and neighbor beacons in this sector are already revealed.</div>' : ''}
       <div class="drawer-actions">
         ${
-          nearest
-            ? `<button type="button" class="primary" data-action="select-node" data-node="${nearest.node.id}">Inspect Nearest: ${escapeHtml(nearest.node.name)}</button>`
+          !state.shipTravel && curNode.entered
+            ? `<button type="button" class="primary" data-action="enter-system" data-node="${curNode.id}">Enter ${escapeHtml(curNode.name)} System Map</button>`
             : ''
         }
         <button type="button" data-action="select-flagship">Inspect Flagship</button>
@@ -430,6 +499,30 @@ export function renderContextDrawerHtml(
       const exploredLabel = poi.explored ? 'Surveyed & Mapped' : 'Unexplored';
       const parentPlanet = poi.parentPlanetId ? node.system.pois.find((p) => p.id === poi.parentPlanetId) : undefined;
       const hub = poi.hub;
+      const marketAccess = hub ? evaluateMarketAccess(state, node.id, poi.id) : null;
+      const commercialKnown = Boolean(poi.explored && poi.installationsRevealed && poi.commercialFacilityDiscovered);
+      const installationsLabel = !poi.installationsRevealed && !hub?.outpostSettled
+        ? 'Unrevealed (Survey Required)'
+        : hub?.outpostSettled
+          ? `Outpost Lv.${hub.outpostLevel}${commercialKnown ? ` · ${hub.archetype} Hub` : ''}`
+          : commercialKnown && hub
+            ? `${hub.archetype} Market Hub`
+            : poi.kind === 'moon'
+              ? 'Surface Relay (No Market)'
+              : 'No Commercial Market';
+      const marketStatusText = commercialKnown && hub
+        ? marketAccess?.allowed
+          ? `Open (${formatNum(hub.market.creditReserve ?? 900)} CR Liquidity)`
+          : marketAccess?.reason || 'Locked'
+        : poi.explored
+          ? 'None Present'
+          : 'Requires Survey';
+      const bodyDescription =
+        !poi.explored && poi.kind === 'planet'
+          ? `Unconfirmed planetary body at fixed coordinates in ${node.name}. Approach within sensor range and survey to reveal surface facts and any pre-existing installations.`
+          : commercialKnown && hub
+            ? `${hub.archetype} commercial market active (Faction: ${FACTIONS_CATALOG[hub.faction].shortName}). Approach to trade supply chains or settle an Outpost.`
+            : poi.description;
       const canSettle =
         hub &&
         !hub.outpostSettled &&
@@ -456,9 +549,10 @@ export function renderContextDrawerHtml(
         </div>
         <div class="stat-grid" style="grid-template-columns:1fr 1fr">
           <div class="stat-tile"><span>Survey State</span><b style="color:${poi.explored ? 'var(--accent)' : 'var(--warn)'}">${exploredLabel}</b></div>
-          <div class="stat-tile"><span>Installations</span><b>${poi.installationsRevealed || hub?.outpostSettled ? (hub?.outpostSettled ? `Outpost Lv.${hub.outpostLevel}` : hub ? 'Trade Hub' : 'Surface Relay') : 'Hidden'}</b></div>
+          <div class="stat-tile"><span>Installations</span><b>${escapeHtml(installationsLabel)}</b></div>
+          ${commercialKnown && hub ? `<div class="stat-tile" style="grid-column:span 2"><span>Commercial Market</span><b style="font-size:0.82rem;color:${marketAccess?.allowed ? 'var(--accent)' : 'var(--dim)'}">${escapeHtml(marketStatusText)}</b></div>` : ''}
         </div>
-        <p class="dim" style="font-size:0.82rem">${escapeHtml(poi.description)}</p>
+        <p class="dim" style="font-size:0.82rem">${escapeHtml(bodyDescription)}</p>
         ${poiAccessBanner}
         <div class="drawer-actions">
           ${localFlightBtn}
@@ -471,7 +565,7 @@ export function renderContextDrawerHtml(
           }
           ${
             hub
-              ? `<button type="button" data-action="inspect-poi" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" data-push-back="true">Open Hub Market &amp; Outpost Console</button>`
+              ? `<button type="button" data-action="inspect-poi" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" data-push-back="true">${commercialKnown ? 'Open Hub Market &amp; Outpost Console' : 'Open Outpost &amp; Survey Console'}</button>`
               : ''
           }
           ${

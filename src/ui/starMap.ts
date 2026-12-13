@@ -14,6 +14,7 @@ import {
   isDockedAt,
   isWithinApproachRange,
   isWithinDockingRange,
+  validateSystemCoordinates,
 } from '../scripts/state';
 import type { ContextSelection, FleetVessel, GameState, SectorNode, SystemPoi } from '../scripts/types';
 
@@ -220,9 +221,11 @@ function renderSystemOrbitalMap(
         const ring = poi.hasRings
           ? `<ellipse cx="${poi.x}" cy="${poi.y}" rx="${poi.size + 8}" ry="${Math.max(4, Math.round(poi.size * 0.42))}" fill="none" stroke="${poi.color}" stroke-opacity="0.6" stroke-width="1.4" transform="rotate(-18 ${poi.x} ${poi.y})"/>`
           : '';
-        const hubBeacon = poi.hub
-          ? `<rect x="${poi.x + poi.size - 1}" y="${poi.y - poi.size - 4}" width="6" height="6" rx="1.2" fill="${poi.hub.outpostSettled ? '#64f4df' : '#ffd166'}" stroke="#061224" stroke-width="0.9"/>`
-          : '';
+        const hubKnown = Boolean(poi.explored && poi.installationsRevealed && poi.commercialFacilityDiscovered);
+        const hubBeacon =
+          poi.hub && (hubKnown || poi.hub.outpostSettled)
+            ? `<rect x="${poi.x + poi.size - 1}" y="${poi.y - poi.size - 4}" width="6" height="6" rx="1.2" fill="${poi.hub.outpostSettled ? '#64f4df' : '#ffd166'}" stroke="#061224" stroke-width="0.9"/>`
+            : '';
         shapeSvg = `
           ${ring}
           <circle class="node-core" cx="${poi.x}" cy="${poi.y}" r="${poi.size}" fill="${poi.color}" stroke="${poi.explored ? '#64f4df' : '#ffffff'}" stroke-opacity="0.82" stroke-width="${poi.explored ? 1.8 : 1.2}" style="color:${poi.color}"/>
@@ -244,10 +247,10 @@ function renderSystemOrbitalMap(
       }
 
       let heatRing = '';
-      if (heatOverlay && (poi.hub?.market || poi.station?.market)) {
-        const mkt = (poi.hub?.market || poi.station?.market)!;
-        const lowCount = mkt.consumes.filter((g) => (mkt.stock[g] ?? 0) <= 2).length;
-        const highCount = mkt.produces.filter((g) => (mkt.stock[g] ?? 0) >= 10).length;
+      const marketForHeat = poi.station?.market || (poi.commercialFacilityDiscovered ? poi.hub?.market : undefined);
+      if (heatOverlay && marketForHeat) {
+        const lowCount = marketForHeat.consumes.filter((g) => (marketForHeat.stock[g] ?? 0) <= 2).length;
+        const highCount = marketForHeat.produces.filter((g) => (marketForHeat.stock[g] ?? 0) >= 10).length;
         const hCol = lowCount > highCount ? '#ffb469' : highCount > 0 ? '#64f4df' : '#7cc4ff';
         heatRing = `<circle cx="${poi.x}" cy="${poi.y}" r="${poi.size + 15}" fill="none" stroke="${hCol}" stroke-width="2" stroke-dasharray="4 3" opacity="0.9"/>`;
       }
@@ -272,7 +275,13 @@ function renderSystemOrbitalMap(
               : poi.kind === 'base' && poi.station
                 ? `${poi.station.claimed ? 'OWNED' : 'NEUTRAL'} Mk.${poi.station.level}`
                 : poi.kind === 'planet' && poi.hub
-                  ? `${poi.hub.archetype.toUpperCase()}${poi.hub.outpostSettled ? ' · OUTPOST' : ''}`
+                  ? poi.commercialFacilityDiscovered
+                    ? `${poi.hub.archetype.toUpperCase()}${poi.hub.outpostSettled ? ' · OUTPOST' : ''}`
+                    : poi.hub.outpostSettled
+                      ? 'OUTPOST'
+                      : poi.explored
+                        ? 'SURVEYED'
+                        : 'UNSURVEYED'
                   : onCooldown
                     ? `RECHARGE ${cdSec}s`
                     : poi.subtitle.toUpperCase();
@@ -315,6 +324,27 @@ function renderSystemOrbitalMap(
         <text class="node-sublabel num" x="${lx}" y="${ly + 1}" text-anchor="middle" style="fill:#64f4df">${distPx}u</text>
       `;
     }
+  } else if (selection?.kind === 'empty' && (selection.nodeId === undefined || selection.nodeId === node.id)) {
+    const coordOk = validateSystemCoordinates(selection.worldX, selection.worldY).valid;
+    const retCol = coordOk ? '#64f4df' : '#ffb469';
+    const distPx = flagshipHere ? Math.round(Math.hypot(selection.worldX - shipLocal.x, selection.worldY - shipLocal.y)) : 0;
+    const lx = Math.round((shipLocal.x + selection.worldX) / 2);
+    const ly = Math.round((shipLocal.y + selection.worldY) / 2 - 8);
+    navVectorLocalSvg = `
+      <g class="coord-target-reticle" data-coord-reticle="true" aria-hidden="true">
+        ${
+          flagshipHere && coordOk
+            ? `<line class="nav-vector-local" x1="${shipLocal.x.toFixed(1)}" y1="${shipLocal.y.toFixed(1)}" x2="${selection.worldX.toFixed(1)}" y2="${selection.worldY.toFixed(1)}" stroke="${retCol}" stroke-width="1.4" stroke-dasharray="5 4" opacity="0.86"/>
+               <rect x="${lx - 22}" y="${ly - 9}" width="44" height="15" rx="4" fill="#061224" stroke="${retCol}" stroke-width="0.9"/>
+               <text class="node-sublabel num" x="${lx}" y="${ly + 1}" text-anchor="middle" style="fill:${retCol}">${distPx}u</text>`
+            : ''
+        }
+        <circle cx="${selection.worldX.toFixed(1)}" cy="${selection.worldY.toFixed(1)}" r="10" fill="none" stroke="${retCol}" stroke-width="1.4" stroke-dasharray="3 2"/>
+        <line x1="${(selection.worldX - 14).toFixed(1)}" y1="${selection.worldY.toFixed(1)}" x2="${(selection.worldX + 14).toFixed(1)}" y2="${selection.worldY.toFixed(1)}" stroke="${retCol}" stroke-width="1"/>
+        <line x1="${selection.worldX.toFixed(1)}" y1="${(selection.worldY - 14).toFixed(1)}" x2="${selection.worldX.toFixed(1)}" y2="${(selection.worldY + 14).toFixed(1)}" stroke="${retCol}" stroke-width="1"/>
+        <text class="node-sublabel num" x="${selection.worldX.toFixed(1)}" y="${(selection.worldY + 22).toFixed(1)}" text-anchor="middle" style="fill:${retCol}">${Math.round(selection.worldX)}, ${Math.round(selection.worldY)}</text>
+      </g>
+    `;
   }
 
   const lf = flagshipHere && state.localFlight?.nodeId === node.id ? state.localFlight : null;
@@ -322,6 +352,12 @@ function renderSystemOrbitalMap(
     ? `<g class="local-flight-group" aria-hidden="true">
          <line class="local-flight-vector" x1="${lf.fromX.toFixed(1)}" y1="${lf.fromY.toFixed(1)}" x2="${lf.toX.toFixed(1)}" y2="${lf.toY.toFixed(1)}" stroke="rgba(100,244,223,0.35)" stroke-width="1.4" stroke-dasharray="4 4"/>
          <line class="craft-trail local-flight-trail" x1="${lf.fromX.toFixed(1)}" y1="${lf.fromY.toFixed(1)}" x2="${shipLocal.x.toFixed(1)}" y2="${shipLocal.y.toFixed(1)}" stroke="#64f4df" stroke-opacity="0.78"/>
+         ${
+           lf.targetPoiId === null
+             ? `<circle cx="${lf.toX.toFixed(1)}" cy="${lf.toY.toFixed(1)}" r="7" fill="none" stroke="#64f4df" stroke-width="1.3" stroke-dasharray="3 2"/>
+                <circle cx="${lf.toX.toFixed(1)}" cy="${lf.toY.toFixed(1)}" r="2.2" fill="#64f4df"/>`
+             : ''
+         }
        </g>`
     : '';
 
@@ -330,15 +366,17 @@ function renderSystemOrbitalMap(
     .map((m) => {
       const target = activePois.find((p) => p.id === m.poiId);
       if (!target) return '';
+      const ax = typeof m.originX === 'number' && Number.isFinite(m.originX) ? m.originX : flagshipHere ? shipLocal.x : cx;
+      const ay = typeof m.originY === 'number' && Number.isFinite(m.originY) ? m.originY : flagshipHere ? shipLocal.y : cy;
       const span = Math.max(1000, m.endTime - m.startTime);
       const progress = Math.max(0.05, Math.min(0.98, (now - m.startTime) / span));
-      const x = cx + (target.x - cx) * progress;
-      const y = cy + (target.y - cy) * progress;
-      const angle = (Math.atan2(target.y - cy, target.x - cx) * 180) / Math.PI;
+      const x = ax + (target.x - ax) * progress;
+      const y = ay + (target.y - ay) * progress;
+      const angle = (Math.atan2(target.y - ay, target.x - ax) * 180) / Math.PI;
       const color = m.kind === 'crew' ? '#64f4df' : '#ffb469';
       return `
-        <g class="live-craft" data-mission-id="${escapeHtml(m.id)}" data-ax="${cx}" data-ay="${cy}" data-tx="${target.x}" data-ty="${target.y}" data-start="${m.startTime}" data-end="${m.endTime}">
-          <line class="craft-trail" x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${color}" stroke-opacity="0.45"/>
+        <g class="live-craft" data-mission-id="${escapeHtml(m.id)}" data-ax="${ax}" data-ay="${ay}" data-tx="${target.x}" data-ty="${target.y}" data-start="${m.startTime}" data-end="${m.endTime}">
+          <line class="craft-trail" x1="${ax}" y1="${ay}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${color}" stroke-opacity="0.45"/>
           <g transform="translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${angle.toFixed(1)})">
             ${shipSpriteSvg(m.kind)}
           </g>
@@ -560,15 +598,18 @@ export function renderStarMap(
     .map((m) => {
       const target = sector.nodes.find((n) => n.id === m.nodeId);
       if (!target || !target.revealed) return '';
+      const originNode = sector.nodes.find((n) => n.id === (m.originNodeId ?? curNode.id)) || curNode;
+      const ax = typeof m.originX === 'number' && Number.isFinite(m.originX) ? m.originX : originNode.x;
+      const ay = typeof m.originY === 'number' && Number.isFinite(m.originY) ? m.originY : originNode.y;
       const span = Math.max(1000, m.endTime - m.startTime);
       const progress = Math.max(0.04, Math.min(0.98, (now - m.startTime) / span));
-      const x = curNode.x + (target.x - curNode.x) * progress;
-      const y = curNode.y + (target.y - curNode.y) * progress;
-      const angle = (Math.atan2(target.y - curNode.y, target.x - curNode.x) * 180) / Math.PI;
+      const x = ax + (target.x - ax) * progress;
+      const y = ay + (target.y - ay) * progress;
+      const angle = (Math.atan2(target.y - ay, target.x - ax) * 180) / Math.PI;
       const color = m.kind === 'crew' ? '#64f4df' : '#ffb469';
       return `
-        <g class="live-craft" data-mission-id="${escapeHtml(m.id)}" data-ax="${curNode.x}" data-ay="${curNode.y}" data-tx="${target.x}" data-ty="${target.y}" data-start="${m.startTime}" data-end="${m.endTime}">
-          <line class="craft-trail" x1="${curNode.x}" y1="${curNode.y}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${color}" stroke-opacity="0.45"/>
+        <g class="live-craft" data-mission-id="${escapeHtml(m.id)}" data-ax="${ax}" data-ay="${ay}" data-tx="${target.x}" data-ty="${target.y}" data-start="${m.startTime}" data-end="${m.endTime}">
+          <line class="craft-trail" x1="${ax}" y1="${ay}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${color}" stroke-opacity="0.45"/>
           <g transform="translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${angle.toFixed(1)})">
             ${shipSpriteSvg(m.kind)}
           </g>

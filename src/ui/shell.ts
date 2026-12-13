@@ -6,6 +6,7 @@ import {
   assignFleetCommander,
   buyHubGood,
   cancelActivityAction,
+  cancelLocalFlight,
   captainDowngradeCard,
   claimSystemStation,
   depositWarehouseGood,
@@ -16,6 +17,7 @@ import {
   drawRollingCard,
   executeSectorJump,
   exploreCelestialBody,
+  flyToSystemCoordinates,
   flyToSystemPoi,
   jettisonCargoItem,
   launchProbeMission,
@@ -58,6 +60,7 @@ import { getGoodDef, type GoodId } from '../scripts/goods';
 import { MUSIC_TRACKS, musicSynth } from '../scripts/music';
 import { evaluatePowerNetwork, isModulePowered } from '../scripts/power';
 import {
+  clampSystemCoord,
   createFreshState,
   formatDuration,
   formatNum,
@@ -600,11 +603,17 @@ export class StarwardShell {
       const dockedPoi = isDockedAt(this.state, curNode.id)
         ? curNode?.system?.pois.find((p) => p.id === this.state.dockedStation?.poiId)
         : null;
-      const localFlightPoi = this.state.localFlight
-        ? this.state.sector.nodes
-            .find((n) => n.id === this.state.localFlight?.nodeId)
-            ?.system?.pois.find((p) => p.id === this.state.localFlight?.targetPoiId)
-        : null;
+      const lf = this.state.localFlight;
+      const localFlightPoi =
+        lf && lf.targetPoiId
+          ? this.state.sector.nodes
+              .find((n) => n.id === lf.nodeId)
+              ?.system?.pois.find((p) => p.id === lf.targetPoiId)
+          : null;
+      const localFlightCoordLabel =
+        lf && !lf.targetPoiId
+          ? lf.destinationLabel || `(${Math.round(lf.toX)}, ${Math.round(lf.toY)})`
+          : null;
       const viewNode =
         this.activeSystemNodeId !== null
           ? this.state.sector.nodes.find((n) => n.id === this.activeSystemNodeId)
@@ -614,13 +623,15 @@ export class StarwardShell {
         ? `Transit → ${travelDest.name}`
         : localFlightPoi
           ? `Approach → ${localFlightPoi.name}`
-          : this.activeSystemNodeId !== null
-            ? dockedPoi && this.activeSystemNodeId === curNode.id
-              ? `Docked · ${dockedPoi.name}`
-              : `S${this.state.sector.depth} / ${viewNode?.name || 'System'}${isRemoteView ? ' (Remote)' : ''}`
-            : dockedPoi
-              ? `Docked · ${dockedPoi.name}`
-              : `S${this.state.sector.depth} · ${curNode?.name || 'Deep Space'}`;
+          : localFlightCoordLabel
+            ? `Course → ${localFlightCoordLabel}`
+            : this.activeSystemNodeId !== null
+              ? dockedPoi && this.activeSystemNodeId === curNode.id
+                ? `Docked · ${dockedPoi.name}`
+                : `S${this.state.sector.depth} / ${viewNode?.name || 'System'}${isRemoteView ? ' (Remote)' : ''}`
+              : dockedPoi
+                ? `Docked · ${dockedPoi.name}`
+                : `S${this.state.sector.depth} · ${curNode?.name || 'Deep Space'}`;
       if (locBtnEl) {
         locBtnEl.classList.toggle('in-transit', Boolean(this.state.shipTravel || this.state.localFlight));
       }
@@ -743,7 +754,7 @@ export class StarwardShell {
     }
 
     if (active.kind === 'contextual') {
-      const html = renderContextDrawerHtml(this.state, active.selection, now);
+      const html = renderContextDrawerHtml(this.state, active.selection, now, this.activeSystemNodeId);
       if (!html) {
         this.ui.closeToMap(this.state);
         this.overlayLayerEl.hidden = true;
@@ -1070,7 +1081,15 @@ export class StarwardShell {
     }
 
     fx.playTone('scan', this.state.sfxEnabled);
-    const sel: ContextSelection = { kind: 'empty', worldX: ev.worldX, worldY: ev.worldY };
+    const sel: ContextSelection =
+      this.activeSystemNodeId !== null
+        ? {
+            kind: 'empty',
+            nodeId: this.activeSystemNodeId,
+            worldX: Math.round(ev.worldX),
+            worldY: Math.round(ev.worldY),
+          }
+        : { kind: 'empty', worldX: Math.round(ev.worldX), worldY: Math.round(ev.worldY) };
     this.lastMapSelection = sel;
     this.ui.selectContext(sel, this.state);
     this.syncOverlayHistoryState();
@@ -1098,12 +1117,43 @@ export class StarwardShell {
 
     const trigger = targetEl?.closest('[data-action]') as HTMLElement | null;
     if (!trigger) {
-      // Tapping empty space on the map clears an open contextual drawer cleanly
-      if (this.ui.getActive().kind === 'contextual' && targetEl && this.mapEl.contains(targetEl)) {
-        fx.playTone('click', this.state.sfxEnabled);
-        this.lastMapSelection = null;
-        this.ui.closeToMap(this.state);
-        this.renderAll();
+      if (targetEl && this.mapEl.contains(targetEl)) {
+        const uiActive = this.ui.getActive();
+        if (this.activeSystemNodeId !== null) {
+          const pt = this.viewport.clientToWorld(ev.clientX, ev.clientY);
+          const sel: ContextSelection = {
+            kind: 'empty',
+            nodeId: this.activeSystemNodeId,
+            worldX: Math.round(pt.worldX),
+            worldY: Math.round(pt.worldY),
+          };
+          fx.playTone('scan', this.state.sfxEnabled);
+          this.lastMapSelection = sel;
+          this.ui.selectContext(sel, this.state);
+          this.syncOverlayHistoryState();
+          this.renderAll();
+          return;
+        }
+        if (uiActive.kind === 'contextual' && uiActive.selection?.kind !== 'empty') {
+          fx.playTone('click', this.state.sfxEnabled);
+          this.lastMapSelection = null;
+          this.ui.closeToMap(this.state);
+          this.renderAll();
+          return;
+        }
+        if (uiActive.kind === 'none' || (uiActive.kind === 'contextual' && uiActive.selection?.kind === 'empty')) {
+          const pt = this.viewport.clientToWorld(ev.clientX, ev.clientY);
+          const sel: ContextSelection = {
+            kind: 'empty',
+            worldX: Math.round(pt.worldX),
+            worldY: Math.round(pt.worldY),
+          };
+          fx.playTone('scan', this.state.sfxEnabled);
+          this.lastMapSelection = sel;
+          this.ui.selectContext(sel, this.state);
+          this.syncOverlayHistoryState();
+          this.renderAll();
+        }
       }
       return;
     }
@@ -1186,9 +1236,19 @@ export class StarwardShell {
       case 'inspect-space': {
         fx.playTone('scan', this.state.sfxEnabled);
         if (this.activeSystemNodeId !== null) {
-          this.activeSystemNodeId = null;
-          this.visualShipPos = null;
-          this.viewport.reset();
+          const localPos = getFlagshipLocalPosition(this.state);
+          const pt = clampSystemCoord(localPos.x + 48, localPos.y + 32);
+          const sel: ContextSelection = {
+            kind: 'empty',
+            nodeId: this.activeSystemNodeId,
+            worldX: Math.round(pt.x),
+            worldY: Math.round(pt.y),
+          };
+          this.lastMapSelection = sel;
+          this.ui.selectContext(sel, this.state);
+          this.syncOverlayHistoryState();
+          this.renderAll(now);
+          return;
         }
         const shipPos = getFlagshipSectorPosition(this.state);
         const sel: ContextSelection = {
@@ -1276,6 +1336,22 @@ export class StarwardShell {
         const out = flyToSystemPoi(this.state, nodeId, poiId, now);
         this.applyOutcomes([out]);
         this.ensureShipAnimationLoop();
+        return;
+      }
+
+      case 'fly-coords': {
+        const nodeId = Number(trigger.dataset.node ?? -1);
+        const targetX = Number(trigger.dataset.x);
+        const targetY = Number(trigger.dataset.y);
+        const out = flyToSystemCoordinates(this.state, nodeId, targetX, targetY, now);
+        this.applyOutcomes([out]);
+        this.ensureShipAnimationLoop();
+        return;
+      }
+
+      case 'cancel-local-flight': {
+        const out = cancelLocalFlight(this.state, now);
+        this.applyOutcomes([out]);
         return;
       }
 

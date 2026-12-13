@@ -338,7 +338,7 @@ function buildHubMeta(archetype: HubArchetype, depth: number): PlanetHubMeta {
     outpostReserved: {},
     outpostCargoModules: 0,
     outpostCapabilities: archetype === 'Industrial' ? ['outpost_fab', 'refinery'] : ['outpost_fab'],
-    market: createMarketForPoi(chain.produces, chain.consumes, depth),
+    market: createMarketForPoi(chain.produces, chain.consumes, depth, 'hub'),
   };
 }
 
@@ -481,10 +481,8 @@ export function generateStarSystem(
       kind: 'planet',
       persistent: true,
       name: `${nodeName} ${ROMAN[i]}`,
-      subtitle: hub ? HUB_PROFILES[hub.archetype].label : `Fixed ${sub.name}`,
-      description: hub
-        ? `Habitable world with a live ${hub.archetype} market supply chain. Inspect & survey surface sites, trade goods, and build expandable Outposts.`
-        : `Uninhabited ${sub.name} orbiting ${nodeName}. Land or run orbital survey to reveal resources & installations.`,
+      subtitle: `Unconfirmed ${sub.name}`,
+      description: `Unconfirmed ${sub.name} at fixed coordinates in ${nodeName}. Approach and survey surface sites to reveal pre-existing installations.`,
       orbitRadius: orbitR,
       angleDeg: angle,
       x,
@@ -493,8 +491,10 @@ export function generateStarSystem(
       size: sub.name === 'Gas Giant' ? 12 : Math.round(randRange(rng, 8, 11)),
       hasRings,
       moons: moonCount,
-      explored: isAnchor && i === 0,
-      installationsRevealed: Boolean(hub),
+      explored: false,
+      installationsRevealed: false,
+      commercialFacilityDiscovered: false,
+      hasCommercialInfrastructure: Boolean(hub),
       yieldMult: Number((sub.mult * (1 + (depth - 1) * 0.16)).toFixed(2)),
       dataBonus: 5 + depth,
       dmBonus: 0,
@@ -571,6 +571,10 @@ export function generateStarSystem(
     dmBonus: 0,
     lastHarvestedAt: 0,
     consumed: false,
+    explored: true,
+    installationsRevealed: true,
+    commercialFacilityDiscovered: true,
+    hasCommercialInfrastructure: true,
     station: {
       level: 1,
       specialty,
@@ -582,7 +586,7 @@ export function generateStarSystem(
       reservedCargo: {},
       storageCapacity: INITIAL_PRICES.prototype.stationBaseStorageCap,
       capabilities: stCapabilities,
-      market: createMarketForPoi(stChain.produces, stChain.consumes, depth),
+      market: createMarketForPoi(stChain.produces, stChain.consumes, depth, 'station'),
     },
   });
 

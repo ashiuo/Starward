@@ -311,6 +311,7 @@ test('Zero-Resource Starting Economy: strictly 0 CR/resources/cargo and legitima
   flyToSystemPoi(state, 0, hubPoi.id, cursor + 400);
   cursor += 6_400;
   advanceSimulation(state, cursor);
+  exploreCelestialBody(state, 0, hubPoi.id, cursor + 50);
   state.cargo.rations = 2;
   sellHubGood(state, 0, hubPoi.id, 'rations', 1, cursor + 100);
   assert.ok(state.credits > creditsAfterRefine, 'Hub market sale earns legitimate credits');

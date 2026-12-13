@@ -58,23 +58,29 @@ export function renderHudBar(
   const dockedPoi = isDockedAt(state, curNode.id)
     ? curNode?.system?.pois.find((p) => p.id === state.dockedStation?.poiId)
     : null;
-  const localFlightPoi = state.localFlight
+  const localFlightPoi = state.localFlight?.targetPoiId
     ? state.sector.nodes
         .find((n) => n.id === state.localFlight?.nodeId)
         ?.system?.pois.find((p) => p.id === state.localFlight?.targetPoiId)
     : null;
+  const localFlightCoordLabel =
+    state.localFlight && !localFlightPoi
+      ? state.localFlight.destinationLabel || `(${Math.round(state.localFlight.toX)}, ${Math.round(state.localFlight.toY)})`
+      : null;
 
   const locationShort = state.shipTravel
     ? `Transit → ${destNode?.name || 'System'}`
     : localFlightPoi
       ? `Approach → ${localFlightPoi.name}`
-      : activeSystemNode
-        ? dockedPoi && activeSystemNode.id === curNode.id
-          ? `Docked · ${dockedPoi.name}`
-          : `S${state.sector.depth} / ${activeSystemNode.name}${activeSystemNode.id !== state.currentNodeId ? ' (Remote)' : ''}`
-        : dockedPoi
-          ? `Docked · ${dockedPoi.name}`
-          : `S${state.sector.depth} · ${curNode?.name || 'Anchor'}`;
+      : localFlightCoordLabel
+        ? `Course → ${localFlightCoordLabel}`
+        : activeSystemNode
+          ? dockedPoi && activeSystemNode.id === curNode.id
+            ? `Docked · ${dockedPoi.name}`
+            : `S${state.sector.depth} / ${activeSystemNode.name}${activeSystemNode.id !== state.currentNodeId ? ' (Remote)' : ''}`
+          : dockedPoi
+            ? `Docked · ${dockedPoi.name}`
+            : `S${state.sector.depth} · ${curNode?.name || 'Anchor'}`;
 
   const menuOpen = activeInterface.kind === 'navMenu';
   const simPausedCrit = state.calendar.pausedByCriticalEvent;
@@ -194,7 +200,9 @@ export function renderMapEdgeControls(
     inSystemView
       ? `<button type="button" class="map-edge-btn accent-outline" data-action="exit-system">← Sector Map</button>
          <button type="button" class="map-edge-btn" data-action="start-sweep-cards" data-node="${activeSystemNodeId}" ${stationedInViewedSystem ? '' : 'disabled'} title="${stationedInViewedSystem ? 'Draw contacts deck in this system' : 'Requires Flagship stationed in this system'}">Sweep Contacts</button>
-         ${stationedInViewedSystem ? '<button type="button" class="map-edge-btn" data-action="select-flagship">Flagship</button>' : ''}`
+         ${stationedInViewedSystem ? '<button type="button" class="map-edge-btn" data-action="select-flagship">Flagship</button>' : ''}
+         <button type="button" class="map-edge-btn" data-action="inspect-space" title="Select Local Coordinates">Coords</button>
+         ${stationedInViewedSystem && state.localFlight ? '<button type="button" class="map-edge-btn warn-active" data-action="cancel-local-flight" title="Stop Local Course">All Stop</button>' : ''}`
       : `${
           curNode.entered && !state.shipTravel
             ? `<button type="button" class="map-edge-btn accent-outline" data-action="enter-system" data-node="${curNode.id}">Enter ${escapeHtml(curNode.name)}</button>`

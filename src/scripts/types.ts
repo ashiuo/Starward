@@ -114,6 +114,8 @@ export interface MarketState {
   produces: GoodId[];
   consumes: GoodId[];
   stock: Partial<Record<GoodId, number>>;
+  creditReserve?: number;
+  maxCreditReserve?: number;
   lastTickAt: number;
 }
 
@@ -164,6 +166,8 @@ export interface SystemPoi {
   parentPlanetId?: string;
   explored?: boolean;
   installationsRevealed?: boolean;
+  commercialFacilityDiscovered?: boolean;
+  hasCommercialInfrastructure?: boolean;
   yieldMult: number;
   dataBonus: number;
   dmBonus: number;
@@ -239,6 +243,7 @@ export interface PoiDelta {
   encounterResolved?: boolean;
   explored?: boolean;
   installationsRevealed?: boolean;
+  commercialFacilityDiscovered?: boolean;
   stationLevel?: number;
   stationClaimed?: boolean;
   stationCrewId?: string | null;
@@ -247,6 +252,7 @@ export interface PoiDelta {
   stationStorageCapacity?: number;
   lastDockAt?: number;
   marketStock?: Partial<Record<GoodId, number>>;
+  marketCreditReserve?: number;
   outpostSettled?: boolean;
   outpostLevel?: number;
   outpostCrewId?: string | null;
@@ -270,6 +276,7 @@ export interface NodeDelta {
 export interface SectorDelta {
   depth: number;
   seed: number;
+  marketDiscoveryModel?: number;
   nodeDeltas: Record<number, NodeDelta>;
   discoveredNeighborIds?: string[];
 }
@@ -481,6 +488,9 @@ export interface ActiveMission {
   poiId?: string;
   crewId: string | null;
   label: string;
+  originNodeId?: number;
+  originX?: number;
+  originY?: number;
   startTime: number;
   endTime: number;
   durationSec: number;
@@ -519,7 +529,8 @@ export interface LocalShipPosition {
 export interface LocalFlightState {
   scope: 'system';
   nodeId: number;
-  targetPoiId: string;
+  targetPoiId: string | null;
+  destinationLabel?: string;
   fromX: number;
   fromY: number;
   toX: number;
@@ -541,7 +552,7 @@ export type ContextSelection =
   | { kind: 'neighbor'; markerId: string }
   | { kind: 'poi'; nodeId: number; poiId: string; subTab?: 'overview' | 'trade' | 'contracts' | 'facility' | 'outpost' }
   | { kind: 'flagship' }
-  | { kind: 'empty'; worldX: number; worldY: number };
+  | { kind: 'empty'; worldX: number; worldY: number; nodeId?: number };
 
 export type PopupKind =
   | null

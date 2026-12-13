@@ -186,11 +186,34 @@ export function getFlagshipSectorPosition(state: GameState): {
   };
 }
 
+export const SYSTEM_MIN_X = 24;
+export const SYSTEM_MAX_X = 876;
+export const SYSTEM_MIN_Y = 28;
+export const SYSTEM_MAX_Y = 492;
+
 export function clampSystemCoord(x: number, y: number): { x: number; y: number } {
   return {
-    x: Number(Math.max(24, Math.min(876, x)).toFixed(1)),
-    y: Number(Math.max(28, Math.min(492, y)).toFixed(1)),
+    x: Number(Math.max(SYSTEM_MIN_X, Math.min(SYSTEM_MAX_X, x)).toFixed(1)),
+    y: Number(Math.max(SYSTEM_MIN_Y, Math.min(SYSTEM_MAX_Y, y)).toFixed(1)),
   };
+}
+
+export function validateSystemCoordinates(
+  x: number,
+  y: number,
+): { valid: boolean; x: number; y: number; reason?: string } {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    return { valid: false, x: 0, y: 0, reason: 'Invalid coordinates — expected finite numeric X and Y.' };
+  }
+  if (x < SYSTEM_MIN_X || x > SYSTEM_MAX_X || y < SYSTEM_MIN_Y || y > SYSTEM_MAX_Y) {
+    return {
+      valid: false,
+      x,
+      y,
+      reason: `Coordinates (${Math.round(x)}, ${Math.round(y)}) are outside system bounds (${SYSTEM_MIN_X}..${SYSTEM_MAX_X}, ${SYSTEM_MIN_Y}..${SYSTEM_MAX_Y}).`,
+    };
+  }
+  return { valid: true, x: Number(x.toFixed(1)), y: Number(y.toFixed(1)) };
 }
 
 export function getPoiApproachRangePx(poi: SystemPoi): number {
@@ -311,6 +334,176 @@ export function isWithinDockingRange(state: GameState, nodeId: number, poiId: st
   if (isDockedAt(state, nodeId, poiId)) return true;
   const dist = getDistanceToPoi(state, nodeId, poiId);
   return dist !== null && dist <= getPoiDockingRangePx(poi) + 0.5;
+}
+
+export interface MarketAccessEvaluation {
+  bodyDiscovered: boolean;
+  bodySurveyed: boolean;
+  installationsRevealed: boolean;
+  commercialFacilityDiscovered: boolean;
+  marketExists: boolean;
+  physicallyAccessible: boolean;
+  tradePermitted: boolean;
+  allowed: boolean;
+  stage:
+    | 'ready'
+    | 'body_undiscovered'
+    | 'survey_required'
+    | 'installations_unrevealed'
+    | 'commercial_undiscovered'
+    | 'no_market'
+    | 'wrong_system'
+    | 'in_transit'
+    | 'docking_required'
+    | 'approach_required'
+    | 'embargoed';
+  reason: string;
+}
+
+export function evaluateMarketAccess(state: GameState, nodeId: number, poiId: string): MarketAccessEvaluation {
+  const node = state.sector.nodes.find((n) => n.id === nodeId);
+  const poi = node?.system?.pois.find((p) => p.id === poiId && !p.consumed);
+  const bodyDiscovered = Boolean(node && node.revealed && (node.entered || node.id === state.currentNodeId) && poi);
+  const isStation = Boolean(poi?.kind === 'base' && poi.station);
+  const isNonCommercialKind = !poi || poi.kind === 'deposit' || poi.kind === 'asteroids' || poi.kind === 'encounter';
+  const rawMarket = !isNonCommercialKind ? poi?.hub?.market || poi?.station?.market : undefined;
+  const marketExists = Boolean(
+    rawMarket && (isStation || (poi?.hasCommercialInfrastructure ?? Boolean(poi?.hub?.market))),
+  );
+  const bodySurveyed = isStation ? poi?.explored ?? true : Boolean(poi?.explored);
+  const installationsRevealed = isStation ? poi?.installationsRevealed ?? true : Boolean(poi?.installationsRevealed);
+  const commercialFacilityDiscovered = isStation
+    ? poi?.commercialFacilityDiscovered ?? Boolean(poi?.station?.market)
+    : Boolean(poi?.commercialFacilityDiscovered);
+
+  const faction = poi?.hub?.faction || poi?.station?.faction || 'league';
+  const rep = state.reputation[faction] ?? 0;
+  const tradePermitted = rep > -40;
+
+  let physicallyAccessible = false;
+  if (bodyDiscovered && !state.shipTravel && state.currentNodeId === nodeId && !state.localFlight) {
+    physicallyAccessible = isStation ? isDockedAt(state, nodeId, poiId) : isWithinApproachRange(state, nodeId, poiId);
+  }
+
+  const baseResult = {
+    bodyDiscovered,
+    bodySurveyed,
+    installationsRevealed,
+    commercialFacilityDiscovered,
+    marketExists,
+    physicallyAccessible,
+    tradePermitted,
+  };
+
+  if (!bodyDiscovered || !node || !poi) {
+    return {
+      ...baseResult,
+      allowed: false,
+      stage: 'body_undiscovered',
+      reason: 'Target celestial body has not been discovered yet.',
+    };
+  }
+
+  if (state.shipTravel) {
+    return {
+      ...baseResult,
+      allowed: false,
+      stage: 'in_transit',
+      reason: `Flagship is in warp transit — wait until arrival to access ${poi.name}.`,
+    };
+  }
+  if (state.currentNodeId !== nodeId) {
+    return {
+      ...baseResult,
+      allowed: false,
+      stage: 'wrong_system',
+      reason: `Warp to ${node.name} first to access ${poi.name}.`,
+    };
+  }
+  if (state.localFlight) {
+    return {
+      ...baseResult,
+      allowed: false,
+      stage: 'in_transit',
+      reason: `Wait for local flight to arrive before accessing ${poi.name}.`,
+    };
+  }
+
+  if (!isStation) {
+    if (!physicallyAccessible) {
+      return {
+        ...baseResult,
+        allowed: false,
+        stage: 'approach_required',
+        reason: `Fly within approach range of ${poi.name} to access surface sites and facilities.`,
+      };
+    }
+    if (!bodySurveyed) {
+      return {
+        ...baseResult,
+        allowed: false,
+        stage: 'survey_required',
+        reason: `Survey ${poi.name} first to reveal surface facts and any commercial facilities.`,
+      };
+    }
+    if (!installationsRevealed) {
+      return {
+        ...baseResult,
+        allowed: false,
+        stage: 'installations_unrevealed',
+        reason: `Installations on ${poi.name} have not been revealed yet.`,
+      };
+    }
+    if (!marketExists) {
+      return {
+        ...baseResult,
+        allowed: false,
+        stage: 'no_market',
+        reason: `${poi.name} has no commercial trading hub.`,
+      };
+    }
+    if (!commercialFacilityDiscovered) {
+      return {
+        ...baseResult,
+        allowed: false,
+        stage: 'commercial_undiscovered',
+        reason: `Commercial trading facility on ${poi.name} has not been discovered yet.`,
+      };
+    }
+  } else {
+    if (!marketExists) {
+      return {
+        ...baseResult,
+        allowed: false,
+        stage: 'no_market',
+        reason: `${poi.name} has no active exchange.`,
+      };
+    }
+    if (!physicallyAccessible) {
+      return {
+        ...baseResult,
+        allowed: false,
+        stage: 'docking_required',
+        reason: `Dock at ${poi.name} first to trade with station market.`,
+      };
+    }
+  }
+
+  if (!tradePermitted) {
+    return {
+      ...baseResult,
+      allowed: false,
+      stage: 'embargoed',
+      reason: `Trade embargo active with ${faction} (standing ${rep}; requires > -40).`,
+    };
+  }
+
+  return {
+    ...baseResult,
+    allowed: true,
+    stage: 'ready',
+    reason: '',
+  };
 }
 
 export function passiveDataPerMin(state: GameState): number {
@@ -612,6 +805,12 @@ export function dehydrateSector(sector: StarSector): SectorDelta {
         poi.station?.market && stockChanged(poi.station.market.stock, basePoi?.station?.market.stock);
       const hubMarketDirty =
         poi.hub?.market && stockChanged(poi.hub.market.stock, basePoi?.hub?.market.stock);
+      const stReserveDirty =
+        poi.station?.market?.creditReserve !== undefined &&
+        poi.station.market.creditReserve !== basePoi?.station?.market?.creditReserve;
+      const hubReserveDirty =
+        poi.hub?.market?.creditReserve !== undefined &&
+        poi.hub.market.creditReserve !== basePoi?.hub?.market?.creditReserve;
 
       const stationDirty =
         poi.station &&
@@ -621,7 +820,8 @@ export function dehydrateSector(sector: StarSector): SectorDelta {
           poi.station.assignedCrewId !== null ||
           Boolean(hasWarehouse) ||
           Boolean(hasStRes) ||
-          Boolean(stMarketDirty));
+          Boolean(stMarketDirty) ||
+          Boolean(stReserveDirty));
 
       const hasOutpostStorage = poi.hub?.outpostStorage && Object.values(poi.hub.outpostStorage).some((v) => (v || 0) > 0);
       const hasOutpostRes = poi.hub?.outpostReserved && Object.values(poi.hub.outpostReserved).some((v) => (v || 0) > 0);
@@ -633,7 +833,8 @@ export function dehydrateSector(sector: StarSector): SectorDelta {
           (poi.hub.outpostCargoModules ?? 0) > 0 ||
           Boolean(hasOutpostStorage) ||
           Boolean(hasOutpostRes) ||
-          Boolean(hubMarketDirty));
+          Boolean(hubMarketDirty) ||
+          Boolean(hubReserveDirty));
 
       const dirty =
         poi.consumed ||
@@ -641,17 +842,20 @@ export function dehydrateSector(sector: StarSector): SectorDelta {
         Boolean(poi.encounter?.resolved) ||
         poi.explored !== basePoi?.explored ||
         poi.installationsRevealed !== basePoi?.installationsRevealed ||
+        poi.commercialFacilityDiscovered !== basePoi?.commercialFacilityDiscovered ||
         stationDirty ||
         hubDirty;
 
       if (dirty) {
-        const marketStock = poi.hub?.market?.stock || poi.station?.market?.stock;
+        const marketObj = poi.hub?.market || poi.station?.market;
+        const marketStock = marketObj?.stock;
         poiDeltas[poi.id] = {
           ...(poi.lastHarvestedAt > 0 ? { lastHarvestedAt: poi.lastHarvestedAt } : {}),
           ...(poi.consumed ? { consumed: true } : {}),
           ...(poi.encounter?.resolved ? { encounterResolved: true } : {}),
           ...(poi.explored ? { explored: true } : {}),
           ...(poi.installationsRevealed ? { installationsRevealed: true } : {}),
+          ...(poi.commercialFacilityDiscovered ? { commercialFacilityDiscovered: true } : {}),
           ...(poi.station && poi.station.level > 1 ? { stationLevel: poi.station.level } : {}),
           ...(poi.station && poi.station.claimed !== Boolean(basePoi?.station?.claimed)
             ? { stationClaimed: poi.station.claimed }
@@ -662,6 +866,9 @@ export function dehydrateSector(sector: StarSector): SectorDelta {
           ...(poi.station && poi.station.storageCapacity ? { stationStorageCapacity: poi.station.storageCapacity } : {}),
           ...(poi.station && poi.station.lastDockAt > 0 ? { lastDockAt: poi.station.lastDockAt } : {}),
           ...((stMarketDirty || hubMarketDirty) && marketStock ? { marketStock: { ...marketStock } } : {}),
+          ...((stReserveDirty || hubReserveDirty) && marketObj?.creditReserve !== undefined
+            ? { marketCreditReserve: marketObj.creditReserve }
+            : {}),
           ...(poi.hub?.outpostSettled ? { outpostSettled: true } : {}),
           ...(poi.hub && poi.hub.outpostLevel > 0 ? { outpostLevel: poi.hub.outpostLevel } : {}),
           ...(poi.hub && poi.hub.outpostCrewId !== null ? { outpostCrewId: poi.hub.outpostCrewId } : {}),
@@ -709,6 +916,7 @@ export function dehydrateSector(sector: StarSector): SectorDelta {
   return {
     depth: sector.depth,
     seed: sector.seed,
+    marketDiscoveryModel: 2,
     nodeDeltas,
     ...(discoveredNeighborIds.length > 0 ? { discoveredNeighborIds } : {}),
   };
@@ -716,6 +924,8 @@ export function dehydrateSector(sector: StarSector): SectorDelta {
 
 export function hydrateSector(delta: SectorDelta): StarSector {
   const sector = generateSector(delta.depth, delta.seed);
+  const isLegacyMarketSave = (delta.marketDiscoveryModel ?? 0) < 2;
+
   if (Array.isArray(delta.discoveredNeighborIds) && sector.neighborMarkers) {
     const discSet = new Set(delta.discoveredNeighborIds);
     for (const m of sector.neighborMarkers) {
@@ -747,30 +957,52 @@ export function hydrateSector(delta: SectorDelta): StarSector {
 
     for (const poi of node.system.pois) {
       const pd = nd.poiDeltas?.[poi.id];
-      if (!pd) continue;
-      if (pd.lastHarvestedAt) poi.lastHarvestedAt = pd.lastHarvestedAt;
-      if (pd.consumed) poi.consumed = true;
-      if (pd.encounterResolved && poi.encounter) poi.encounter.resolved = true;
-      if (pd.explored !== undefined) poi.explored = pd.explored;
-      if (pd.installationsRevealed !== undefined) poi.installationsRevealed = pd.installationsRevealed;
-      if (poi.station) {
-        if (pd.stationLevel) poi.station.level = pd.stationLevel;
-        if (pd.stationClaimed !== undefined) poi.station.claimed = pd.stationClaimed;
-        if (pd.stationCrewId !== undefined) poi.station.assignedCrewId = pd.stationCrewId;
-        if (pd.stationWarehouse) poi.station.warehouse = { ...pd.stationWarehouse };
-        if (pd.stationReserved) poi.station.reservedCargo = { ...pd.stationReserved };
-        if (pd.stationStorageCapacity) poi.station.storageCapacity = pd.stationStorageCapacity;
-        if (pd.lastDockAt) poi.station.lastDockAt = pd.lastDockAt;
-        if (pd.marketStock) poi.station.market.stock = { ...pd.marketStock };
+      if (pd) {
+        if (pd.lastHarvestedAt) poi.lastHarvestedAt = pd.lastHarvestedAt;
+        if (pd.consumed) poi.consumed = true;
+        if (pd.encounterResolved && poi.encounter) poi.encounter.resolved = true;
+        if (pd.explored !== undefined) poi.explored = pd.explored;
+        if (pd.installationsRevealed !== undefined) poi.installationsRevealed = pd.installationsRevealed;
+        if (pd.commercialFacilityDiscovered !== undefined) {
+          poi.commercialFacilityDiscovered = pd.commercialFacilityDiscovered;
+        }
+        if (poi.station) {
+          if (pd.stationLevel) poi.station.level = pd.stationLevel;
+          if (pd.stationClaimed !== undefined) poi.station.claimed = pd.stationClaimed;
+          if (pd.stationCrewId !== undefined) poi.station.assignedCrewId = pd.stationCrewId;
+          if (pd.stationWarehouse) poi.station.warehouse = { ...pd.stationWarehouse };
+          if (pd.stationReserved) poi.station.reservedCargo = { ...pd.stationReserved };
+          if (pd.stationStorageCapacity) poi.station.storageCapacity = pd.stationStorageCapacity;
+          if (pd.lastDockAt) poi.station.lastDockAt = pd.lastDockAt;
+          if (pd.marketStock) poi.station.market.stock = { ...pd.marketStock };
+          if (pd.marketCreditReserve !== undefined) poi.station.market.creditReserve = pd.marketCreditReserve;
+        }
+        if (poi.hub) {
+          if (pd.outpostSettled) poi.hub.outpostSettled = true;
+          if (pd.outpostLevel) poi.hub.outpostLevel = pd.outpostLevel;
+          if (pd.outpostCrewId !== undefined) poi.hub.outpostCrewId = pd.outpostCrewId;
+          if (pd.outpostStorage) poi.hub.outpostStorage = { ...pd.outpostStorage };
+          if (pd.outpostReserved) poi.hub.outpostReserved = { ...pd.outpostReserved };
+          if (pd.outpostCargoModules !== undefined) poi.hub.outpostCargoModules = pd.outpostCargoModules;
+          if (pd.marketStock) poi.hub.market.stock = { ...pd.marketStock };
+          if (pd.marketCreditReserve !== undefined) poi.hub.market.creditReserve = pd.marketCreditReserve;
+        }
       }
-      if (poi.hub) {
-        if (pd.outpostSettled) poi.hub.outpostSettled = true;
-        if (pd.outpostLevel) poi.hub.outpostLevel = pd.outpostLevel;
-        if (pd.outpostCrewId !== undefined) poi.hub.outpostCrewId = pd.outpostCrewId;
-        if (pd.outpostStorage) poi.hub.outpostStorage = { ...pd.outpostStorage };
-        if (pd.outpostReserved) poi.hub.outpostReserved = { ...pd.outpostReserved };
-        if (pd.outpostCargoModules !== undefined) poi.hub.outpostCargoModules = pd.outpostCargoModules;
-        if (pd.marketStock) poi.hub.market.stock = { ...pd.marketStock };
+
+      // Preserve pre-Task-02 v3 saves where entered hubs were already exposed/traded
+      if (isLegacyMarketSave && poi.hub) {
+        const hadLegacyExposure =
+          Boolean(nd.entered || nd.charted) ||
+          Boolean(pd?.explored) ||
+          Boolean(pd?.installationsRevealed) ||
+          Boolean(pd?.outpostSettled) ||
+          Boolean(pd?.marketStock);
+        if (hadLegacyExposure) {
+          poi.explored = pd?.explored ?? true;
+          poi.installationsRevealed = pd?.installationsRevealed ?? true;
+          poi.commercialFacilityDiscovered = pd?.commercialFacilityDiscovered ?? true;
+          poi.hasCommercialInfrastructure = true;
+        }
       }
     }
 
@@ -930,11 +1162,15 @@ export function hydrateState(raw: unknown, slotIdFallback: SaveSlotId = 'slot-1'
   let localFlight: LocalFlightState | null = null;
   if (!shipTravel && obj.localFlight && typeof obj.localFlight === 'object') {
     const lf = obj.localFlight;
-    const targetPoi = curSystemPois.find((p) => p.id === lf.targetPoiId && !p.consumed);
+    const rawTargetPoiId = typeof lf.targetPoiId === 'string' && lf.targetPoiId.length > 0 ? lf.targetPoiId : null;
+    const targetPoi = rawTargetPoiId
+      ? curSystemPois.find((p) => p.id === rawTargetPoiId && !p.consumed)
+      : null;
+    const coordTargetOk = rawTargetPoiId === null && validateSystemCoordinates(lf.toX, lf.toY).valid;
     if (
       lf.scope === 'system' &&
       lf.nodeId === currentNodeId &&
-      Boolean(targetPoi) &&
+      (Boolean(targetPoi) || coordTargetOk) &&
       Number.isFinite(lf.fromX) &&
       Number.isFinite(lf.fromY) &&
       Number.isFinite(lf.toX) &&
@@ -945,7 +1181,12 @@ export function hydrateState(raw: unknown, slotIdFallback: SaveSlotId = 'slot-1'
       localFlight = {
         scope: 'system',
         nodeId: currentNodeId,
-        targetPoiId: lf.targetPoiId,
+        targetPoiId: rawTargetPoiId,
+        ...(typeof lf.destinationLabel === 'string'
+          ? { destinationLabel: lf.destinationLabel }
+          : rawTargetPoiId === null
+            ? { destinationLabel: `(${Math.round(lf.toX)}, ${Math.round(lf.toY)})` }
+            : {}),
         fromX: lf.fromX,
         fromY: lf.fromY,
         toX: lf.toX,
