@@ -57,12 +57,14 @@ import type {
   FactionId,
   FleetVessel,
   GameState,
+  MarketState,
   PopupKind,
   SaveSlotSummary,
   SectorNode,
   ShipBayKey,
   SystemPoi,
 } from '../scripts/types';
+import { type MarketAccessEvaluation } from '../scripts/state';
 import {
   areAllSectorTargetsMapped,
   getRemoteActionReason,
@@ -99,6 +101,351 @@ function wrapWithDrawer(mainHtml: string, drawerHtml: string | null): { html: st
       </div>
     `,
   };
+}
+
+export interface MarketUiFeedback {
+  nodeId: number;
+  poiId: string;
+  ok: boolean;
+  message: string;
+  at: number;
+}
+
+export interface MarketUiState {
+  side?: 'buy' | 'sell';
+  selectedGoodId?: GoodId | null;
+  qty?: number;
+  feedback?: MarketUiFeedback | null;
+}
+
+function getExploreMilestonesHtml(
+  poi: SystemPoi,
+  busy: ReturnType<typeof isPoiBusy>,
+  hasCommercial: boolean,
+  commercialKnown: boolean,
+): string {
+  const probeCount = poi.probeSurveyCount ?? (poi.probeSurveyed ? 1 : 0);
+  const probeStatus = busy
+    ? 'Survey En Route'
+    : probeCount > 0 || poi.probeSurveyed
+      ? `Complete (${Math.max(1, probeCount)}×)`
+      : 'Not Probed';
+  const infraStatus = hasCommercial
+    ? commercialKnown
+      ? 'Market Discovered'
+      : 'Unconfirmed (Survey Req)'
+    : poi.explored
+      ? 'None Confirmed'
+      : 'Unconfirmed';
+  return `
+    <div class="explore-milestone-grid">
+      <div class="stat-tile"><span>1. Coordinates</span><b class="num">(${Math.round(poi.x)}, ${Math.round(poi.y)})</b></div>
+      <div class="stat-tile"><span>2. Surface Survey</span><b style="color:${poi.explored ? 'var(--accent)' : 'var(--warn)'}">${poi.explored ? 'Complete' : `Pending (+${poi.dataBonus} Data)`}</b></div>
+      <div class="stat-tile"><span>3. Installations</span><b>${poi.installationsRevealed ? 'Revealed' : 'Unconfirmed'}</b></div>
+      <div class="stat-tile"><span>4. Probe Recon</span><b style="color:${probeCount > 0 || poi.probeSurveyed ? 'var(--accent)' : 'var(--text)'}">${escapeHtml(probeStatus)}</b></div>
+      <div class="stat-tile"><span>5. Commercial Hub</span><b style="color:${commercialKnown ? 'var(--accent)' : 'var(--dim)'}">${escapeHtml(infraStatus)}</b></div>
+      <div class="stat-tile"><span>6. Yield Potential</span><b class="num">x${poi.yieldMult}</b></div>
+    </div>
+    <div class="cargo-isolation-note dim">
+      <b>Surface Survey vs Unmanned Probes:</b> Surface Survey runs once per body to reveal pre-existing installations and any commercial hub without fabricating markets. Unmanned Probes conduct repeatable deep scans launched from your flagship's current position.
+    </div>
+  `;
+}
+
+function renderMarketConsoleHtml(
+  state: GameState,
+  node: SectorNode,
+  poi: SystemPoi,
+  market: MarketState,
+  faction: FactionId,
+  facilityLabel: string,
+  marketAccess: MarketAccessEvaluation,
+  skillsTrade: number,
+  detailId: string | undefined,
+  tradeSliderQty: number,
+  marketUi: MarketUiState | undefined,
+  now: number,
+): string {
+  const factionMeta = FACTIONS_CATALOG[faction];
+  const rep = state.reputation[faction] || 0;
+  const feeRate = getTradeFeeRate(poi);
+  const usedCargo = usedCargoWeight(state);
+  const maxCargo = maxCargoCapacity(state);
+  const cargoLeft = Math.max(0, maxCargo - usedCargo);
+  const defaultMaxRes = poi.station ? (1200 + state.sector.depth * 600) * 3 : (900 + state.sector.depth * 450) * 3;
+  const maxReserveCr = Math.round(market.maxCreditReserve ?? defaultMaxRes);
+  const reserveCr = Math.round(market.creditReserve ?? Math.round(maxReserveCr / 3));
+  const reservePct = Math.max(0, Math.min(100, Math.round((reserveCr / Math.max(1, maxReserveCr)) * 100)));
+  const side: 'buy' | 'sell' = marketUi?.side === 'sell' ? 'sell' : 'buy';
+
+  const reqInputsStarved = market.consumes.filter((req) => (market.stock[req] ?? 0) < 1).length;
+  const demandTargets = GOODS_LIST.filter(
+    (g) => market.consumes.includes(g.id) || (market.stock[g.id] ?? 0) <= 3 || isMarketCornered(state, g.id),
+  );
+
+  let selectedGoodId = marketUi?.selectedGoodId || null;
+  if (!selectedGoodId || !getGoodDef(selectedGoodId)) {
+    if (side === 'sell') {
+      const heldFirst =
+        demandTargets.find((g) => getUnreservedGoodQty(state, g.id) > 0) ||
+        GOODS_LIST.find((g) => getUnreservedGoodQty(state, g.id) > 0) ||
+        demandTargets[0] ||
+        GOODS_LIST[0];
+      selectedGoodId = heldFirst.id;
+    } else {
+      const stockFirst =
+        GOODS_LIST.find((g) => market.produces.includes(g.id) && Math.floor(market.stock[g.id] ?? 0) > 0) ||
+        GOODS_LIST.find((g) => Math.floor(market.stock[g.id] ?? 0) > 0) ||
+        GOODS_LIST[0];
+      selectedGoodId = stockFirst.id;
+    }
+  }
+
+  const selectedDef = getGoodDef(selectedGoodId);
+  const selectedBuyQ = getDynamicMarketPrice(selectedDef.id, market, faction, 'buy', state, skillsTrade);
+  const selectedSellQ = getDynamicMarketPrice(selectedDef.id, market, faction, 'sell', state, skillsTrade);
+  const selectedStock = selectedBuyQ.stock;
+  const selectedHeld = state.cargo[selectedDef.id] || 0;
+  const selectedReserved = state.shipReservedCargo?.[selectedDef.id] || 0;
+  const selectedFree = getUnreservedGoodQty(state, selectedDef.id);
+
+  const maxBuyByCargo = Math.floor(cargoLeft / Math.max(1, selectedDef.weight));
+  const maxBuyByPhysical = Math.min(selectedStock, maxBuyByCargo);
+  let maxBuyAffordable = 0;
+  for (let q = 1; q <= maxBuyByPhysical; q++) {
+    if (quoteTrade(selectedDef.id, poi, 'buy', state, skillsTrade, q).total <= state.credits) {
+      maxBuyAffordable = q;
+    } else {
+      break;
+    }
+  }
+
+  let maxSellByReserve = 0;
+  for (let q = 1; q <= selectedFree; q++) {
+    if (quoteTrade(selectedDef.id, poi, 'sell', state, skillsTrade, q).total <= reserveCr) {
+      maxSellByReserve = q;
+    } else {
+      break;
+    }
+  }
+
+  const maxUsefulQty = side === 'buy' ? Math.max(1, maxBuyAffordable) : Math.max(1, maxSellByReserve);
+  const activeQty = Math.max(1, Math.min(999, Math.floor(marketUi?.qty ?? tradeSliderQty ?? 1)));
+  const order = quoteTrade(selectedDef.id, poi, side, state, skillsTrade, activeQty);
+
+  let disabledReason = '';
+  if (!marketAccess.allowed) {
+    disabledReason = marketAccess.reason;
+  } else if (side === 'buy') {
+    if (selectedStock <= 0) {
+      disabledReason = `${selectedDef.name} stock is depleted at ${poi.name}.`;
+    } else if (maxBuyByCargo <= 0) {
+      disabledReason = `Ship Cargo Hold is full (${usedCargo}/${maxCargo}t). Free hold space or deposit to Station Storage.`;
+    } else if (activeQty > selectedStock) {
+      disabledReason = `Only ${selectedStock} units of ${selectedDef.name} remain in market stock.`;
+    } else if (activeQty > maxBuyByCargo) {
+      disabledReason = `Order weight (${activeQty * selectedDef.weight}t) exceeds ${cargoLeft}t free Ship Cargo.`;
+    } else if (state.credits < order.total) {
+      disabledReason = `Insufficient Credits: need ${formatNum(order.total)} CR (${formatNum(state.credits)} CR available).`;
+    }
+  } else {
+    if (selectedFree <= 0) {
+      disabledReason =
+        selectedReserved > 0
+          ? `Held ${selectedDef.name} (${selectedReserved}t) is reserved for a scheduled activity.`
+          : `No unreserved ${selectedDef.name} in Ship Cargo Hold to sell.`;
+    } else if (activeQty > selectedFree) {
+      disabledReason = `Only ${selectedFree} unreserved units of ${selectedDef.name} in Ship Cargo Hold.`;
+    } else if (reserveCr < order.total) {
+      disabledReason = `${poi.name} market credit reserve (${formatNum(reserveCr)} CR) cannot cover +${formatNum(order.total)} CR payout.`;
+    }
+  }
+
+  const canConfirmOrder = disabledReason === '';
+  const unitSellMin = quoteTrade(selectedDef.id, poi, 'sell', state, skillsTrade, 1).total;
+  const canSellAllSafe = marketAccess.allowed && selectedFree > 0 && maxSellByReserve > 0 && reserveCr >= unitSellMin;
+
+  const afterCargoUsed =
+    side === 'buy'
+      ? usedCargo + activeQty * selectedDef.weight
+      : Math.max(0, usedCargo - activeQty * selectedDef.weight);
+  const afterMarketStock =
+    side === 'buy' ? Math.max(0, selectedStock - activeQty) : selectedStock + activeQty;
+  const afterReserveCr =
+    side === 'buy'
+      ? Math.min(maxReserveCr, reserveCr + order.total)
+      : Math.max(0, reserveCr - order.total);
+
+  const feedbackHtml =
+    marketUi?.feedback &&
+    marketUi.feedback.nodeId === node.id &&
+    marketUi.feedback.poiId === poi.id &&
+    now - marketUi.feedback.at <= 25000
+      ? `<div class="${marketUi.feedback.ok ? 'market-feedback-ok' : 'warn-callout'}">${escapeHtml(marketUi.feedback.message)}</div>`
+      : '';
+
+  const prodChipsHtml = market.produces.length
+    ? market.produces
+        .map((gid) => {
+          const g = getGoodDef(gid);
+          const q = quoteTrade(gid, poi, 'buy', state, skillsTrade, 1);
+          const st = Math.floor(market.stock[gid] ?? 0);
+          return `<button type="button" class="market-intel-btn surplus" data-action="select-market-good" data-good="${gid}" data-side="buy"><span class="good-dot" style="background:${g.color}"></span>${escapeHtml(g.name)} · ${q.firstUnit} CR (${st} stk)</button>`;
+        })
+        .join('')
+    : '<span class="dim" style="font-size:0.78rem">No primary exports</span>';
+
+  const demandChipsHtml = demandTargets.length
+    ? demandTargets
+        .slice(0, 6)
+        .map((g) => {
+          const q = quoteTrade(g.id, poi, 'sell', state, skillsTrade, 1);
+          const st = Math.floor(market.stock[g.id] ?? 0);
+          const free = getUnreservedGoodQty(state, g.id);
+          const cornered = isMarketCornered(state, g.id);
+          const tag = cornered ? 'MONOPOLY' : st <= 3 ? `LOW (${st})` : `Stock ${st}`;
+          return `<button type="button" class="market-intel-btn shortage" data-action="select-market-good" data-good="${g.id}" data-side="sell"><span class="good-dot" style="background:${g.color}"></span>${escapeHtml(g.name)} · +${q.firstUnit} CR · ${tag}${free > 0 ? ` · Hold ${free}` : ''}</button>`;
+        })
+        .join('')
+    : '<span class="dim" style="font-size:0.78rem">Balanced local inventory</span>';
+
+  const rowsHtml = GOODS_LIST.map((g) => {
+    const buyQ = getDynamicMarketPrice(g.id, market, faction, 'buy', state, skillsTrade);
+    const sellQ = getDynamicMarketPrice(g.id, market, faction, 'sell', state, skillsTrade);
+    const buyListed = quoteTrade(g.id, poi, 'buy', state, skillsTrade, 1).firstUnit;
+    const sellListed = quoteTrade(g.id, poi, 'sell', state, skillsTrade, 1).firstUnit;
+    const have = state.cargo[g.id] || 0;
+    const free = getUnreservedGoodQty(state, g.id);
+    const roleLabel = market.produces.includes(g.id)
+      ? `Produces${reqInputsStarved > 0 ? ' (Slowed)' : ''}`
+      : market.consumes.includes(g.id)
+        ? 'High Demand'
+        : 'Transit';
+    const isSel = g.id === selectedDef.id;
+    const activePrice = side === 'buy' ? buyListed : sellListed;
+    const scarcityTag = buyQ.stock <= 2 ? ' · Low Stock' : buyQ.stock >= 12 ? ' · Surplus' : '';
+
+    return `
+      <div style="display:flex;gap:6px;align-items:stretch">
+        <button type="button" class="market-good-row ${isSel ? 'selected' : ''}" data-action="select-market-good" data-good="${g.id}">
+          <div class="market-good-meta">
+            <b><span class="good-dot" style="background:${g.color}"></span>${escapeHtml(g.name)} <span class="dim" style="font-weight:400;font-size:0.74rem">(${g.weight}t)</span></b>
+            <div class="dim" style="font-size:0.76rem">${roleLabel}${scarcityTag}${sellQ.monopolyCornered ? ' · <b style="color:var(--warn)">MONOPOLY</b>' : ''}</div>
+          </div>
+          <div class="market-good-prices">
+            <b class="num" style="color:${side === 'buy' ? '#d6fff8' : 'var(--warn)'}">${activePrice} CR</b>
+            <span class="dim num" style="font-size:0.74rem">Stk ${buyQ.stock} · Hold ${free}${have > free ? `/${have}` : ''}</span>
+          </div>
+        </button>
+        ${arrowBtn(`good:${g.id}`, detailId)}
+      </div>
+    `;
+  }).join('');
+
+  const roleSummary = market.produces.includes(selectedDef.id)
+    ? 'Local Producer (Discounted Supply)'
+    : market.consumes.includes(selectedDef.id)
+      ? 'Industrial Consumer (Premium Demand)'
+      : 'Transit Commodity';
+
+  return `
+    ${!marketAccess.allowed && marketAccess.stage === 'embargoed' ? `<div class="warn-callout" style="margin-bottom:10px">${escapeHtml(marketAccess.reason)}</div>` : ''}
+    <div class="market-overview-grid">
+      <div class="stat-tile">
+        <span>Facility &amp; Tariff</span>
+        <b>${escapeHtml(facilityLabel)} · ${(feeRate * 100).toFixed(0)}% Fee</b>
+        <div class="dim" style="font-size:0.74rem;color:${factionMeta.color}">${escapeHtml(factionMeta.shortName)} (${rep >= 0 ? `+${rep}` : rep})</div>
+      </div>
+      <div class="stat-tile">
+        <span>Buyer Credit Reserve</span>
+        <b class="num">${formatNum(reserveCr)} / ${formatNum(maxReserveCr)} CR</b>
+        <div class="bar"><i style="width:${reservePct}%"></i></div>
+      </div>
+      <div class="stat-tile">
+        <span>Ship Credits</span>
+        <b class="num">${formatNum(state.credits)} CR</b>
+        <div class="dim" style="font-size:0.74rem">Available to spend</div>
+      </div>
+      <div class="stat-tile">
+        <span>Flagship Cargo Hold</span>
+        <b class="num">${usedCargo}/${maxCargo}t (${cargoLeft}t free)</b>
+        <div class="dim" style="font-size:0.74rem">Isolated from Market Stock</div>
+      </div>
+    </div>
+
+    <div class="market-intel-strip">
+      <div class="market-intel-box">
+        <div class="popup-kicker" style="margin:0;color:var(--accent)">Local Production (Surplus to Buy)</div>
+        <div class="dim" style="font-size:0.76rem">${reqInputsStarved > 0 ? `${reqInputsStarved} input shortage(s) slowing local output` : 'All local production inputs supplied'}</div>
+        <div class="market-intel-chips">${prodChipsHtml}</div>
+      </div>
+      <div class="market-intel-box">
+        <div class="popup-kicker" style="margin:0;color:var(--warn)">Local Needs &amp; Shortages (Best to Sell)</div>
+        <div class="dim" style="font-size:0.76rem">Tap any highlighted commodity to prepare a trade order</div>
+        <div class="market-intel-chips">${demandChipsHtml}</div>
+      </div>
+    </div>
+
+    <div class="market-mode-bar">
+      <div class="market-side-toggle" role="group" aria-label="Trade Mode">
+        <button type="button" class="${side === 'buy' ? 'active' : ''}" data-action="set-market-side" data-side="buy">Buy from Market</button>
+        <button type="button" class="${side === 'sell' ? 'active' : ''}" data-action="set-market-side" data-side="sell">Sell from Hold</button>
+      </div>
+      <span class="dim" style="font-size:0.78rem">Select a commodity row or press <b>▶</b> for Codex details</span>
+    </div>
+
+    <div class="market-console-grid">
+      <div class="market-goods-list">${rowsHtml}</div>
+      <div class="market-ticket-card">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+          <div>
+            <div class="popup-kicker" style="margin-bottom:2px">${side === 'buy' ? 'Purchase Order Ticket' : 'Sale Order Ticket'}</div>
+            <h3 style="margin:0"><span class="good-dot" style="background:${selectedDef.color}"></span>${escapeHtml(selectedDef.name)}</h3>
+            <div class="dim" style="font-size:0.78rem">${roleSummary} · ${selectedDef.weight}t/unit</div>
+          </div>
+          ${arrowBtn(`good:${selectedDef.id}`, detailId)}
+        </div>
+
+        <div class="stat-grid" style="margin:0;grid-template-columns:1fr 1fr">
+          <div class="stat-tile"><span>Market Stock</span><b class="num">${selectedStock} units</b></div>
+          <div class="stat-tile"><span>Ship Free Hold</span><b class="num">${selectedFree} (${selectedHeld} total)</b></div>
+        </div>
+
+        <div class="market-qty-controls">
+          <span class="dim" style="font-size:0.8rem;margin-right:auto">Qty (<b class="num">${activeQty}×</b> · ${activeQty * selectedDef.weight}t)</span>
+          <button type="button" data-action="set-market-qty" data-qty="${Math.max(1, activeQty - 1)}">−</button>
+          <button type="button" class="${activeQty === 1 ? 'primary' : ''}" data-action="set-market-qty" data-qty="1">1</button>
+          <button type="button" class="${activeQty === 5 ? 'primary' : ''}" data-action="set-market-qty" data-qty="5">5</button>
+          <button type="button" data-action="set-market-qty" data-qty="${Math.min(999, activeQty + 1)}">+</button>
+          <button type="button" data-action="set-market-qty" data-qty="${maxUsefulQty}">Max (${maxUsefulQty})</button>
+        </div>
+
+        <div class="market-breakdown">
+          <div class="market-line"><span class="dim">First Unit Quote</span><b class="num">${order.firstUnit} CR (x${(side === 'buy' ? selectedBuyQ : selectedSellQ).scarcityMult.toFixed(2)})</b></div>
+          <div class="market-line"><span class="dim">Gross Subtotal (${activeQty}×)</span><b class="num">${formatNum(order.gross)} CR</b></div>
+          <div class="market-line"><span class="dim">Tariff / Fee (${(order.feeRate * 100).toFixed(0)}%)</span><b class="num">${side === 'buy' ? '+' : '−'}${formatNum(order.fee)} CR</b></div>
+          <div class="market-line" style="font-size:0.94rem;padding-top:3px"><b>${side === 'buy' ? 'Total Purchase Cost' : 'Net Sale Payout'}</b><b class="num" style="color:${side === 'buy' ? '#d6fff8' : 'var(--accent)'}">${side === 'buy' ? `−${formatNum(order.total)}` : `+${formatNum(order.total)}`} CR</b></div>
+        </div>
+
+        <div class="dim" style="font-size:0.78rem;display:flex;flex-direction:column;gap:3px">
+          <div>Ship Cargo: <b class="num">${usedCargo}t → ${afterCargoUsed}t / ${maxCargo}t</b></div>
+          <div>Market Stock: <b class="num">${selectedStock} → ${afterMarketStock}</b> · Reserve: <b class="num">${formatNum(reserveCr)} → ${formatNum(afterReserveCr)} CR</b></div>
+        </div>
+
+        ${disabledReason ? `<div class="warn-callout">${escapeHtml(disabledReason)}</div>` : ''}
+        ${feedbackHtml}
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${
+            side === 'buy'
+              ? `<button type="button" class="${canConfirmOrder ? 'primary' : ''}" style="flex:1" data-action="buy-good" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" data-good="${selectedDef.id}" data-qty="${activeQty}" ${canConfirmOrder ? '' : 'disabled'}>Confirm Buy (${activeQty}×)</button>`
+              : `<button type="button" class="${canConfirmOrder ? 'primary' : ''}" style="flex:1" data-action="sell-good" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" data-good="${selectedDef.id}" data-qty="${activeQty}" ${canConfirmOrder ? '' : 'disabled'}>Confirm Sell (${activeQty}×)</button>
+                 <button type="button" data-action="sell-good" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" data-good="${selectedDef.id}" data-qty="${Math.max(1, maxSellByReserve)}" ${canSellAllSafe ? '' : 'disabled'}>Sell All Covered (${Math.max(0, maxSellByReserve)}×)</button>`
+          }
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 function renderTradeSlider(qty: number, label = 'Trade Qty'): string {
@@ -397,7 +744,7 @@ function renderNodePopup(state: GameState, nodeId: number, now: number, backLabe
               : ''
         }
         <button type="button" class="${isHere ? 'primary' : ''}" style="flex:1" data-action="enter-system" data-node="${node.id}" ${(node.entered || isHere) && !state.shipTravel ? '' : 'disabled'}>
-          ${node.entered || isHere ? `Open ${escapeHtml(node.name)} Orbital Map` : 'Arrive First to Enter Orbit'}
+          ${node.entered || isHere ? `Open ${escapeHtml(node.name)} System Map` : 'Arrive First to Enter System'}
         </button>
       </div>
       ${anomalySection}
@@ -445,11 +792,12 @@ function renderSystemPoiPopup(
   state: GameState,
   nodeId: number,
   poiId: string,
-  tradeTab: 'overview' | 'trade' | 'contracts',
+  tradeTab: 'overview' | 'trade' | 'contracts' | 'market',
   detailId: string | undefined,
   tradeSliderQty: number,
   now: number,
   backLabel?: string | null,
+  marketUi?: MarketUiState,
 ): { html: string; hasDrawer: boolean } {
   const node = state.sector.nodes.find((n) => n.id === nodeId);
   const poi = node?.system?.pois.find((p) => p.id === poiId);
@@ -536,7 +884,7 @@ function renderSystemPoiPopup(
     const tabBar = `
       <div class="tab-strip">
         <button type="button" class="${activeTab === 'overview' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="overview">Planet &amp; Outpost</button>
-        <button type="button" class="${activeTab === 'trade' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="trade" ${commercialKnown ? '' : 'disabled'}>${commercialKnown ? 'Dynamic Market' : 'Market (Survey Required)'}</button>
+        <button type="button" class="${activeTab === 'trade' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="trade" ${commercialKnown ? '' : 'disabled'}>${commercialKnown ? 'Commercial Market' : 'Market (Survey Required)'}</button>
       </div>
     `;
 
@@ -556,52 +904,22 @@ function renderSystemPoiPopup(
           }
         `;
       } else {
-        const cargoLeft = maxCargoCapacity(state) - usedCargoWeight(state);
-        const reserveCr = Math.round(hub.market.creditReserve ?? 900 + state.sector.depth * 450);
-        const permissionBanner =
-          !marketAccess.allowed && marketAccess.stage === 'embargoed'
-            ? `<div class="warn-callout" style="margin-bottom:8px">${escapeHtml(marketAccess.reason)}</div>`
-            : '';
         inner = `
           ${remoteBanner}
-          ${permissionBanner}
-          ${renderTradeSlider(tradeSliderQty, 'Batch Size')}
-          <div class="dim" style="margin-bottom:8px">
-            Cargo: <b class="num">${usedCargoWeight(state)}/${maxCargoCapacity(state)}t</b> (${cargoLeft}t free) · Fee <b class="num">${(getTradeFeeRate(poi) * 100).toFixed(0)}%</b> · Market Reserve <b class="num">${formatNum(reserveCr)} CR</b> · Tap <b>▶</b> for scarcity intel
-          </div>
-          ${GOODS_LIST.map((g) => {
-            const buyQ = getDynamicMarketPrice(g.id, hub.market, hub.faction, 'buy', state, skills.trade);
-            const sellQ = getDynamicMarketPrice(g.id, hub.market, hub.faction, 'sell', state, skills.trade);
-            const buyListed = quoteTrade(g.id, poi, 'buy', state, skills.trade, 1).firstUnit;
-            const sellListed = quoteTrade(g.id, poi, 'sell', state, skills.trade, 1).firstUnit;
-            const have = state.cargo[g.id] || 0;
-            const free = getUnreservedGoodQty(state, g.id);
-            const reqInputsStarved = hub.market.consumes.filter((req) => (hub.market.stock[req] ?? 0) < 1).length;
-            const chainBadge = hub.market.produces.includes(g.id)
-              ? `Produces${reqInputsStarved > 0 ? ' (Slowed)' : ''}`
-              : hub.market.consumes.includes(g.id)
-                ? 'High Demand'
-                : 'Market';
-            const canBuyUnit = marketAccess.allowed && buyQ.stock > 0 && state.credits >= buyListed && cargoLeft >= g.weight;
-            const canSellUnit = marketAccess.allowed && free > 0 && reserveCr >= sellListed;
-            return `
-              <div class="row-item">
-                <div style="min-width:0">
-                  <b><span class="good-dot" style="background:${g.color}"></span>${escapeHtml(g.name)}</b>
-                  <span class="dim num"> · Stock ${buyQ.stock} · Free ${free}${have > free ? ` (${have} Hold)` : ''}</span>
-                  <div class="dim" style="font-size:0.78rem">
-                    ${chainBadge}${sellQ.monopolyCornered ? ' · <b style="color:var(--warn)">MONOPOLY</b>' : ''} · Buy ${buyListed} CR · Sell ${sellListed} CR
-                  </div>
-                </div>
-                <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;justify-content:flex-end">
-                  <button type="button" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="buy-good" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="${tradeSliderQty}" ${canBuyUnit ? '' : 'disabled'}>Buy ${tradeSliderQty}</button>
-                  <button type="button" class="${canSellUnit && (hub.demand.includes(g.id) || sellQ.monopolyCornered) ? 'primary' : ''}" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="sell-good" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="${tradeSliderQty}" ${canSellUnit ? '' : 'disabled'}>Sell ${tradeSliderQty}</button>
-                  <button type="button" style="min-height:32px;padding:3px 8px;font-size:0.78rem" data-action="sell-good" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="999" ${canSellUnit ? '' : 'disabled'}>All</button>
-                  ${arrowBtn(`good:${g.id}`, detailId)}
-                </div>
-              </div>
-            `;
-          }).join('')}
+          ${renderMarketConsoleHtml(
+            state,
+            node,
+            poi,
+            hub.market,
+            hub.faction,
+            `${hub.archetype} Hub`,
+            marketAccess,
+            skills.trade,
+            detailId,
+            tradeSliderQty,
+            marketUi,
+            now,
+          )}
         `;
       }
     } else {
@@ -649,22 +967,26 @@ function renderSystemPoiPopup(
         ? `<div class="row-item">
              <div>
                <b>Geological &amp; Surface Survey</b>
-               <div class="dim">Reveal pre-existing planetary installations &amp; any commercial facility (+${poi.dataBonus} Data)</div>
+               <div class="dim">Reveal pre-existing planetary installations &amp; any commercial facility (+${poi.dataBonus} Data, one-time discovery)</div>
              </div>
              <button type="button" class="${canOperateLocal ? 'primary' : ''}" data-action="explore-celestial" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${canOperateLocal ? '' : 'disabled'}>Survey Surface</button>
            </div>`
-        : '';
+        : `<div class="stat-tile" style="margin-bottom:8px">
+             <span>Surface Survey</span>
+             <b style="color:var(--accent)">Complete · Installations &amp; ${commercialKnown ? 'Commercial Hub' : 'Resources'} Cataloged</b>
+           </div>`;
 
       const surveyRow = busy
-        ? `<div class="stat-tile"><span>Survey Active</span><b>${escapeHtml(busy.label)} · ${formatDuration(Math.max(0, (busy.endTime - now) / 1000))}</b></div>`
+        ? `<div class="stat-tile"><span>Probe Recon Active</span><b>${escapeHtml(busy.label)} · ${formatDuration(Math.max(0, (busy.endTime - now) / 1000))}</b></div>`
         : onCooldown
-          ? `<div class="stat-tile"><span>Orbit Survey Cooling</span><b>Ready in ${formatDuration(cdSec)}</b></div>`
+          ? `<div class="stat-tile"><span>Surface Probe Cooling</span><b>Ready in ${formatDuration(cdSec)}</b></div>`
           : `<div class="row-item">
-               <div><b>Send Orbital Survey Probe</b><div class="dim">${freeProbes}/${maxActiveProbes(state)} probes ready</div></div>
+               <div><b>Send Unmanned Recon Probe</b><div class="dim">Launches from current flagship position · ${freeProbes}/${maxActiveProbes(state)} probes ready</div></div>
                <button type="button" class="${isHere && freeProbes > 0 ? 'primary' : ''}" data-action="launch-sys-probe" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${isHere && freeProbes > 0 ? '' : 'disabled'}>Launch Probe</button>
              </div>`;
 
-      inner = `${remoteBanner}${surveySurfaceRow}${outpostCard}${surveyRow}`;
+      const milestonesHtml = getExploreMilestonesHtml(poi, busy, true, commercialKnown);
+      inner = `${remoteBanner}${milestonesHtml}${surveySurfaceRow}${outpostCard}${surveyRow}`;
     }
 
     const kickerLabel = commercialKnown
@@ -721,16 +1043,36 @@ function renderSystemPoiPopup(
       state.data >= upCost.data &&
       freeFer >= upCost.ferronium;
 
+    const stationMarketAccess = evaluateMarketAccess(state, nodeId, poiId);
     const tabBar = `
       <div class="tab-strip">
         <button type="button" class="${tradeTab === 'overview' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="overview">Station Ops</button>
+        <button type="button" class="${tradeTab === 'market' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="market">Station Market</button>
         <button type="button" class="${tradeTab === 'trade' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="trade">Refinery &amp; Vault</button>
         <button type="button" class="${tradeTab === 'contracts' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="contracts">Contracts</button>
       </div>
     `;
 
     let inner = '';
-    if (tradeTab === 'trade') {
+    if (tradeTab === 'market') {
+      inner = `
+        ${remoteBanner}
+        ${renderMarketConsoleHtml(
+          state,
+          node,
+          poi,
+          st.market,
+          st.faction,
+          `${st.specialty} Station Mk.${st.level}`,
+          stationMarketAccess,
+          skills.trade,
+          detailId,
+          tradeSliderQty,
+          marketUi,
+          now,
+        )}
+      `;
+    } else if (tradeTab === 'trade') {
       const refBoost = st.specialty === 'Refinery' ? 1.35 : 1.1;
       const rankBoost = 1 + (st.level - 1) * 0.14;
       const vaultHtml = st.claimed
@@ -950,20 +1292,22 @@ function renderSystemPoiPopup(
     `;
   } else if (busy) {
     const rem = Math.max(0, (busy.endTime - now) / 1000);
-    body = `${remoteBanner}<div class="stat-tile"><span>Survey Active</span><b>${escapeHtml(busy.label)} · ${formatDuration(rem)} remaining</b></div>`;
+    body = `${remoteBanner}${(poi.kind === 'planet' || poi.kind === 'moon') ? getExploreMilestonesHtml(poi, busy, false, false) : ''}<div class="stat-tile"><span>Survey Active</span><b>${escapeHtml(busy.label)} · ${formatDuration(rem)} remaining</b></div>`;
   } else if (onCooldown) {
-    body = `${remoteBanner}<div class="stat-tile"><span>Orbit Survey Cooling</span><b>Ready in ${formatDuration(cdSec)}</b></div>`;
+    body = `${remoteBanner}${(poi.kind === 'planet' || poi.kind === 'moon') ? getExploreMilestonesHtml(poi, busy, false, false) : ''}<div class="stat-tile"><span>Surface Survey Cooling</span><b>Ready in ${formatDuration(cdSec)}</b></div>`;
   } else {
+    const isCelestialBody = poi.kind === 'planet' || poi.kind === 'moon';
     body = `
       ${remoteBanner}
+      ${isCelestialBody ? getExploreMilestonesHtml(poi, busy, false, false) : ''}
       ${
-        (poi.kind === 'planet' || poi.kind === 'moon') && !poi.explored
+        isCelestialBody && !poi.explored
           ? `<div class="row-item">
-               <div><b>Surface Geological Survey</b><div class="dim">Initial sample &amp; mapping (+${poi.dataBonus} Data)</div></div>
+               <div><b>Surface Geological Survey</b><div class="dim">One-time discovery &amp; installation scan (+${poi.dataBonus} Data, sample cargo)</div></div>
                <button type="button" class="${canOperateLocal ? 'primary' : ''}" data-action="explore-celestial" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${canOperateLocal ? '' : 'disabled'}>Survey Surface</button>
              </div>`
-          : poi.kind === 'planet' || poi.kind === 'moon'
-            ? `<div class="stat-tile" style="margin-bottom:8px"><span>Geological Survey</span><b style="color:var(--accent)">Surface Surveyed · Initial scan complete</b></div>`
+          : isCelestialBody
+            ? `<div class="stat-tile" style="margin-bottom:8px"><span>Geological Survey</span><b style="color:var(--accent)">Surface Surveyed · Initial discovery complete (No Commercial Market)</b></div>`
             : ''
       }
       ${
@@ -975,7 +1319,7 @@ function renderSystemPoiPopup(
           : ''
       }
       <div class="row-item">
-        <div><b>Send Recon Probe</b><div class="dim">${freeProbes}/${maxActiveProbes(state)} probes ready</div></div>
+        <div><b>Send Unmanned Recon Probe</b><div class="dim">Launches from flagship coordinates · ${freeProbes}/${maxActiveProbes(state)} probes ready</div></div>
         <button type="button" class="${isHere && freeProbes > 0 ? 'primary' : ''}" data-action="launch-sys-probe" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${isHere && freeProbes > 0 ? '' : 'disabled'}>Launch Probe</button>
       </div>
       <div style="margin-top:10px">
@@ -1867,6 +2211,7 @@ export function renderPopupHtml(
   now = Date.now(),
   eventFilters: EventFilterState = { severity: 'all', category: 'all', cycle: 'all' },
   backLabel?: string | null,
+  marketUi?: MarketUiState,
 ): { html: string; narrow: boolean; hasDrawer: boolean } | null {
   if (!popup) return null;
 
@@ -1875,7 +2220,17 @@ export function renderPopupHtml(
       return { ...renderNodePopup(state, popup.nodeId, now, backLabel), narrow: false };
     case 'systemPoi':
       return {
-        ...renderSystemPoiPopup(state, popup.nodeId, popup.poiId, popup.tradeTab || 'overview', popup.detailId, tradeSliderQty, now, backLabel),
+        ...renderSystemPoiPopup(
+          state,
+          popup.nodeId,
+          popup.poiId,
+          popup.tradeTab || 'overview',
+          popup.detailId,
+          tradeSliderQty,
+          now,
+          backLabel,
+          marketUi,
+        ),
         narrow: false,
       };
     case 'cards':

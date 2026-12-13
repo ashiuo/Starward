@@ -201,7 +201,7 @@ export const ACTIVITY_RECIPES: ActivityRecipe[] = [
     kind: 'research',
     locationKind: 'station',
     title: 'Compile Sector Telemetry Dossier',
-    description: 'Research activity generating +24 Research Data from orbital telemetry samples.',
+    description: 'Research activity generating +24 Research Data from system telemetry samples.',
     requiredCapabilities: ['research_lab'],
     materials: { stardust_ore: 1 },
     creditsCost: 50,
@@ -231,7 +231,7 @@ export function evaluateRecipeEligibility(
     missingReasons.push('Ship must be stationed in the target system.');
   } else if (recipe.locationKind === 'station') {
     if (state.localFlight) {
-      missingReasons.push('Complete orbital flight and dock first.');
+      missingReasons.push('Complete local flight and dock first.');
     } else if (!facilityPoi || !isDockedAt(state, targetNodeId, facilityPoi.id)) {
       missingReasons.push(`Must be docked at ${facilityPoi?.name || 'station'} to start station operations.`);
     }
@@ -239,7 +239,7 @@ export function evaluateRecipeEligibility(
     if (isDockedAt(state, targetNodeId)) {
       missingReasons.push('Undock from station and fly to outpost first.');
     } else if (state.localFlight) {
-      missingReasons.push('Complete orbital flight into outpost approach range.');
+      missingReasons.push('Complete local flight into outpost approach range.');
     } else if (!facilityPoi || !isWithinApproachRange(state, targetNodeId, facilityPoi.id)) {
       missingReasons.push(`Fly within approach range of ${facilityPoi?.name || 'outpost'} first.`);
     }

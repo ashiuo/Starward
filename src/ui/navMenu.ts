@@ -92,7 +92,7 @@ export function renderNavMenuHtml(state: GameState, activeSystemNodeId: number |
             activeSystemNodeId !== null
               ? menuItem(
                   'Return to Sector Map',
-                  'Exit orbital view cleanly',
+                  'Exit system map cleanly',
                   'data-action="exit-system"',
                 )
               : ''

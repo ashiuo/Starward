@@ -166,6 +166,8 @@ export interface SystemPoi {
   parentPlanetId?: string;
   explored?: boolean;
   installationsRevealed?: boolean;
+  probeSurveyed?: boolean;
+  probeSurveyCount?: number;
   commercialFacilityDiscovered?: boolean;
   hasCommercialInfrastructure?: boolean;
   yieldMult: number;
@@ -243,6 +245,8 @@ export interface PoiDelta {
   encounterResolved?: boolean;
   explored?: boolean;
   installationsRevealed?: boolean;
+  probeSurveyed?: boolean;
+  probeSurveyCount?: number;
   commercialFacilityDiscovered?: boolean;
   stationLevel?: number;
   stationClaimed?: boolean;
@@ -557,7 +561,7 @@ export type ContextSelection =
 export type PopupKind =
   | null
   | { type: 'node'; nodeId: number }
-  | { type: 'systemPoi'; nodeId: number; poiId: string; tradeTab?: 'overview' | 'trade' | 'contracts'; detailId?: string }
+  | { type: 'systemPoi'; nodeId: number; poiId: string; tradeTab?: 'overview' | 'trade' | 'contracts' | 'market'; detailId?: string }
   | { type: 'cards' }
   | { type: 'cargo'; detailId?: string; targetLoc?: string }
   | { type: 'crew'; detailId?: string }

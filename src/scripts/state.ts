@@ -842,6 +842,8 @@ export function dehydrateSector(sector: StarSector): SectorDelta {
         Boolean(poi.encounter?.resolved) ||
         poi.explored !== basePoi?.explored ||
         poi.installationsRevealed !== basePoi?.installationsRevealed ||
+        Boolean(poi.probeSurveyed) !== Boolean(basePoi?.probeSurveyed) ||
+        (poi.probeSurveyCount ?? 0) !== (basePoi?.probeSurveyCount ?? 0) ||
         poi.commercialFacilityDiscovered !== basePoi?.commercialFacilityDiscovered ||
         stationDirty ||
         hubDirty;
@@ -855,6 +857,8 @@ export function dehydrateSector(sector: StarSector): SectorDelta {
           ...(poi.encounter?.resolved ? { encounterResolved: true } : {}),
           ...(poi.explored ? { explored: true } : {}),
           ...(poi.installationsRevealed ? { installationsRevealed: true } : {}),
+          ...(poi.probeSurveyed ? { probeSurveyed: true } : {}),
+          ...((poi.probeSurveyCount ?? 0) > 0 ? { probeSurveyCount: poi.probeSurveyCount } : {}),
           ...(poi.commercialFacilityDiscovered ? { commercialFacilityDiscovered: true } : {}),
           ...(poi.station && poi.station.level > 1 ? { stationLevel: poi.station.level } : {}),
           ...(poi.station && poi.station.claimed !== Boolean(basePoi?.station?.claimed)
@@ -963,6 +967,8 @@ export function hydrateSector(delta: SectorDelta): StarSector {
         if (pd.encounterResolved && poi.encounter) poi.encounter.resolved = true;
         if (pd.explored !== undefined) poi.explored = pd.explored;
         if (pd.installationsRevealed !== undefined) poi.installationsRevealed = pd.installationsRevealed;
+        if (pd.probeSurveyed !== undefined) poi.probeSurveyed = pd.probeSurveyed;
+        if (pd.probeSurveyCount !== undefined) poi.probeSurveyCount = pd.probeSurveyCount;
         if (pd.commercialFacilityDiscovered !== undefined) {
           poi.commercialFacilityDiscovered = pd.commercialFacilityDiscovered;
         }

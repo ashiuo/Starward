@@ -104,7 +104,7 @@ export class UIStateController {
         case 'node':
           return 'System';
         case 'systemPoi':
-          return 'Orbit POI';
+          return 'System POI';
         default:
           return 'Back';
       }

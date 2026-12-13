@@ -175,7 +175,7 @@ export function renderContextDrawerHtml(
           ? `Course to ${escapeHtml(localTargetCoord)} (<span class="num" data-bind="local-flight-pct">${localPct}%</span>)`
           : dockedPoi
             ? `Docked · ${escapeHtml(dockedPoi.name)}`
-            : `${escapeHtml(curNode.name)} Orbit`;
+            : `${escapeHtml(curNode.name)} System`;
 
     const summaryLine = state.shipTravel
       ? `Warping toward <b>${escapeHtml(destNode?.name || 'destination')}</b>. Docking, local surveys, and cargo transfers resume upon arrival.`
@@ -218,7 +218,7 @@ export function renderContextDrawerHtml(
         <button type="button" data-action="open-popup" data-popup="crew" data-push-back="true">Crew Roster</button>
         ${
           !state.shipTravel && curNode.entered
-            ? `<button type="button" data-action="enter-system" data-node="${curNode.id}">Open ${escapeHtml(curNode.name)} Orbital Map</button>`
+            ? `<button type="button" data-action="enter-system" data-node="${curNode.id}">Open ${escapeHtml(curNode.name)} System Map</button>`
             : ''
         }
         <button type="button" data-action="open-popup" data-popup="jump" data-push-back="true">Sector Navigator &amp; Jump</button>
@@ -428,8 +428,8 @@ export function renderContextDrawerHtml(
                </button>`
             : ''
         }
-        <button type="button" class="${isHere ? 'primary' : ''}" data-action="enter-system" data-node="${node.id}" ${(node.entered || isHere) && !state.shipTravel ? '' : 'disabled'} title="${node.entered ? 'Open Orbital System Map' : 'Arrive here first to enter this system'}">
-          ${isHere ? `Open ${escapeHtml(node.name)} Orbital Map` : node.entered && !state.shipTravel ? `Open ${escapeHtml(node.name)} Orbital Map` : 'Arrive First to Enter Orbit'}
+        <button type="button" class="${isHere ? 'primary' : ''}" data-action="enter-system" data-node="${node.id}" ${(node.entered || isHere) && !state.shipTravel ? '' : 'disabled'} title="${node.entered ? 'Open Local System Map' : 'Arrive here first to enter this system'}">
+          ${isHere ? `Open ${escapeHtml(node.name)} System Map` : node.entered && !state.shipTravel ? `Open ${escapeHtml(node.name)} System Map` : 'Arrive First to Enter System'}
         </button>
         ${
           stationPoi && isHere && isDockedAt(state, node.id, stationPoi.id)
@@ -496,32 +496,37 @@ export function renderContextDrawerHtml(
             : '';
 
     if (poi.kind === 'moon' || poi.kind === 'planet') {
-      const exploredLabel = poi.explored ? 'Surveyed & Mapped' : 'Unexplored';
+      const exploredLabel = poi.explored ? 'Surveyed' : 'Unsurveyed';
       const parentPlanet = poi.parentPlanetId ? node.system.pois.find((p) => p.id === poi.parentPlanetId) : undefined;
       const hub = poi.hub;
       const marketAccess = hub ? evaluateMarketAccess(state, node.id, poi.id) : null;
       const commercialKnown = Boolean(poi.explored && poi.installationsRevealed && poi.commercialFacilityDiscovered);
+      const activeMission = state.missions.find((m) => m.scope === 'system' && m.nodeId === node.id && m.poiId === poi.id);
+      const probeCount = poi.probeSurveyCount ?? (poi.probeSurveyed ? 1 : 0);
+      const probeStatusText = activeMission
+        ? `${activeMission.kind === 'crew' ? 'Crew' : 'Probe'} En Route (${formatDuration(Math.max(0, (activeMission.endTime - now) / 1000))})`
+        : probeCount > 0
+          ? `Recon Complete (${probeCount}×)`
+          : 'Not Yet Probed';
       const installationsLabel = !poi.installationsRevealed && !hub?.outpostSettled
-        ? 'Unrevealed (Survey Required)'
+        ? 'Unknown (Survey Reveals)'
         : hub?.outpostSettled
           ? `Outpost Lv.${hub.outpostLevel}${commercialKnown ? ` · ${hub.archetype} Hub` : ''}`
           : commercialKnown && hub
-            ? `${hub.archetype} Market Hub`
-            : poi.kind === 'moon'
-              ? 'Surface Relay (No Market)'
-              : 'No Commercial Market';
+            ? `${hub.archetype} Hub`
+            : 'No Pre-Existing Market';
       const marketStatusText = commercialKnown && hub
         ? marketAccess?.allowed
           ? `Open (${formatNum(hub.market.creditReserve ?? 900)} CR Liquidity)`
           : marketAccess?.reason || 'Locked'
         : poi.explored
-          ? 'None Present'
-          : 'Requires Survey';
+          ? 'None Discovered'
+          : 'Unconfirmed';
       const bodyDescription =
         !poi.explored && poi.kind === 'planet'
-          ? `Unconfirmed planetary body at fixed coordinates in ${node.name}. Approach within sensor range and survey to reveal surface facts and any pre-existing installations.`
+          ? `Fixed-coordinate planetary body in ${node.name}. Surface Survey (in range) reveals installations & commercial hubs; Unmanned Probes gather telemetry from anywhere in-system.`
           : commercialKnown && hub
-            ? `${hub.archetype} commercial market active (Faction: ${FACTIONS_CATALOG[hub.faction].shortName}). Approach to trade supply chains or settle an Outpost.`
+            ? `${hub.archetype} commercial hub active (${FACTIONS_CATALOG[hub.faction].shortName}). Approach to trade goods or expand Outpost infrastructure.`
             : poi.description;
       const canSettle =
         hub &&
@@ -542,14 +547,16 @@ export function renderContextDrawerHtml(
       return `
         <div class="drawer-head">
           <div>
-            <div class="popup-kicker">${poi.kind === 'moon' ? `Moon of ${escapeHtml(parentPlanet?.name || node.name)}` : 'Planetary Body'}</div>
+            <div class="popup-kicker">${poi.kind === 'moon' ? `Moon of ${escapeHtml(parentPlanet?.name || node.name)}` : 'Planetary Body'} · (${Math.round(poi.x)}, ${Math.round(poi.y)})</div>
             <h3>${escapeHtml(poi.name)}</h3>
           </div>
           <button type="button" class="drawer-close" data-action="close-overlay" aria-label="Close inspector">✕</button>
         </div>
         <div class="stat-grid" style="grid-template-columns:1fr 1fr">
-          <div class="stat-tile"><span>Survey State</span><b style="color:${poi.explored ? 'var(--accent)' : 'var(--warn)'}">${exploredLabel}</b></div>
+          <div class="stat-tile"><span>Surface Survey</span><b style="color:${poi.explored ? 'var(--accent)' : 'var(--warn)'}">${exploredLabel}</b></div>
           <div class="stat-tile"><span>Installations</span><b>${escapeHtml(installationsLabel)}</b></div>
+          <div class="stat-tile"><span>Probe Recon</span><b style="color:${probeCount > 0 ? 'var(--accent)' : 'var(--dim)'}">${escapeHtml(probeStatusText)}</b></div>
+          <div class="stat-tile"><span>Resource Potential</span><b class="num">x${poi.yieldMult} · +${poi.dataBonus} Data</b></div>
           ${commercialKnown && hub ? `<div class="stat-tile" style="grid-column:span 2"><span>Commercial Market</span><b style="font-size:0.82rem;color:${marketAccess?.allowed ? 'var(--accent)' : 'var(--dim)'}">${escapeHtml(marketStatusText)}</b></div>` : ''}
         </div>
         <p class="dim" style="font-size:0.82rem">${escapeHtml(bodyDescription)}</p>
@@ -558,16 +565,14 @@ export function renderContextDrawerHtml(
           ${localFlightBtn}
           ${
             poi.explored
-              ? `<div class="stat-tile"><span>Geological Survey</span><b style="color:var(--accent)">Surface Surveyed · Initial scan complete</b></div>`
+              ? `<div class="stat-tile"><span>Surface Survey Status</span><b style="color:var(--accent)">Survey Complete · Initial samples logged</b></div>`
               : `<button type="button" class="${canOperateLocal ? 'primary' : ''}" data-action="explore-celestial" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" ${canOperateLocal ? '' : 'disabled'}>
-                   Explore &amp; Collect Samples (+${poi.dataBonus} Data)
+                   Survey Surface &amp; Collect Samples (+${poi.dataBonus} Data)
                  </button>`
           }
-          ${
-            hub
-              ? `<button type="button" data-action="inspect-poi" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" data-push-back="true">${commercialKnown ? 'Open Hub Market &amp; Outpost Console' : 'Open Outpost &amp; Survey Console'}</button>`
-              : ''
-          }
+          <button type="button" data-action="inspect-poi" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" data-push-back="true">
+            ${commercialKnown ? 'Open Hub Market &amp; Reconnaissance' : 'Open Surface Intel &amp; Probe Dispatch'}
+          </button>
           ${
             hub && !hub.outpostSettled
               ? `<button type="button" class="${canSettle ? 'primary' : ''}" data-action="settle-outpost" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" ${canSettle ? '' : 'disabled'}>
@@ -847,30 +852,64 @@ export function renderCargoTransfersPopupHtml(
   const allViews = listAllLocationInventories(state);
   const shipView = allViews.find((v) => v.kind === 'ship')!;
   const otherViews = allViews.filter((v) => v.kind !== 'ship');
+  const inTransit = Boolean(state.shipTravel);
+
+  const accessibleViews = otherViews.filter((v) => !inTransit && v.reachableForTransfer);
+  const remoteViews = otherViews.filter((v) => inTransit || !v.reachableForTransfer);
+
   const chosenOther =
     otherViews.find((v) => v.key === targetKeyParam) ||
-    otherViews.find((v) => v.reachableForTransfer) ||
-    otherViews[0] ||
+    accessibleViews[0] ||
+    remoteViews[0] ||
     null;
 
   const cargoPct = Math.round((usedCargoWeight(state) / Math.max(1, maxCargoCapacity(state))) * 100);
-  const inTransit = Boolean(state.shipTravel);
+  const transferReady = Boolean(chosenOther && !inTransit && chosenOther.reachableForTransfer);
 
-  const renderInvColumn = (label: string, view: typeof shipView | null, counterpartKey: string | null, dirToCounterpart: 'ship->other' | 'other->ship') => {
+  const renderInvColumn = (
+    roleTitle: string,
+    view: typeof shipView | null,
+    counterpart: typeof shipView | null,
+    dirToCounterpart: 'ship->other' | 'other->ship',
+  ) => {
     if (!view) {
-      return `<div class="entity-card"><b>No Station / Outpost / Fleet Target</b><p class="dim">Claim a Station or settle an Outpost to transfer physical goods between facilities.</p></div>`;
+      return `
+        <div class="entity-card cargo-inv-card">
+          <div>
+            <div class="popup-kicker">${escapeHtml(roleTitle)}</div>
+            <b>No Physical Storage Selected</b>
+            <p class="dim" style="margin-top:6px">This location has no accessible warehouse. Claim a docked Station or settle a Planetary Outpost to transfer physical cargo.</p>
+          </div>
+        </div>
+      `;
     }
     const items = GOODS_LIST.filter((g) => (view.held[g.id] || 0) > 0 || (view.reserved[g.id] || 0) > 0);
+    const counterpartReachable = Boolean(counterpart && !inTransit && counterpart.reachableForTransfer);
+    const colReachable = !inTransit && view.reachableForTransfer && counterpartReachable;
+    const capPct = Math.min(100, Math.round((view.usedCapacity / Math.max(1, view.maxCapacity)) * 100));
+    const freeUnits = Math.max(0, view.maxCapacity - view.usedCapacity);
+
     return `
-      <div class="entity-card">
+      <div class="entity-card cargo-inv-card ${view.kind !== 'ship' && !colReachable ? 'cargo-inv-locked' : ''}">
         <div>
-          <div class="popup-kicker">${escapeHtml(label)}</div>
-          <b>${escapeHtml(view.label)}</b>
-          <div class="dim" style="font-size:0.78rem">${escapeHtml(view.sublabel)} · <span class="num">${view.usedCapacity}/${view.maxCapacity}u</span></div>
-          <div class="bar"><i style="width:${Math.min(100, Math.round((view.usedCapacity / Math.max(1, view.maxCapacity)) * 100))}%"></i></div>
-          ${!view.reachableForTransfer ? `<div class="warn-callout" style="margin-top:8px">${escapeHtml(view.unreachableReason || 'Out of range')}</div>` : ''}
+          <div class="popup-kicker">${escapeHtml(roleTitle)}</div>
+          <div class="cargo-inv-head">
+            <div>
+              <b>${escapeHtml(view.label)}</b>
+              <div class="dim" style="font-size:0.78rem">${escapeHtml(view.sublabel)}</div>
+            </div>
+            <span class="cargo-cap-readout num">${view.usedCapacity}/${view.maxCapacity}u (${freeUnits}u free)</span>
+          </div>
+          <div class="bar"><i style="width:${capPct}%"></i></div>
+          ${
+            view.kind !== 'ship'
+              ? colReachable
+                ? `<div class="cargo-status-ok">Transfer Available — Flagship connected to ${escapeHtml(view.label)}.</div>`
+                : `<div class="warn-callout" style="margin-top:8px">${escapeHtml(view.unreachableReason || 'Location out of physical transfer range.')}</div>`
+              : ''
+          }
         </div>
-        <div>
+        <div class="cargo-item-list">
           ${
             items.length === 0
               ? `<div class="dim" style="padding:10px 0">Storage is empty.</div>`
@@ -879,29 +918,35 @@ export function renderCargoTransfersPopupHtml(
                     const held = Math.floor(view.held[g.id] || 0);
                     const res = getReservedQtyAtLocation(view, g.id);
                     const avail = getAvailableQtyAtLocation(view, g.id);
-                    const canSend =
-                      !inTransit &&
-                      Boolean(counterpartKey) &&
-                      view.reachableForTransfer &&
-                      (chosenOther?.reachableForTransfer ?? false) &&
-                      avail > 0;
+                    const dstFree = counterpart ? Math.max(0, counterpart.maxCapacity - counterpart.usedCapacity) : 0;
+                    const dstFit = Math.floor(dstFree / g.weight);
+                    const moveQty = Math.min(qty, avail, dstFit > 0 ? dstFit : avail);
+                    const canSend = colReachable && avail > 0 && dstFit > 0;
                     const fromK = dirToCounterpart === 'ship->other' ? shipView.key : view.key;
-                    const toK = dirToCounterpart === 'ship->other' ? counterpartKey || '' : shipView.key;
+                    const toK = dirToCounterpart === 'ship->other' ? counterpart?.key || '' : shipView.key;
                     return `
                       <div class="row-item" style="padding:7px 0">
                         <div>
                           <b><span class="good-dot" style="background:${g.color}"></span>${escapeHtml(g.name)}</b>
                           <div class="dim num" style="font-size:0.76rem">
-                            Held ${held} · Free ${avail}${res > 0 ? ` · <span style="color:var(--warn)">${res} Reserved</span>` : ''}
+                            Held ${held} · Free ${avail} (${g.weight}u/ea)${res > 0 ? ` · <span style="color:var(--warn)">${res} Reserved</span>` : ''}
                           </div>
                         </div>
-                        <div style="display:flex;gap:4px">
-                          <button type="button" style="min-height:30px;padding:3px 8px;font-size:0.76rem" data-action="transfer-good" data-from="${escapeHtml(fromK)}" data-to="${escapeHtml(toK)}" data-good="${g.id}" data-qty="${qty}" ${canSend ? '' : 'disabled'}>
-                            ${dirToCounterpart === 'ship->other' ? `→ ${Math.min(qty, avail)}` : `← ${Math.min(qty, avail)}`}
+                        <div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end">
+                          <button type="button" class="${canSend ? 'primary' : ''}" style="min-height:36px;padding:4px 10px;font-size:0.78rem" data-action="transfer-good" data-from="${escapeHtml(fromK)}" data-to="${escapeHtml(toK)}" data-good="${g.id}" data-qty="${qty}" ${canSend ? '' : 'disabled'}>
+                            ${
+                              !colReachable
+                                ? 'Locked'
+                                : dstFit <= 0 && avail > 0
+                                  ? 'Dest Full'
+                                  : dirToCounterpart === 'ship->other'
+                                    ? `Store ${moveQty} →`
+                                    : `← Load ${moveQty}`
+                            }
                           </button>
                           ${
                             dirToCounterpart === 'ship->other'
-                              ? `<button type="button" class="danger" style="min-height:30px;padding:3px 8px;font-size:0.74rem" data-action="ask-jettison-cargo" data-good="${g.id}" data-qty="${Math.min(qty, avail)}" ${avail > 0 ? '' : 'disabled'}>Jettison</button>`
+                              ? `<button type="button" class="danger" style="min-height:36px;padding:4px 9px;font-size:0.76rem" data-action="ask-jettison-cargo" data-good="${g.id}" data-qty="${Math.min(qty, avail)}" ${avail > 0 ? '' : 'disabled'}>Jettison</button>`
                               : ''
                           }
                         </div>
@@ -912,9 +957,9 @@ export function renderCargoTransfersPopupHtml(
           }
         </div>
         ${
-          !inTransit && counterpartKey && view.reachableForTransfer && (chosenOther?.reachableForTransfer ?? false) && items.some((g) => getAvailableQtyAtLocation(view, g.id) > 0)
-            ? `<button type="button" data-action="transfer-all" data-from="${escapeHtml(dirToCounterpart === 'ship->other' ? shipView.key : view.key)}" data-to="${escapeHtml(dirToCounterpart === 'ship->other' ? counterpartKey : shipView.key)}">
-                 ${dirToCounterpart === 'ship->other' ? 'Transfer All Free →' : '← Transfer All Free'}
+          colReachable && counterpart && items.some((g) => getAvailableQtyAtLocation(view, g.id) > 0)
+            ? `<button type="button" style="min-height:38px" data-action="transfer-all" data-from="${escapeHtml(dirToCounterpart === 'ship->other' ? shipView.key : view.key)}" data-to="${escapeHtml(dirToCounterpart === 'ship->other' ? counterpart.key : shipView.key)}">
+                 ${dirToCounterpart === 'ship->other' ? `Store All Free → ${escapeHtml(counterpart.label)}` : `← Load All Free to Ship`}
                </button>`
             : ''
         }
@@ -928,7 +973,7 @@ export function renderCargoTransfersPopupHtml(
     html: `
       <div class="popup-head">
         <div>
-          <div class="popup-kicker">Physical Location-Bound Inventories</div>
+          <div class="popup-kicker">Physical Location-Bound Inventories · Markets Separate</div>
           <h2>Cargo Hold &amp; Zero-Time Transfers</h2>
         </div>
         ${renderOverlayControls(backLabel, 'Close')}
@@ -937,35 +982,69 @@ export function renderCargoTransfersPopupHtml(
       ${inTransit ? `<div class="warn-callout" style="margin-bottom:10px">Flagship is currently in warp transit — cargo transfers between ship and facilities pause until arrival.</div>` : ''}
 
       <div class="stat-grid" style="margin-top:0">
-        <div class="stat-tile"><span>Ship Cargo Used</span><b class="num">${shipView.usedCapacity} / ${shipView.maxCapacity}u (${cargoPct}%)</b></div>
-        <div class="stat-tile"><span>Transfer Physics</span><b>Instantaneous (0s Sim)</b></div>
-        <div class="stat-tile"><span>Reserved Rule</span><b>Locked Until Run/Cancelled</b></div>
+        <div class="stat-tile"><span>Source: Ship Hold</span><b class="num">${shipView.usedCapacity} / ${shipView.maxCapacity}u (${cargoPct}%)</b></div>
+        <div class="stat-tile"><span>Selected Target</span><b>${chosenOther ? escapeHtml(chosenOther.label) : 'None Available'}</b></div>
+        <div class="stat-tile"><span>Transfer Access</span><b style="color:${transferReady ? 'var(--accent)' : 'var(--warn)'}">${transferReady ? 'Connected (0s Transfer)' : inTransit ? 'Paused in Warp' : chosenOther ? 'Unavailable (Remote / Locked)' : 'No Warehouse'}</b></div>
       </div>
 
-      <div class="row-item" style="padding:6px 0">
-        <div class="dim" style="font-size:0.82rem">Target Storage Location (Docked/Same System Required):</div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap">
-          ${otherViews
-            .map(
-              (ov) => `<button type="button" class="${chosenOther?.key === ov.key ? 'primary' : ''}" style="min-height:32px;padding:4px 9px;font-size:0.78rem" data-action="select-cargo-target" data-target="${escapeHtml(ov.key)}">
-                ${escapeHtml(ov.label)}${ov.reachableForTransfer && !inTransit ? '' : inTransit ? ' (Transit)' : ' (Remote)'}
-              </button>`,
-            )
-            .join('')}
+      <div class="cargo-isolation-note dim">
+        Physical storage transfers operate strictly between your Flagship Hold and a physically connected local facility (Docked Claimed Station Warehouse, Approached Planetary Outpost, or Local Fleet Vessel). Commercial Markets remain separate.
+      </div>
+
+      <div class="cargo-targets-section">
+        <div class="cargo-group-block">
+          <div class="cargo-group-label">Physically Connected Locations (Transfer Ready)</div>
+          <div class="cargo-target-row">
+            ${
+              accessibleViews.length === 0
+                ? `<span class="dim" style="font-size:0.78rem">No warehouses currently docked or within local transfer range.</span>`
+                : accessibleViews
+                    .map(
+                      (ov) => `<button type="button" class="${chosenOther?.key === ov.key ? 'primary' : ''}" data-action="select-cargo-target" data-target="${escapeHtml(ov.key)}">
+                        ${escapeHtml(ov.label)} <span class="num">(${ov.usedCapacity}/${ov.maxCapacity}u)</span>
+                      </button>`,
+                    )
+                    .join('')
+            }
+          </div>
         </div>
+
+        ${
+          remoteViews.length > 0
+            ? `<div class="cargo-group-block">
+                 <div class="cargo-group-label">Discovered Remote / Locked Locations (Inspect Only · Transfer Unavailable)</div>
+                 <div class="cargo-target-row">
+                   ${remoteViews
+                     .map((ov) => {
+                       const statusTag = inTransit
+                         ? 'Transit'
+                         : ov.unreachableReason?.includes('Claim')
+                           ? 'Unclaimed'
+                           : ov.unreachableReason?.includes('Dock') || ov.unreachableReason?.includes('dock')
+                             ? 'Not Docked'
+                             : 'Remote';
+                       return `<button type="button" class="cargo-remote-btn ${chosenOther?.key === ov.key ? 'active-remote' : ''}" data-action="select-cargo-target" data-target="${escapeHtml(ov.key)}" title="${escapeHtml(ov.unreachableReason || 'Unavailable for transfer')}">
+                         ${escapeHtml(ov.label)} · ${statusTag}
+                       </button>`;
+                     })
+                     .join('')}
+                 </div>
+               </div>`
+            : ''
+        }
       </div>
 
       <div class="slider-row">
         <span class="dim" style="font-size:0.8rem">Batch / Jettison Qty</span>
         <button type="button" class="slider-arrow-btn" data-action="step-slider" data-delta="-1">◀</button>
-        <input type="range" min="1" max="15" value="${qty}" data-action="trade-slider"/>
+        <input type="range" min="1" max="15" value="${Math.min(15, qty)}" data-action="trade-slider"/>
         <button type="button" class="slider-arrow-btn" data-action="step-slider" data-delta="1">▶</button>
         <b class="num" style="min-width:26px;text-align:right">${qty}×</b>
       </div>
 
       <div class="transfer-grid">
-        ${renderInvColumn('Source / Ship', shipView, chosenOther?.key || null, 'ship->other')}
-        ${renderInvColumn('Destination Facility / Ship', chosenOther, chosenOther ? shipView.key : null, 'other->ship')}
+        ${renderInvColumn('Source · Flagship Cargo Hold', shipView, chosenOther, 'ship->other')}
+        ${renderInvColumn(transferReady ? 'Connected Destination · Transfer Ready' : 'Unavailable Destination · View Only', chosenOther, shipView, 'other->ship')}
       </div>
     `,
   };

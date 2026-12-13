@@ -92,7 +92,7 @@ import { renderHudBar, renderImportantBanner, renderMapEdgeControls } from './hu
 import { MapViewportController } from './mapViewport';
 import { renderNavMenuHtml } from './navMenu';
 import { areAllSectorTargetsMapped, areAllSystemPoisSwept, renderContextDrawerHtml, type EventFilterState } from './panels';
-import { renderPopupHtml } from './popups';
+import { renderPopupHtml, type MarketUiFeedback } from './popups';
 import { renderStarMap } from './starMap';
 import { UIStateController, type PrimaryInterfaceState } from './uiState';
 
@@ -105,6 +105,10 @@ export class StarwardShell {
   private eventFilters: EventFilterState = { severity: 'all', category: 'all', cycle: 'all' };
   private heatOverlay = false;
   private tradeSliderQty = 1;
+  private marketSide: 'buy' | 'sell' = 'buy';
+  private selectedMarketGoodId: GoodId | null = null;
+  private marketTradeQty = 1;
+  private marketFeedback: MarketUiFeedback | null = null;
   private codexTab: 'discoveries' | 'feed' | 'settings' = 'discoveries';
   private saveSlots: SaveSlotSummary[] = [];
   private radarAnimAt = 0;
@@ -797,6 +801,12 @@ export class StarwardShell {
       now,
       this.eventFilters,
       backLabel,
+      {
+        side: this.marketSide,
+        selectedGoodId: this.selectedMarketGoodId,
+        qty: this.marketTradeQty,
+        feedback: this.marketFeedback,
+      },
     );
     if (!rendered) {
       this.ui.closeToMap(this.state);
@@ -891,6 +901,10 @@ export class StarwardShell {
       this.state = nextState;
       this.activeSystemNodeId = null;
       this.lastMapSelection = null;
+      this.marketSide = 'buy';
+      this.selectedMarketGoodId = null;
+      this.marketTradeQty = 1;
+      this.marketFeedback = null;
       this.ui.closeToMap(this.state);
       this.viewport.reset();
       fx.setVfxEnabled(this.state.vfxEnabled);
@@ -925,6 +939,10 @@ export class StarwardShell {
         this.codexTab = 'discoveries';
         this.heatOverlay = false;
         this.tradeSliderQty = 1;
+        this.marketSide = 'buy';
+        this.selectedMarketGoodId = null;
+        this.marketTradeQty = 1;
+        this.marketFeedback = null;
         this.radarAnimAt = 0;
         this.eventFilters = { severity: 'all', category: 'all', cycle: 'all' };
         this.stopShipAnimationLoop();
@@ -967,6 +985,10 @@ export class StarwardShell {
       this.codexTab = 'discoveries';
       this.heatOverlay = false;
       this.tradeSliderQty = 1;
+      this.marketSide = 'buy';
+      this.selectedMarketGoodId = null;
+      this.marketTradeQty = 1;
+      this.marketFeedback = null;
       this.radarAnimAt = 0;
       this.eventFilters = { severity: 'all', category: 'all', cycle: 'all' };
       this.stopShipAnimationLoop();
@@ -1068,7 +1090,7 @@ export class StarwardShell {
       const sysNode = this.state.sector.nodes.find((n) => n.id === this.activeSystemNodeId);
       const nearestPoi = sysNode?.system?.pois
         .filter((p) => !p.consumed)
-        .find((p) => Math.hypot(p.x - ev.worldX, p.y - ev.worldY) <= Math.max(16, p.size + 14));
+        .find((p) => Math.hypot(p.x - ev.worldX, p.y - ev.worldY) <= (p.kind === 'moon' ? 11 : Math.max(13, p.size + 5)));
       if (sysNode && nearestPoi) {
         fx.playTone('scan', this.state.sfxEnabled);
         const sel: ContextSelection = { kind: 'poi', nodeId: sysNode.id, poiId: nearestPoi.id };
@@ -1600,9 +1622,9 @@ export class StarwardShell {
           this.viewport.reset();
           fx.triggerBurst(this.lastClick.x, this.lastClick.y, node.color, 16);
           this.renderAll(now);
-          this.showToast(`Entered ${node.name} orbital system (${node.system.classification}).`);
+          this.showToast(`Entered ${node.name} local system (${node.system.classification}).`);
         } else {
-          this.showToast('Warp to this system first before entering its orbital map.');
+          this.showToast('Warp to this system first before entering its system map.');
         }
         return;
       }
@@ -1622,7 +1644,10 @@ export class StarwardShell {
         const nodeId = Number(trigger.dataset.node ?? 0);
         const poiId = trigger.dataset.poi ?? '';
         const pushBack = trigger.dataset.pushBack === 'true';
-        this.ui.openPopup({ type: 'systemPoi', nodeId, poiId, tradeTab: 'overview' }, { pushBack });
+        const reqTab = (trigger.dataset.tab as 'overview' | 'trade' | 'contracts' | 'market') || 'overview';
+        this.marketTradeQty = 1;
+        this.marketFeedback = null;
+        this.ui.openPopup({ type: 'systemPoi', nodeId, poiId, tradeTab: reqTab }, { pushBack });
         this.syncOverlayHistoryState();
         this.renderAll(now);
         return;
@@ -1632,8 +1657,36 @@ export class StarwardShell {
         fx.playTone('click', this.state.sfxEnabled);
         const nodeId = Number(trigger.dataset.node ?? 0);
         const poiId = trigger.dataset.poi ?? '';
-        const tradeTab = (trigger.dataset.tab as 'overview' | 'trade' | 'contracts') || 'overview';
+        const tradeTab = (trigger.dataset.tab as 'overview' | 'trade' | 'contracts' | 'market') || 'overview';
         this.ui.updateActivePopup({ type: 'systemPoi', nodeId, poiId, tradeTab });
+        this.renderOverlayLayer(now);
+        return;
+      }
+
+      case 'set-market-side': {
+        fx.playTone('click', this.state.sfxEnabled);
+        this.marketSide = trigger.dataset.side === 'sell' ? 'sell' : 'buy';
+        this.marketTradeQty = 1;
+        this.renderOverlayLayer(now);
+        return;
+      }
+
+      case 'select-market-good': {
+        fx.playTone('click', this.state.sfxEnabled);
+        const goodId = trigger.dataset.good as GoodId | undefined;
+        if (goodId) this.selectedMarketGoodId = goodId;
+        if (trigger.dataset.side === 'sell' || trigger.dataset.side === 'buy') {
+          this.marketSide = trigger.dataset.side;
+        }
+        this.marketTradeQty = 1;
+        this.renderOverlayLayer(now);
+        return;
+      }
+
+      case 'set-market-qty': {
+        fx.playTone('click', this.state.sfxEnabled);
+        const qty = Number(trigger.dataset.qty ?? 1);
+        this.marketTradeQty = Math.max(1, Math.min(999, Number.isFinite(qty) ? Math.floor(qty) : 1));
         this.renderOverlayLayer(now);
         return;
       }
@@ -1642,8 +1695,19 @@ export class StarwardShell {
         const nodeId = Number(trigger.dataset.node ?? 0);
         const poiId = trigger.dataset.poi ?? '';
         const goodId = trigger.dataset.good as GoodId;
-        const qty = Number(trigger.dataset.qty ?? 1);
-        this.applyOutcomes([buyHubGood(this.state, nodeId, poiId, goodId, qty, now)]);
+        const qty = Number(trigger.dataset.qty ?? this.marketTradeQty ?? 1);
+        this.selectedMarketGoodId = goodId;
+        const outcome = buyHubGood(this.state, nodeId, poiId, goodId, qty, now);
+        if (outcome.toast) {
+          this.marketFeedback = {
+            nodeId,
+            poiId,
+            ok: outcome.sound !== 'warn',
+            message: outcome.toast,
+            at: now,
+          };
+        }
+        this.applyOutcomes([outcome]);
         return;
       }
 
@@ -1651,8 +1715,19 @@ export class StarwardShell {
         const nodeId = Number(trigger.dataset.node ?? 0);
         const poiId = trigger.dataset.poi ?? '';
         const goodId = trigger.dataset.good as GoodId;
-        const qty = Number(trigger.dataset.qty ?? 1);
-        this.applyOutcomes([sellHubGood(this.state, nodeId, poiId, goodId, qty, now)]);
+        const qty = Number(trigger.dataset.qty ?? this.marketTradeQty ?? 1);
+        this.selectedMarketGoodId = goodId;
+        const outcome = sellHubGood(this.state, nodeId, poiId, goodId, qty, now);
+        if (outcome.toast) {
+          this.marketFeedback = {
+            nodeId,
+            poiId,
+            ok: outcome.sound !== 'warn',
+            message: outcome.toast,
+            at: now,
+          };
+        }
+        this.applyOutcomes([outcome]);
         return;
       }
 

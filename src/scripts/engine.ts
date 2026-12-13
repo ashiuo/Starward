@@ -11,6 +11,7 @@ import {
   formatStarwardClock,
   realMsToStarwardMs,
   realSecToStarwardMsAt1x,
+  starwardMsToRealSecAt1x,
 } from './calendar';
 import { createCardSession, generateSingleCard, getShipSkillPools } from './cards';
 import {
@@ -346,6 +347,10 @@ function completeSystemMission(state: GameState, mission: ActiveMission, now: nu
 
   state.data += dataGain;
   poi.lastHarvestedAt = now;
+  if (mission.kind === 'probe') {
+    poi.probeSurveyed = true;
+    poi.probeSurveyCount = (poi.probeSurveyCount ?? 0) + 1;
+  }
 
   let cargoMsg = '';
   if (poi.kind === 'asteroids') {
@@ -532,7 +537,7 @@ function rejectUnlessLocalPoiApproach(
     return { toast: `Undock from station before maneuvering to ${actionLabel}.`, sound: 'warn' };
   }
   if (state.localFlight) {
-    return { toast: `Wait for current orbital approach to complete before trying to ${actionLabel}.`, sound: 'warn' };
+    return { toast: `Wait for current local approach to complete before trying to ${actionLabel}.`, sound: 'warn' };
   }
   if (!isWithinApproachRange(state, nodeId, poiId)) {
     const node = state.sector.nodes.find((n) => n.id === nodeId);
@@ -561,7 +566,7 @@ function rejectUnlessDockedAtStation(
     return { toast: `Warp to ${dest?.name || 'this system'} and dock to ${serviceLabel}.`, sound: 'warn' };
   }
   if (state.localFlight) {
-    return { toast: `Wait for orbital flight to arrive and dock first to ${serviceLabel}.`, sound: 'warn' };
+    return { toast: `Wait for local flight to arrive and dock first to ${serviceLabel}.`, sound: 'warn' };
   }
   if (!isDockedAt(state, nodeId, poiId)) {
     const node = state.sector.nodes.find((n) => n.id === nodeId);
@@ -680,10 +685,7 @@ export function advanceSimulation(state: GameState, now = Date.now()): EngineAct
       INITIAL_PRICES.warpChargePerSecBase + (state.ship.capacitorLevel - 1) * INITIAL_PRICES.warpChargePerCapLevel;
     state.warpCharge = Math.min(100, state.warpCharge + capRate * elapsedSec);
 
-    // Tick dynamic supply-chain markets across sector hubs & stations
-    tickSectorMarkets(state, elapsedSec, now);
-
-    // Advance Starward Calendar, Power Network, Timed Facility Activities & Continuous Ship Flight when not paused
+    // Advance Starward Calendar, Markets, Power Network, Timed Facility Activities & Continuous Ship Flight when not paused
     if (state.calendar && state.calendar.speed > 0 && !state.calendar.pausedByCriticalEvent) {
       if (state.shipTravel) {
         const flightRate = Math.min(4, state.calendar.speed);
@@ -720,6 +722,8 @@ export function advanceSimulation(state: GameState, now = Date.now()): EngineAct
       if (simDeltaMs > 0) {
         const prevSim = state.calendar.simTimeMs;
         state.calendar.simTimeMs += simDeltaMs;
+        // Tick dynamic supply-chain markets using the authoritative Starward Calendar delta (1x = real sec; 2x/4x/8x scaled proportionally)
+        tickSectorMarkets(state, starwardMsToRealSecAt1x(simDeltaMs), now);
         tickPowerNetwork(state, simDeltaMs / 1000, now);
         const actRes = advanceActivities(state, prevSim, state.calendar.simTimeMs, {
           isOfflineCatchup: false,
@@ -851,7 +855,7 @@ export function applyOfflineProgress(
   const cappedRealSec = Math.floor(cappedRealMs / 1000);
   state.lastTick = now;
 
-  if (cappedRealSec < 15 || !state.calendar || state.calendar.pausedByCriticalEvent) {
+  if (cappedRealSec < 15 || !state.calendar || state.calendar.speed === 0 || state.calendar.pausedByCriticalEvent) {
     return null;
   }
 
@@ -888,6 +892,7 @@ export function applyOfflineProgress(
     if (state.calendar.pausedByCriticalEvent) break;
     const prevSim = state.calendar.simTimeMs;
     state.calendar.simTimeMs += chunkSimMs;
+    tickSectorMarkets(state, starwardMsToRealSecAt1x(chunkSimMs), now);
     tickPowerNetwork(state, chunkSimMs / 1000, now);
     const actRes = advanceActivities(state, prevSim, state.calendar.simTimeMs, {
       isOfflineCatchup: true,
@@ -973,7 +978,7 @@ export function runRadarScan(
       }
       state.activeCardRun = createCardSession(state, 'sweep', sysNode.id, undefined, `${sysNode.name} Deep Sweep`, now);
       return {
-        toast: `System Sweep intercepted an orbital contact deck in ${sysNode.name}!`,
+        toast: `System Sweep intercepted a local contact deck in ${sysNode.name}!`,
         burstColor: '#64f4df',
         sound: 'scan',
         radarPulse: true,
@@ -1091,7 +1096,7 @@ export function startCardRun(
       return { toast: 'Warp your Flagship to this system first to run a sweep.', sound: 'warn' };
     }
     if (isDockedAt(state, nodeId)) {
-      return { toast: 'Undock from station before launching an orbital sweep.', sound: 'warn' };
+      return { toast: 'Undock from station before launching a local sweep.', sound: 'warn' };
     }
   }
   state.activeCardRun = createCardSession(state, mode, nodeId, poiId, sourceLabel, now);
@@ -1555,7 +1560,7 @@ export function flyToSystemPoi(
   if (state.currentNodeId !== nodeId) {
     const dest = state.sector.nodes.find((n) => n.id === nodeId);
     return {
-      toast: `Warp your Flagship to ${dest?.name || 'this system'} before plotting orbital flight.`,
+      toast: `Warp your Flagship to ${dest?.name || 'this system'} before plotting local flight.`,
       sound: 'warn',
     };
   }
@@ -1610,7 +1615,7 @@ export function flyToSystemPoi(
   };
 
   const msg = rerouted
-    ? `Rerouted orbital approach toward ${poi.name}.`
+    ? `Rerouted local approach toward ${poi.name}.`
     : `Engaged thrusters toward ${poi.name}.`;
   addFeed(state, msg, now);
   return {
@@ -1757,7 +1762,7 @@ export function dockAtStation(state: GameState, nodeId: number, poiId: string, n
   if (!node || !poi || !poi.station) return { toast: 'Dockable space station not found.', sound: 'warn' };
 
   if (state.localFlight) {
-    return { toast: `Wait until orbital approach to ${poi.name} completes before docking.`, sound: 'warn' };
+    return { toast: `Wait until local approach to ${poi.name} completes before docking.`, sound: 'warn' };
   }
   if (isDockedAt(state, state.currentNodeId) && !isDockedAt(state, nodeId, poiId)) {
     return { toast: 'Undock from your current station before docking elsewhere.', sound: 'warn' };
@@ -1833,7 +1838,7 @@ export function undockFromStation(state: GameState, now = Date.now()): EngineAct
     state.currentPoiId = null;
   }
 
-  const msg = stPoi ? `Undocked from ${stPoi.name}. Sublight thrusters online.` : 'Undocked into orbital space.';
+  const msg = stPoi ? `Undocked from ${stPoi.name}. Sublight thrusters online.` : 'Undocked into local space.';
   addFeed(state, msg, now);
   return {
     toast: msg,
@@ -3042,53 +3047,68 @@ export function exploreCelestialBody(
   const poi = node?.system?.pois.find((p) => p.id === poiId && (p.kind === 'planet' || p.kind === 'moon'));
   if (!node || !poi) return { toast: 'Celestial target not found.', sound: 'warn' };
 
+  const alreadyCompleted =
+    Boolean(poi.explored) &&
+    Boolean(poi.installationsRevealed) &&
+    (!poi.hasCommercialInfrastructure || Boolean(poi.commercialFacilityDiscovered));
+  if (alreadyCompleted) {
+    state.currentPoiId = poi.id;
+    return {
+      toast: `${poi.name} surface survey already complete. Dispatch probes for deeper reconnaissance.`,
+      sound: 'click',
+    };
+  }
+
   const firstTime = !poi.explored;
   poi.explored = true;
   poi.installationsRevealed = true;
-  const discoveredHub = Boolean(poi.kind === 'planet' && (poi.hasCommercialInfrastructure || poi.hub));
-  if (discoveredHub && !poi.commercialFacilityDiscovered) {
+  const discoveredHub = Boolean(poi.kind === 'planet' && (poi.hasCommercialInfrastructure || poi.hub) && !poi.commercialFacilityDiscovered);
+  if (poi.kind === 'planet' && (poi.hasCommercialInfrastructure || poi.hub)) {
     poi.commercialFacilityDiscovered = true;
     poi.hasCommercialInfrastructure = true;
   }
   state.currentPoiId = poi.id;
 
-  const dataGain = firstTime ? Math.max(4, poi.dataBonus) : 2;
-  state.data += dataGain;
+  const dataGain = firstTime ? Math.max(4, poi.dataBonus) : 0;
+  if (dataGain > 0) {
+    state.data += dataGain;
+  }
 
-  const sampleGood: GoodId = poi.kind === 'moon' ? 'stardust_ore' : poi.hub ? 'water' : 'ferronium';
   let storeMsg = '';
-  const cargoFit = addCargoToHold(state, sampleGood, 1);
-  if (cargoFit > 0) {
-    storeMsg = `, +1x ${getGoodDef(sampleGood).name} → Ship Cargo`;
-  } else if (poi.hub?.outpostSettled) {
-    const outRes = addGoodToLocation(
-      state,
-      { kind: 'outpost', depth: state.sector.depth, nodeId, poiId },
-      sampleGood,
-      1,
-    );
-    storeMsg = outRes.added > 0 ? `, +1x ${getGoodDef(sampleGood).name} → Outpost Storage` : ', Hold & Outpost Full';
-  } else {
-    storeMsg = ', Ship Cargo Full';
+  if (firstTime) {
+    const sampleGood: GoodId = poi.kind === 'moon' ? 'stardust_ore' : poi.hub ? 'water' : 'ferronium';
+    const cargoFit = addCargoToHold(state, sampleGood, 1);
+    if (cargoFit > 0) {
+      storeMsg = `, +1x ${getGoodDef(sampleGood).name} → Ship Cargo`;
+    } else if (poi.hub?.outpostSettled) {
+      const outRes = addGoodToLocation(
+        state,
+        { kind: 'outpost', depth: state.sector.depth, nodeId, poiId },
+        sampleGood,
+        1,
+      );
+      storeMsg = outRes.added > 0 ? `, +1x ${getGoodDef(sampleGood).name} → Outpost Storage` : ', Hold & Outpost Full';
+    } else {
+      storeMsg = ', Ship Cargo Full';
+    }
   }
 
-  const title = `${firstTime ? 'Explored' : 'Re-Surveyed'} ${poi.name}`;
-  const hubNote = discoveredHub ? ` · Revealed ${poi.hub!.archetype} Market` : '';
-  addFeed(state, `${title}: +${dataGain} Data${storeMsg}${hubNote}.`, now);
-  if (firstTime) {
-    emitEvent(state, {
-      severity: 'routine',
-      category: 'exploration',
-      title,
-      detail: `${poi.kind === 'moon' ? 'Lunar' : 'Planetary'} survey complete (+${dataGain} Data${storeMsg}${hubNote}).`,
-      realTimeMs: now,
-    });
-  }
+  const title = firstTime ? `Surveyed ${poi.name}` : `Cataloged ${poi.name} Installations`;
+  const hubNote = discoveredHub && poi.hub ? ` · Revealed ${poi.hub.archetype} Market` : '';
+  const rewardSummary = dataGain > 0 ? `+${dataGain} Data${storeMsg}` : 'Installations Verified';
+  addFeed(state, `${title}: ${rewardSummary}${hubNote}.`, now);
+  emitEvent(state, {
+    severity: 'routine',
+    category: 'exploration',
+    title,
+    detail: `${poi.kind === 'moon' ? 'Lunar' : 'Planetary'} survey complete (${rewardSummary}${hubNote}).`,
+    realTimeMs: now,
+  });
   return {
-    toast: `${title} (+${dataGain} Data${storeMsg}${hubNote}).`,
+    toast: `${title} (${rewardSummary}${hubNote}).`,
     sound: 'success',
     burstColor: poi.color,
-    floatText: `+${dataGain} Data`,
+    floatText: dataGain > 0 ? `+${dataGain} Data` : 'SURVEYED',
   };
 }
 

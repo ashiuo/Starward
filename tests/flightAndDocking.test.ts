@@ -159,7 +159,7 @@ test('Authoritative local flight: start, invalid destination rejections, continu
 
   // Mid-flight reroute to Hub planet begins cleanly from exact current position (zero teleport)
   const rerouteRes = flyToSystemPoi(state, 0, hub.id, NOW + halfMs + 5_200);
-  assert.match(rerouteRes.toast || '', /Rerouted orbital approach/i);
+  assert.match(rerouteRes.toast || '', /Rerouted local approach/i);
   assert.equal(state.localFlight!.targetPoiId, hub.id);
   assert.equal(state.localFlight!.fromX, fastPos.x);
   assert.equal(state.localFlight!.fromY, fastPos.y);
@@ -274,7 +274,7 @@ test('Approach-range & docked-state validation across every POI and Station serv
   // Fly toward station: during active localFlight docking must still reject
   flyToSystemPoi(state, 0, station.id, NOW);
   assert.ok(state.localFlight);
-  assert.match(dockAtStation(state, 0, station.id, NOW + 100).toast || '', /orbital approach/i);
+  assert.match(dockAtStation(state, 0, station.id, NOW + 100).toast || '', /local approach/i);
 
   // Complete flight to station -> now in docking range
   const arrivedAt = NOW + state.localFlight!.durationMs + 50;

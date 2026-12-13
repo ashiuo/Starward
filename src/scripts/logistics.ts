@@ -114,24 +114,28 @@ export function getLocationInventoryView(state: GameState, ref: InventoryLocatio
     if (!node || !poi?.station) return null;
     if (!poi.station.reservedCargo) poi.station.reservedCargo = {};
     const dockedHere = !state.shipTravel && !state.localFlight && isDockedAt(state, node.id, poi.id);
+    const claimed = Boolean(poi.station.claimed);
+    const reachableForTransfer = dockedHere && claimed;
     let unreachableReason: string | undefined;
-    if (!dockedHere) {
+    if (!reachableForTransfer) {
       if (state.shipTravel) unreachableReason = 'Flagship is in sector warp transit — dock after arrival.';
-      else if (state.currentNodeId !== node.id) unreachableReason = `Warp to ${node.name} & dock at ${poi.name} to transfer`;
-      else if (state.localFlight) unreachableReason = 'Complete orbital flight and dock to transfer cargo.';
-      else unreachableReason = `Approach and dock at ${poi.name} to transfer warehouse cargo`;
+      else if (state.currentNodeId !== node.id) {
+        unreachableReason = `Station not in local range (${node.name}). Warp to ${node.name} and dock at ${poi.name} to access warehouse.`;
+      } else if (state.localFlight) unreachableReason = 'Complete local flight and dock at station to access warehouse.';
+      else if (!dockedHere) unreachableReason = `Approach and dock at ${poi.name} to access its warehouse.`;
+      else unreachableReason = `Claim ${poi.name} first to unlock its station warehouse.`;
     }
     return {
       key: encodeLocationKey(ref),
       label: `${poi.name} Storage`,
-      sublabel: `${node.name} · ${poi.station.specialty} Station`,
+      sublabel: `${node.name} · ${poi.station.specialty} Station${claimed ? '' : ' (Unclaimed)'}`,
       kind: 'station',
       ref,
       held: poi.station.warehouse,
       reserved: poi.station.reservedCargo,
       usedCapacity: computeMapCapacityUnits(poi.station.warehouse),
       maxCapacity: getStationStorageCapacity(poi),
-      reachableForTransfer: dockedHere,
+      reachableForTransfer,
       unreachableReason,
     };
   }
@@ -146,10 +150,10 @@ export function getLocationInventoryView(state: GameState, ref: InventoryLocatio
     let unreachableReason: string | undefined;
     if (!inApproach) {
       if (state.shipTravel) unreachableReason = 'Flagship is in sector warp transit — wait until arrival.';
-      else if (state.currentNodeId !== node.id) unreachableReason = `Warp to ${node.name} & approach ${poi.name} to haul outpost stock`;
+      else if (state.currentNodeId !== node.id) unreachableReason = `Outpost not in local range (${node.name}). Warp to ${node.name} & approach ${poi.name} to haul outpost stock.`;
       else if (dockedHere) unreachableReason = 'Undock from station first to haul outpost cargo.';
-      else if (state.localFlight) unreachableReason = 'Complete orbital flight into approach range first.';
-      else unreachableReason = `Fly within approach range of ${poi.name} to transfer outpost cargo`;
+      else if (state.localFlight) unreachableReason = 'Complete local flight into approach range first.';
+      else unreachableReason = `Fly within approach range of ${poi.name} to transfer outpost cargo.`;
     }
     return {
       key: encodeLocationKey(ref),

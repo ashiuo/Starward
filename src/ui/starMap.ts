@@ -106,8 +106,8 @@ function asteroidBeltArcSvg(poi: SystemPoi): string {
   }
 
   return `
-    <path d="M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${rx} ${ry} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="rgba(255, 180, 105, 0.24)" stroke-width="18" stroke-linecap="round"/>
-    <path d="M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${rx} ${ry} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="rgba(255, 208, 145, 0.45)" stroke-width="1.4" stroke-dasharray="4 6"/>
+    <path pointer-events="none" d="M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${rx} ${ry} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="rgba(255, 180, 105, 0.24)" stroke-width="18" stroke-linecap="round"/>
+    <path pointer-events="none" d="M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${rx} ${ry} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="rgba(255, 208, 145, 0.45)" stroke-width="1.4" stroke-dasharray="4 6"/>
     <g class="node-core" style="color:${poi.color}">
       ${shards.join('')}
       <circle cx="${poi.x}" cy="${poi.y}" r="5.5" fill="#ffb469" stroke="#fff2d9" stroke-width="1.2"/>
@@ -120,57 +120,63 @@ function renderCentralConfigSvg(node: SectorNode, cx: number, cy: number): strin
   const sys = node.system;
   if (sys.centralConfig === 'black_hole') {
     return `
-      <circle cx="${cx}" cy="${cy}" r="42" fill="#b78cff" opacity="0.14"/>
-      <ellipse cx="${cx}" cy="${cy}" rx="46" ry="15" fill="none" stroke="#ff9f64" stroke-opacity="0.72" stroke-width="2.6" transform="rotate(-16 ${cx} ${cy})"/>
-      <ellipse cx="${cx}" cy="${cy}" rx="34" ry="10" fill="none" stroke="#b78cff" stroke-opacity="0.88" stroke-width="2" transform="rotate(-16 ${cx} ${cy})"/>
-      <circle cx="${cx}" cy="${cy}" r="18" fill="#020309" stroke="#e9d8ff" stroke-width="1.6"/>
-      <text class="node-sublabel" x="${cx}" y="${cy + 36}" text-anchor="middle">${escapeHtml(sys.classification)}</text>
+      <g pointer-events="none">
+        <circle cx="${cx}" cy="${cy}" r="42" fill="#b78cff" opacity="0.14"/>
+        <ellipse cx="${cx}" cy="${cy}" rx="46" ry="15" fill="none" stroke="#ff9f64" stroke-opacity="0.72" stroke-width="2.6" transform="rotate(-16 ${cx} ${cy})"/>
+        <ellipse cx="${cx}" cy="${cy}" rx="34" ry="10" fill="none" stroke="#b78cff" stroke-opacity="0.88" stroke-width="2" transform="rotate(-16 ${cx} ${cy})"/>
+        <circle cx="${cx}" cy="${cy}" r="18" fill="#020309" stroke="#e9d8ff" stroke-width="1.6"/>
+        <text class="node-sublabel" x="${cx}" y="${cy + 36}" text-anchor="middle">${escapeHtml(sys.classification)}</text>
+      </g>
     `;
   }
   if (sys.centralConfig === 'ternary' && sys.stars.length >= 3) {
     const [a, b, c] = sys.stars;
     return `
-      <circle class="binary-orbit-ring" cx="${cx}" cy="${cy}" r="29"/>
-      <g class="binary-pivot">
-        <circle cx="${cx - 20}" cy="${cy - 8}" r="${a.radius + 9}" fill="${a.color}" opacity="0.17"/>
-        <circle cx="${cx - 20}" cy="${cy - 8}" r="${a.radius}" fill="${a.color}" stroke="#ffffff" stroke-opacity="0.78" stroke-width="1.2"/>
-        <circle cx="${cx + 18}" cy="${cy - 10}" r="${b.radius + 7}" fill="${b.color}" opacity="0.16"/>
-        <circle cx="${cx + 18}" cy="${cy - 10}" r="${b.radius}" fill="${b.color}" stroke="#ffffff" stroke-opacity="0.72" stroke-width="1"/>
-        <circle cx="${cx + 4}" cy="${cy + 20}" r="${c.radius + 6}" fill="${c.color}" opacity="0.16"/>
-        <circle cx="${cx + 4}" cy="${cy + 20}" r="${c.radius}" fill="${c.color}" stroke="#ffffff" stroke-opacity="0.7" stroke-width="1"/>
+      <g pointer-events="none">
+        <g class="binary-pivot">
+          <circle cx="${cx - 20}" cy="${cy - 8}" r="${a.radius + 9}" fill="${a.color}" opacity="0.17"/>
+          <circle cx="${cx - 20}" cy="${cy - 8}" r="${a.radius}" fill="${a.color}" stroke="#ffffff" stroke-opacity="0.78" stroke-width="1.2"/>
+          <circle cx="${cx + 18}" cy="${cy - 10}" r="${b.radius + 7}" fill="${b.color}" opacity="0.16"/>
+          <circle cx="${cx + 18}" cy="${cy - 10}" r="${b.radius}" fill="${b.color}" stroke="#ffffff" stroke-opacity="0.72" stroke-width="1"/>
+          <circle cx="${cx + 4}" cy="${cy + 20}" r="${c.radius + 6}" fill="${c.color}" opacity="0.16"/>
+          <circle cx="${cx + 4}" cy="${cy + 20}" r="${c.radius}" fill="${c.color}" stroke="#ffffff" stroke-opacity="0.7" stroke-width="1"/>
+        </g>
+        <text class="node-sublabel" x="${cx}" y="${cy + 44}" text-anchor="middle">${escapeHtml(sys.classification)}</text>
       </g>
-      <text class="node-sublabel" x="${cx}" y="${cy + 44}" text-anchor="middle">${escapeHtml(sys.classification)}</text>
     `;
   }
   if (sys.isBinary && sys.stars.length >= 2) {
     return `
-      <circle class="binary-orbit-ring" cx="${cx}" cy="${cy}" r="24"/>
-      <g class="binary-pivot">
-        ${sys.stars
-          .slice(0, 2)
-          .map((star, idx) => {
-            const sx = idx === 0 ? cx - 22 : cx + 22;
-            const sy = cy;
-            return `
-              <circle cx="${sx}" cy="${sy}" r="${star.radius + 11}" fill="${star.color}" opacity="0.18"/>
-              <circle cx="${sx}" cy="${sy}" r="${star.radius}" fill="${star.color}" stroke="#ffffff" stroke-opacity="0.75" stroke-width="1.2"/>
-            `;
-          })
-          .join('')}
+      <g pointer-events="none">
+        <g class="binary-pivot">
+          ${sys.stars
+            .slice(0, 2)
+            .map((star, idx) => {
+              const sx = idx === 0 ? cx - 22 : cx + 22;
+              const sy = cy;
+              return `
+                <circle cx="${sx}" cy="${sy}" r="${star.radius + 11}" fill="${star.color}" opacity="0.18"/>
+                <circle cx="${sx}" cy="${sy}" r="${star.radius}" fill="${star.color}" stroke="#ffffff" stroke-opacity="0.75" stroke-width="1.2"/>
+              `;
+            })
+            .join('')}
+        </g>
+        <text class="node-sublabel" x="${cx}" y="${cy + 39}" text-anchor="middle">${escapeHtml(sys.classification)}</text>
       </g>
-      <text class="node-sublabel" x="${cx}" y="${cy + 39}" text-anchor="middle">${escapeHtml(sys.classification)}</text>
     `;
   }
   const s0 = sys.stars[0] || { name: node.name, color: node.color, radius: 21 };
   return `
-    <circle cx="${cx}" cy="${cy}" r="${s0.radius + 18}" fill="${s0.color}" opacity="0.15"/>
-    <circle cx="${cx}" cy="${cy}" r="${s0.radius + 7}" fill="${s0.color}" opacity="0.28"/>
-    <circle cx="${cx}" cy="${cy}" r="${s0.radius}" fill="${s0.color}" stroke="#ffffff" stroke-opacity="0.8" stroke-width="1.4"/>
-    <text class="node-sublabel" x="${cx}" y="${cy + s0.radius + 20}" text-anchor="middle">${escapeHtml(s0.name)}</text>
+    <g pointer-events="none">
+      <circle cx="${cx}" cy="${cy}" r="${s0.radius + 18}" fill="${s0.color}" opacity="0.15"/>
+      <circle cx="${cx}" cy="${cy}" r="${s0.radius + 7}" fill="${s0.color}" opacity="0.28"/>
+      <circle cx="${cx}" cy="${cy}" r="${s0.radius}" fill="${s0.color}" stroke="#ffffff" stroke-opacity="0.8" stroke-width="1.4"/>
+      <text class="node-sublabel" x="${cx}" y="${cy + s0.radius + 20}" text-anchor="middle">${escapeHtml(s0.name)}</text>
+    </g>
   `;
 }
 
-function renderSystemOrbitalMap(
+function renderSystemMap(
   state: GameState,
   node: SectorNode,
   now: number,
@@ -182,22 +188,19 @@ function renderSystemOrbitalMap(
   const cx = 450;
   const cy = 260;
 
-  const orbitRadii = [...new Set(sys.pois.filter((p) => p.kind === 'planet' || p.persistent).map((p) => p.orbitRadius))];
-  const orbitsSvg = orbitRadii
-    .map(
-      (r) =>
-        `<ellipse class="orbit-ellipse" cx="${cx}" cy="${cy}" rx="${Math.round(r * 1.42)}" ry="${Math.round(r * 0.84)}"/>`,
-    )
-    .join('');
-
   const starsSvg = renderCentralConfigSvg(node, cx, cy);
   const activePois = sys.pois.filter((p) => !p.consumed);
+  // Render planets/bases before moons so moons always win pointer hits near parent planets
+  const orderedPois = [
+    ...activePois.filter((p) => p.kind !== 'moon'),
+    ...activePois.filter((p) => p.kind === 'moon'),
+  ];
 
   const flagshipHere = state.currentNodeId === node.id && !state.shipTravel;
   const shipLocal = getFlagshipLocalPosition(state);
   const dockedAnyHere = flagshipHere && isDockedAt(state, node.id);
 
-  const poisSvg = activePois
+  const poisSvg = orderedPois
     .map((poi: SystemPoi) => {
       const mission = state.missions.find((m) => m.scope === 'system' && m.nodeId === node.id && m.poiId === poi.id);
       const cdMs = INITIAL_PRICES.systemPoi.persistentCooldownSec * 1000;
@@ -211,7 +214,7 @@ function renderSystemOrbitalMap(
       if (poi.kind === 'moon') {
         const parent = poi.parentPlanetId ? activePois.find((p) => p.id === poi.parentPlanetId) : undefined;
         const tether = parent
-          ? `<line x1="${parent.x}" y1="${parent.y}" x2="${poi.x}" y2="${poi.y}" stroke="rgba(220,235,255,0.28)" stroke-width="0.9" stroke-dasharray="2 2"/>`
+          ? `<line pointer-events="none" x1="${parent.x}" y1="${parent.y}" x2="${poi.x}" y2="${poi.y}" stroke="rgba(220,235,255,0.28)" stroke-width="0.9" stroke-dasharray="2 2"/>`
           : '';
         shapeSvg = `
           ${tether}
@@ -289,12 +292,19 @@ function renderSystemOrbitalMap(
       const labelY = poi.kind === 'moon' ? poi.y - poi.size - 6 : poi.y + poi.size + 14;
       const subY = poi.kind === 'moon' ? poi.y - poi.size + 2 : poi.y + poi.size + 24;
 
+      const hitRadius =
+        poi.kind === 'moon'
+          ? 11
+          : poi.kind === 'asteroids'
+            ? Math.max(15, poi.size + 8)
+            : Math.max(13, poi.size + 5);
+
       return `
         <g class="map-node ${isSelected ? 'selected' : ''}" tabindex="0" role="button" aria-label="${escapeHtml(poi.name)}" data-action="select-poi" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}">
-          <circle cx="${poi.x}" cy="${poi.y}" r="${Math.max(12, poi.size + 14)}" fill="transparent"/>
+          <circle class="poi-hit-target" cx="${poi.x}" cy="${poi.y}" r="${hitRadius}" fill="transparent"/>
           ${approachRingSvg}
           ${dockedRingSvg}
-          ${isSelected ? `<circle cx="${poi.x}" cy="${poi.y}" r="${poi.size + 9}" fill="none" stroke="#64f4df" stroke-width="1.8"/>` : ''}
+          ${isSelected ? `<circle pointer-events="none" cx="${poi.x}" cy="${poi.y}" r="${poi.size + 9}" fill="none" stroke="#64f4df" stroke-width="1.8"/>` : ''}
           ${heatRing}
           ${mission ? `<circle class="node-busy-ring" cx="${poi.x}" cy="${poi.y}" r="${poi.size + 12}"/>` : ''}
           ${shapeSvg}
@@ -398,7 +408,7 @@ function renderSystemOrbitalMap(
     now - radarAnimAt < 1850 ? `<circle class="map-radar-pulse" cx="${cx}" cy="${cy}" r="14"/>` : '';
 
   return `
-    <svg class="map-svg" viewBox="0 0 900 520" data-base-w="900" data-base-h="520" preserveAspectRatio="xMidYMid meet" aria-label="Star System Orbital Map">
+    <svg class="map-svg" viewBox="0 0 900 520" data-base-w="900" data-base-h="520" preserveAspectRatio="xMidYMid meet" aria-label="Star System Map">
       <defs>
         <radialGradient id="sys-glow" cx="50%" cy="50%" r="54%">
           <stop offset="0%" stop-color="${sys.stars[0]?.color || node.color}" stop-opacity="0.18"/>
@@ -407,7 +417,6 @@ function renderSystemOrbitalMap(
         </radialGradient>
       </defs>
       <rect width="900" height="520" fill="url(#sys-glow)"/>
-      ${orbitsSvg}
       ${starsSvg}
       ${radarPulseSvg}
       ${localFlightSvg}
@@ -431,7 +440,7 @@ export function renderStarMap(
   if (activeSystemNodeId !== null) {
     const sysNode = state.sector.nodes.find((n) => n.id === activeSystemNodeId);
     if (sysNode?.system) {
-      return renderSystemOrbitalMap(state, sysNode, now, radarAnimAt, heatOverlay, selection);
+      return renderSystemMap(state, sysNode, now, radarAnimAt, heatOverlay, selection);
     }
   }
 

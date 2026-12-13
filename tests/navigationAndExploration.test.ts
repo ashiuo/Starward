@@ -1,10 +1,14 @@
 /// <reference types="node" />
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   advanceSimulation,
+  applyOfflineProgress,
   buyHubGood,
   cancelLocalFlight,
+  claimSystemStation,
   dispatchCrewMission,
   dockAtStation,
   exploreCelestialBody,
@@ -13,6 +17,7 @@ import {
   launchSystemPoiMission,
   sellHubGood,
   settlePlanetOutpost,
+  transferCargoBetweenLocationsAction,
   undockFromStation,
   warpToSystem,
 } from '../src/scripts/engine';
@@ -26,10 +31,12 @@ import {
   evaluateMarketAccess,
   getFlagshipLocalPosition,
   hydrateState,
+  maxCargoCapacity,
+  usedCargoWeight,
   validateSystemCoordinates,
 } from '../src/scripts/state';
 import { ensureNodeSystem } from '../src/scripts/procedural';
-import { renderContextDrawerHtml } from '../src/ui/panels';
+import { renderCargoTransfersPopupHtml, renderContextDrawerHtml } from '../src/ui/panels';
 import { renderPopupHtml } from '../src/ui/popups';
 import { StarwardShell } from '../src/ui/shell';
 import { renderStarMap } from '../src/ui/starMap';
@@ -439,6 +446,18 @@ test('StarwardShell keeps open-space selection and preserves invalid-coordinate 
       }
     }
 
+    // Object selection (planet/moon/station POI) takes priority over open-space coordinate selection
+    const moonOrPlanet = state.sector.nodes[0].system.pois.find((p) => p.kind === 'moon' || p.kind === 'planet')!;
+    rootClick(trigger('select-poi', { node: '0', poi: moonOrPlanet.id }));
+    const afterObjClick = shell.getUIState();
+    assert.equal(afterObjClick.kind, 'contextual');
+    if (afterObjClick.kind === 'contextual') {
+      assert.equal(afterObjClick.selection?.kind, 'poi');
+      if (afterObjClick.selection?.kind === 'poi') {
+        assert.equal(afterObjClick.selection.poiId, moonOrPlanet.id);
+      }
+    }
+
     shell.destroy();
   } finally {
     g.window = origWin;
@@ -649,3 +668,264 @@ test('Absolute No-Orbit Rule: planets, moons, stations, and asteroid belts remai
   const remoteAfter = state.sector.nodes[1].system.pois.map((p) => ({ id: p.id, x: p.x, y: p.y }));
   assert.deepEqual(remoteAfter, remoteBefore);
 });
+
+test('Orbit graphics & invisible pointer-blocking overlays are removed while moons remain cleanly selectable', () => {
+  const state = createFreshState('slot-1', NOW);
+  const home = state.sector.nodes[0];
+  home.system.isBinary = true;
+  const moon = home.system.pois.find((p) => p.kind === 'moon');
+  const svg = renderStarMap(state, 0, NOW, 0, 1, false);
+  const css = readFileSync(join(process.cwd(), 'src/ui/styles.css'), 'utf8');
+
+  assert.equal(svg.includes('orbit-ellipse'), false);
+  assert.equal(svg.includes('binary-orbit-ring'), false);
+  assert.equal(css.includes('.orbit-ellipse'), false);
+  assert.equal(css.includes('.binary-orbit-ring'), false);
+  assert.match(svg, /aria-label="Star System Map"/);
+  assert.match(svg, /pointer-events="none"/);
+
+  if (moon) {
+    const moonTagIdx = svg.indexOf(`data-poi="${moon.id}"`);
+    const firstPlanet = home.system.pois.find((p) => p.kind === 'planet')!;
+    const planetTagIdx = svg.indexOf(`data-poi="${firstPlanet.id}"`);
+    assert.ok(moonTagIdx > planetTagIdx, 'Moons must render after planets so hit targets stay on top');
+    assert.match(svg, /data-poi="[^"]*"[\s\S]*class="poi-hit-target"[^>]*r="11"/);
+  }
+});
+
+test('Economy calendar sync: pause halts market progression, speed scales proportionally, offline is bounded 24h & non-duplicating', () => {
+  const state = createFreshState('slot-1', NOW);
+  const hub = state.sector.nodes[0].system.pois.find((p) => p.kind === 'planet' && p.hub)!;
+  const prodId = hub.hub!.market.produces[0];
+  const consId = hub.hub!.market.consumes[0];
+
+  hub.hub!.market.stock[prodId] = 6;
+  hub.hub!.market.stock[consId] = 6;
+  hub.hub!.market.creditReserve = 400;
+
+  // 1) Paused speed (0x) stops economic ticks completely
+  state.calendar.speed = 0;
+  advanceSimulation(state, NOW + 60_000);
+  assert.equal(hub.hub!.market.stock[prodId], 6);
+  assert.equal(hub.hub!.market.creditReserve, 400);
+
+  // 2) Critical event pause stops economic ticks even if speed > 0
+  state.calendar.speed = 4;
+  state.calendar.pausedByCriticalEvent = true;
+  advanceSimulation(state, NOW + 120_000);
+  assert.equal(hub.hub!.market.stock[prodId], 6);
+  assert.equal(hub.hub!.market.creditReserve, 400);
+
+  // 3) 1x vs 4x advance proportionally, reserve & stock remain bounded and finite
+  state.calendar.pausedByCriticalEvent = false;
+  state.calendar.speed = 1;
+  state.lastTick = NOW + 120_000;
+  advanceSimulation(state, NOW + 150_000); // +30s at 1x
+  const after1xProd = hub.hub!.market.stock[prodId]!;
+  const after1xRes = hub.hub!.market.creditReserve!;
+  assert.ok(after1xProd > 6, '1x sim tick should replenish produced goods');
+  assert.ok(after1xRes > 400, '1x sim tick should replenish credit reserve');
+
+  // Compare on separate cloned state at 4x over identical 30s real interval
+  const fastState = createFreshState('slot-1', NOW);
+  const fastHub = fastState.sector.nodes[0].system.pois.find((p) => p.kind === 'planet' && p.hub)!;
+  fastHub.hub!.market.stock[prodId] = 6;
+  fastHub.hub!.market.stock[consId] = 6;
+  fastHub.hub!.market.creditReserve = 400;
+  fastState.calendar.speed = 4;
+  fastState.lastTick = NOW + 120_000;
+  advanceSimulation(fastState, NOW + 150_000); // +30s * 4x = 120s sim
+  assert.ok(fastHub.hub!.market.stock[prodId]! > after1xProd, '4x speed must scale market progression faster than 1x');
+
+  // 4) Offline catch-up respects pause, caps at 24h, stays finite, and avoids double-tick on immediate advanceSimulation
+  const offPaused = createFreshState('slot-1', NOW);
+  const offPausedHub = offPaused.sector.nodes[0].system.pois.find((p) => p.kind === 'planet' && p.hub)!;
+  offPausedHub.hub!.market.stock[prodId] = 5;
+  offPaused.calendar.speed = 0;
+  applyOfflineProgress(offPaused, 10_000_000, NOW + 10_000_000);
+  assert.equal(offPausedHub.hub!.market.stock[prodId], 5);
+
+  const offHuge = createFreshState('slot-1', NOW);
+  const offHugeHub = offHuge.sector.nodes[0].system.pois.find((p) => p.kind === 'planet' && p.hub)!;
+  offHugeHub.hub!.market.stock[prodId] = 2;
+  offHugeHub.hub!.market.creditReserve = 200;
+  applyOfflineProgress(offHuge, 7 * 86_400_000, NOW + 7 * 86_400_000);
+  const capStock = 18 + offHuge.sector.depth * 2;
+  assert.ok((offHugeHub.hub!.market.stock[prodId] ?? 0) <= capStock);
+  assert.ok((offHugeHub.hub!.market.creditReserve ?? 0) <= (offHugeHub.hub!.market.maxCreditReserve ?? 999_999));
+
+  const stockPostOffline = offHugeHub.hub!.market.stock[prodId];
+  const resPostOffline = offHugeHub.hub!.market.creditReserve;
+  advanceSimulation(offHuge, NOW + 7 * 86_400_000);
+  assert.equal(offHugeHub.hub!.market.stock[prodId], stockPostOffline, 'Same-timestamp tick after offline catch-up must not double-tick');
+  assert.equal(offHugeHub.hub!.market.creditReserve, resPostOffline);
+});
+
+test('Market Console UI grounds intel, previews quotes & impacts, disables invalid orders, and supports Station Markets', () => {
+  const state = createFreshState('slot-1', NOW);
+  const home = state.sector.nodes[0];
+  const hub = home.system.pois.find((p) => p.kind === 'planet' && p.hub)!;
+  const station = home.system.pois.find((p) => p.kind === 'base' && p.station)!;
+
+  state.credits = 2000;
+  state.cargo = { rations: 3, water: 2 };
+  state.localPosition = { nodeId: 0, x: hub.x, y: hub.y, headingDeg: 0 };
+  exploreCelestialBody(state, 0, hub.id, NOW);
+
+  const buyView = renderPopupHtml(
+    state,
+    { type: 'systemPoi', nodeId: 0, poiId: hub.id, tradeTab: 'trade' },
+    'discoveries',
+    [],
+    1,
+    NOW,
+    undefined,
+    null,
+    { side: 'buy', selectedGoodId: hub.hub!.market.produces[0], qty: 2 },
+  );
+  assert.ok(buyView?.html.includes('Buyer Credit Reserve'));
+  assert.ok(buyView?.html.includes('Local Production (Surplus to Buy)'));
+  assert.ok(buyView?.html.includes('Purchase Order Ticket'));
+  assert.ok(buyView?.html.includes('Total Purchase Cost'));
+  assert.match(buyView?.html || '', /data-action="buy-good"[^>]*data-qty="2"/);
+  assert.equal(/data-action="buy-good"[^>]*disabled/.test(buyView?.html || ''), false);
+
+  // Too expensive purchase disables buy button with clear credit reason
+  state.credits = 1;
+  const brokeView = renderPopupHtml(
+    state,
+    { type: 'systemPoi', nodeId: 0, poiId: hub.id, tradeTab: 'trade' },
+    'discoveries',
+    [],
+    1,
+    NOW,
+    undefined,
+    null,
+    { side: 'buy', selectedGoodId: hub.hub!.market.produces[0], qty: 2 },
+  );
+  assert.match(brokeView?.html || '', /Insufficient Credits/);
+  assert.match(brokeView?.html || '', /data-action="buy-good"[^>]*disabled/);
+
+  // Station Market tab requires docking & unlocks after dockAtStation
+  state.credits = 5000;
+  const undockedStationMkt = renderPopupHtml(
+    state,
+    { type: 'systemPoi', nodeId: 0, poiId: station.id, tradeTab: 'market' },
+    'discoveries',
+    [],
+    1,
+    NOW,
+  );
+  assert.match(undockedStationMkt?.html || '', /data-action="buy-good"[^>]*disabled/);
+
+  state.localPosition = { nodeId: 0, x: station.x, y: station.y, headingDeg: 0 };
+  dockAtStation(state, 0, station.id, NOW + 10);
+  const dockedStationMkt = renderPopupHtml(
+    state,
+    { type: 'systemPoi', nodeId: 0, poiId: station.id, tradeTab: 'market' },
+    'discoveries',
+    [],
+    1,
+    NOW + 20,
+    undefined,
+    null,
+    { side: 'sell', selectedGoodId: 'rations', qty: 2 },
+  );
+  assert.ok(dockedStationMkt?.html.includes('Sale Order Ticket'));
+  assert.equal(/data-action="sell-good"[^>]*data-qty="2"[^>]*disabled/.test(dockedStationMkt?.html || ''), false);
+});
+
+test('Cargo Transfer UI separates connected vs remote/unclaimed targets and preserves cargo invariants', () => {
+  const state = createFreshState('slot-1', NOW);
+  const home = state.sector.nodes[0];
+  const station = home.system.pois.find((p) => p.kind === 'base' && p.station)!;
+  station.station!.claimed = false;
+  const remoteNode = state.sector.nodes[1];
+  remoteNode.revealed = true;
+  remoteNode.entered = true;
+  ensureNodeSystem(remoteNode, state.sector.depth, state.sector.seed);
+  const remoteStation = remoteNode.system.pois.find((p) => p.kind === 'base' && p.station)!;
+  remoteStation.station!.claimed = true;
+
+  state.cargo = { ferronium: 4, rations: 2 };
+  state.localPosition = { nodeId: 0, x: station.x, y: station.y, headingDeg: 0 };
+  dockAtStation(state, 0, station.id, NOW);
+
+  // Unclaimed docked station shows under Remote/Locked group; claimed remote station shows under Discovered Remote/Locked
+  const beforeView = renderCargoTransfersPopupHtml(state, undefined, 1);
+  assert.ok(beforeView.html.includes('Physically Connected Locations'));
+  assert.ok(beforeView.html.includes('Discovered Remote / Locked Locations'));
+  assert.ok(beforeView.html.includes('Commercial Markets remain separate'));
+
+  const remoteKey = `station:${state.sector.depth}:${remoteNode.id}:${remoteStation.id}`;
+  assert.match(
+    transferCargoBetweenLocationsAction(state, 'ship', remoteKey, 'ferronium', 1, false, NOW).toast || '',
+    /Warp to/i,
+  );
+
+  const localKey = `station:${state.sector.depth}:0:${station.id}`;
+  assert.match(
+    transferCargoBetweenLocationsAction(state, 'ship', localKey, 'ferronium', 1, false, NOW).toast || '',
+    /Claim/i,
+  );
+
+  // Claim docked station -> becomes Physically Connected and conserves total goods across round-trip
+  state.credits = 10_000;
+  state.data = 200;
+  assert.equal(claimSystemStation(state, 0, station.id, NOW + 10).sound, 'success');
+  const ferStart = state.cargo.ferronium || 0;
+  assert.equal(transferCargoBetweenLocationsAction(state, 'ship', localKey, 'ferronium', 1, false, NOW + 20).sound, 'click');
+  assert.equal(station.station!.warehouse.ferronium, 1);
+  assert.equal((state.cargo.ferronium || 0) + (station.station!.warehouse.ferronium || 0), ferStart);
+
+  const connectedView = renderCargoTransfersPopupHtml(state, localKey, 1);
+  assert.ok(connectedView.html.includes('Transfer Ready'));
+  assert.ok(usedCargoWeight(state) <= maxCargoCapacity(state));
+});
+
+test('Exploration milestones stay distinct, prevent repeat Data/cargo farming, and persist probe discoveries across Schema v3', () => {
+  const state = createFreshState('slot-1', NOW);
+  const home = state.sector.nodes[0];
+  const moon = home.system.pois.find((p) => p.kind === 'moon')!;
+
+  state.localPosition = { nodeId: 0, x: moon.x, y: moon.y, headingDeg: 0 };
+  const data0 = state.data;
+  const ore0 = state.cargo.stardust_ore || 0;
+
+  const first = exploreCelestialBody(state, 0, moon.id, NOW);
+  assert.equal(first.sound, 'success');
+  assert.ok(state.data > data0);
+  assert.equal(state.cargo.stardust_ore || 0, ore0 + 1);
+
+  const dataAfterFirst = state.data;
+  const oreAfterFirst = state.cargo.stardust_ore || 0;
+  const repeat = exploreCelestialBody(state, 0, moon.id, NOW + 50);
+  assert.equal(state.data, dataAfterFirst, 'Repeat exploreCelestialBody must not grant extra Data');
+  assert.equal(state.cargo.stardust_ore || 0, oreAfterFirst, 'Repeat exploreCelestialBody must not grant extra cargo');
+  assert.match(repeat.toast || '', /already complete/i);
+
+  // Unmanned probe reconnaissance persists probeSurveyed & probeSurveyCount
+  const probeOut = launchSystemPoiMission(state, 0, moon.id, 'probe', null, NOW + 100);
+  assert.equal(probeOut.sound, 'launch');
+  const doneAt = state.missions[0].endTime + 50;
+  advanceSimulation(state, doneAt);
+  assert.equal(moon.probeSurveyed, true);
+  assert.equal(moon.probeSurveyCount, 1);
+
+  const saved = dehydrateState(state);
+  const loaded = hydrateState(saved);
+  const loadedMoon = loaded.sector.nodes[0].system.pois.find((p) => p.id === moon.id)!;
+  assert.equal(loadedMoon.explored, true);
+  assert.equal(loadedMoon.probeSurveyed, true);
+  assert.equal(loadedMoon.probeSurveyCount, 1);
+
+  // Legacy save missing probeSurveyed fields hydrates cleanly
+  const legacy = dehydrateState(state);
+  delete legacy.currentSector.nodeDeltas[0].poiDeltas[moon.id].probeSurveyed;
+  delete legacy.currentSector.nodeDeltas[0].poiDeltas[moon.id].probeSurveyCount;
+  const legacyLoaded = hydrateState(legacy);
+  const legacyMoon = legacyLoaded.sector.nodes[0].system.pois.find((p) => p.id === moon.id)!;
+  assert.equal(legacyMoon.explored, true);
+  assert.equal(legacyMoon.probeSurveyed, undefined);
+});
+
