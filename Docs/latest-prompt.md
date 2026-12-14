@@ -1,636 +1,788 @@
-STARWARD — PHASE C
+STARWARD — POST-PLAYTEST STABILIZATION & EXPERIENCE UPDATE
 
-Complete Grounded Economy, Industrial Production, Exploration Commerce & Galactic Cartography
+Unified implementation assignment — Save Integrity, Exploration, Economy, Information Panels & Interface Refinement
 
-Repository: "ashiuo/Starward"
-Branch: "main"
-Implementation: Google AI Studio / Gemini
-Architecture: Existing Vanilla TypeScript + Vite + DOM/SVG architecture.
+You are working on Starward, an existing space exploration and management game.
 
-This is a complete implementation assignment. Do not split it into a sequence of small tasks, stop after an audit, or implement only the easiest components. Investigate the existing project, establish how its systems connect, then implement the complete Phase C scope coherently.
+This is a real implementation assignment. You must inspect the current repository, understand the existing architecture, implement the required improvements, test them, update documentation, and commit the completed work.
 
-Build on the current game. Do not rewrite it.
+This is NOT a request to redesign the game, replace its architecture, or create a new implementation from scratch.
 
 ---
 
-1. REQUIRED PRE-IMPLEMENTATION REVIEW
+0. MOST IMPORTANT OBJECTIVE: PROTECT THE GAMEPLAY
 
-Before changing code, inspect:
+Starward has reached an important milestone.
 
-- "Docs/phase-a-economy-audit.md"
-- "Docs/phase-b-economic-data-model.md"
-- "Docs/phase-b-existing-to-proposed-mapping.md"
-- "Docs/phase-b-save-migration-plan.md"
-- "Docs/latest_answer.md"
-- "Docs/recovery-task-02-finalization-report.md"
-- The current source code, tests, persistence and UI.
+The game is finally becoming enjoyable during extended gameplay sessions. The player can explore systems, survey planets, collect resources and research data, discover planetary hubs, interact with local markets, trade goods, manage a crew, operate a ship, and interact with stations.
 
-Verify the actual current implementation rather than assuming previous reports are perfectly accurate.
+The latest playtest lasted nearly two hours.
 
-Reuse existing systems wherever possible, especially:
+The player particularly enjoyed the improved planetary market interface, which displays locally produced goods and products in demand. Selecting a product creates a prepared trade order where the player chooses a quantity and sees transaction details before confirming.
 
-- Dynamic market pricing and "quoteTrade".
-- Cargo weight, reservations and transfer logic.
-- Existing local markets and market stock.
-- Existing calendar and simulation timing.
-- Existing exploration, probes, crew missions and Codex.
-- Existing stations, planetary hubs, outposts and facilities.
-- Existing power management.
-- Existing deterministic procedural generation.
-- Existing sparse save and sector-delta serialization.
+This functionality must be preserved. Do not replace it with an inferior interface or simplify away its gameplay.
 
-Do not create parallel systems that duplicate existing functionality.
+The objective is to fix inconsistencies, improve readability, complete existing interactions, and make the experience more coherent.
 
-2. CORE ECONOMIC PRINCIPLES
+Absolute rules
 
-The economy must be physical, persistent and internally consistent.
+1. Preserve all existing working gameplay.
+2. Preserve the existing TypeScript, Vite, DOM and SVG architecture.
+3. Do not migrate the project to React.
+4. Do not introduce an unnecessary new framework or architecture.
+5. Do not perform wholesale rewrites.
+6. Preserve save compatibility wherever possible.
+7. Avoid schema version changes unless genuinely necessary.
+8. Do not remove established mechanics to make implementation easier.
+9. Do not replace functional systems with mockups, placeholder data, or decorative UI.
+10. Do not claim that a feature works unless it actually works.
+11. Do not modify unrelated systems merely because they could be redesigned.
+12. All gameplay actions must continue to use authoritative game-state logic rather than UI-only changes.
 
-- Every physical commodity must have a legitimate source.
-- Every manufactured good must have a real recipe.
-- Production must consume actual inputs.
-- Production must require an operational facility and sufficient power where applicable.
-- Natural deposits must be finite.
-- Inventories must have real ownership and capacity.
-- A physical item must exist in exactly one inventory location at a time.
-- Market stock is separate from player storage.
-- NPC markets have finite stock and finite purchasing funds.
-- No free Credits, infinite goods, arbitrary production or duplicated inventory.
-- No remote cargo teleportation.
-- No passive fleet income or artificial rewards.
-- All economic progression must follow the Starward Calendar.
-- Pausing must stop economic production and consumption.
-- Simulation speed must affect economic progression consistently.
-- Offline and offscreen simulation must be bounded and deterministic.
+Work carefully, but complete the entire assignment in this update.
 
-Discovery, scientific knowledge, physical resources, infrastructure, ownership and commercial access are separate concepts.
+1. CRITICAL: SAVE SLOT ISOLATION AND EXPLORATION STATE CORRUPTION
 
-3. GALACTIC CARTOGRAPHY AND PROGRESSIVE DISCOVERY
+This is the highest-priority issue.
 
-This is a core exploration feature.
+Observed problem
 
-The player must not begin in a universe where every system is unknown, nor in one where every system is fully charted.
+During a fresh game:
 
-Implement progressive galactic charting based on distance from the starting region.
+- The player reset the game.
+- Only Helios Anchor was discovered.
+- No additional systems had been scanned.
+- The player saved the game in slot 1.
+- The save interface automatically displayed the name Vepster Basin, despite the player not having discovered that system.
+- The player subsequently saved in slot 2.
+- After loading slot 2, the game suddenly displayed nine discovered systems.
+- These systems had not been discovered by the player.
 
-Starting region
+This suggests a potential problem involving save-slot isolation, discovery-state initialization, procedural generation, save serialization, or save restoration.
 
-- Systems in the starting region are already charted when a new game begins.
-- Their known identities and positions are visible on the sector map.
-- The player should understand the surrounding region without having to discover every nearby system individually.
+Do not assume the cause. Investigate the actual implementation.
 
-Intermediate regions
+Required investigation
 
-As the player travels farther from the starting point, charting completeness decreases.
+Inspect:
 
-Systems may be partially charted:
+- IndexedDB save-slot implementation.
+- Save-slot creation and initialization.
+- Serialization and deserialization.
+- Delta persistence and dirty-state tracking.
+- Discovery and charting data structures.
+- System-generation and initialization routines.
+- Default game-state creation.
+- Save summary generation.
+- Slot loading and migration.
+- Any shared mutable state between active saves.
+- Any cached universe or discovery data surviving a slot switch.
+- Any code that derives discoveries from generated systems.
 
-- Their existence or approximate location may be known.
-- Their full identity or details may be incomplete.
-- Their celestial bodies may not yet be identified.
-- Their resources, installations and other characteristics may remain unknown.
+Determine whether:
 
-Remote regions
+1. Save slots share mutable references.
+2. Loading one slot accidentally retains data from another.
+3. Procedurally generated systems are being marked as discovered.
+4. Default charting is being confused with player discovery.
+5. A save summary displays generated systems rather than genuinely known systems.
+6. Discovery flags are initialized incorrectly.
+7. Delta serialization fails to remove or replace stale discovery data.
+8. Loading a save merges unrelated discovery state into the active game.
 
-Farther away, the player should encounter completely undiscovered systems.
+Fix the actual root cause.
 
-Discovering one must permanently add it to the player's known universe.
+Required behavioral guarantees
 
-Generation and persistence
+Each save slot must represent an independent game progression.
 
-- Use deterministic generation and stable system identities.
-- Charting should depend on distance and regional generation rules, not arbitrary random changes on every visit.
-- Existing discoveries must never disappear or regenerate.
-- Preserve known systems in existing saves.
-- Keep system charting distinct from planetary surveying.
+- Saving slot 1 must never modify slot 2.
+- Loading slot 2 must never import discoveries from slot 1.
+- Resetting a new game must initialize the correct exploration state.
+- Loading a save must restore exactly the discoveries belonging to that save.
+- Generated systems must not automatically become discovered.
+- Save summaries must not reveal systems the player has not discovered.
+- Switching slots must not preserve stale mutable state from the previously loaded game.
+- Discovery, charting, scanning and surveying must remain separate concepts.
 
-A charted system may contain completely unsurveyed planets. A partially charted system may contain bodies whose identities are not yet known.
+Essential regression scenario
 
-The sector map must communicate these distinctions clearly without overwhelming the player.
+Create automated tests covering this exact sequence:
 
-4. PERMANENT EXPLORATION KNOWLEDGE
+1. Start a completely new game.
+2. Verify that only the intended starting discovery exists.
+3. Verify that other generated systems are not marked discovered.
+4. Save to slot 1.
+5. Save independently to slot 2.
+6. Load slot 1 and verify discovery state.
+7. Load slot 2 and verify discovery state.
+8. Discover one additional system in slot 1.
+9. Save slot 1 again.
+10. Load slot 2 and verify it remains unchanged.
+11. Reload slot 1 and verify its additional discovery persists.
+12. Reset a new game and verify that previous discoveries are not carried over.
 
-Maintain distinct records for:
+Also test save summaries. An undiscovered system must not appear as a known location merely because it has a generated name.
 
-1. Galactic charting.
-2. System discovery.
-3. Celestial body discovery.
-4. Surface survey results.
-5. Installation discoveries.
-6. Probe and deeper research findings.
-7. Commercial report identities and sale status.
+Do not weaken the tests to accommodate incorrect behavior.
 
-A survey should permanently update the player's scientific knowledge.
+2. PRESERVE THE DISTINCTION BETWEEN GALACTIC CHARTING AND PLAYER DISCOVERY
 
-Information may include:
+The exploration model must distinguish:
 
-- Planetary characteristics and tier.
-- Geological composition.
-- Natural deposits.
-- Resource concentrations.
-- Surface conditions.
-- Installations.
-- Deeper deposits revealed through probes.
-- Unusual scientific phenomena.
+- Generated system: exists in the procedural universe.
+- Charted system: its cartographic information is available.
+- Discovered system: the player has legitimately discovered it.
+- Scanned system: the player has performed the appropriate scan.
+- Surveyed body: the player has completed the corresponding planetary survey.
+- Deeper reconnaissance: additional information has been obtained through probes or other legitimate exploration actions.
 
-The Codex or equivalent knowledge interface must retain these findings permanently.
+These states must not be treated as interchangeable.
 
-Selling a research report must never erase or hide the player's knowledge.
+The established design is:
 
-The player must retain discovered systems, map information, surveyed planets, geological findings and previously revealed deposits after selling their reports.
+- The starting region is fully charted.
+- Nearby systems can be known or charted according to the established progression rules.
+- More distant regions become progressively less charted.
+- Some systems may be partially charted.
+- Some systems may be completely undiscovered.
+- A known system can still contain unsurveyed planets.
+- Discoveries and research progress persist.
 
-5. EXPLORATION DATA AS A COMMERCE SYSTEM
+Do not remove this progression or make the entire galaxy known at game start.
 
-Research information must become a genuine economic product.
+A system being generated internally must not automatically reveal it to the player.
 
-Research stations and research offices at eligible stations must be able to purchase exploration data.
+Preserve the existing Codex and exploration knowledge system.
 
-Research buyers
+3. FIX THE SHARED INFORMATION PANEL INTERACTION
 
-A buyer must have:
+A major issue was found across several interfaces.
 
-- A real research facility.
-- An operational state.
-- A legitimate location and owner/operator.
-- A finite, persistent purchasing budget or clearly defined funding model.
-- Appropriate access permissions.
+Small information-arrow buttons appear to be clickable, but nothing happens.
 
-The player must physically visit the facility and satisfy its access requirements.
+This occurs in:
 
-Do not let the player sell reports remotely from the Codex.
+- Recruitment Beacon officer cards.
+- Crew cards.
+- Captain information.
+- Crew traits and specialties.
+- Product and commodity information.
+- Cargo item information.
+- Other interfaces using the same information affordance.
 
-Research report generation
+The Recruitment Beacon even explicitly says:
 
-Create stable, unique report identities based on the underlying discovery and report type or depth.
+"Click ▶ for trait details"
 
-Examples:
+But clicking the arrow does not display the promised information.
 
-- Galactic cartographic report for a newly discovered system.
-- Planetary survey report.
-- Advanced geological report.
-- Deep probe research report.
-- Exceptional scientific discovery report.
+Required investigation
 
-Only generate a report when genuinely new information has been acquired.
+Find the shared interaction mechanism behind these controls.
 
-Repeated surveys, repeated probe missions and reloads must not manufacture duplicate saleable reports.
+Investigate:
 
-Distinct reports from the same body may be sold separately only when they represent genuinely different information.
+- Event listener registration.
+- Dynamic DOM rendering and event delegation.
+- Button propagation and nested click handlers.
+- Overlay and modal state.
+- Element replacement during re-rendering.
+- Incorrect or stale element references.
+- Pointer and touch event handling.
+- Z-index and overlay interception.
+- Any mismatch between displayed controls and their action handlers.
 
-Report valuation
+Do not create separate superficial fixes for every screen if the underlying mechanism is shared.
 
-Credits paid must reflect the actual information value.
+Fix the shared mechanism, then verify each affected interface independently.
 
-Consider:
+Expected behavior
 
-- Planetary tier.
-- Discovery significance.
-- Scientific rarity.
-- Research depth.
-- Whether the system or body was previously unknown.
-- Whether the information is routine or genuinely exceptional.
+Information buttons must consistently open an appropriate information view.
 
-Different planetary tiers should have meaningfully different rewards. Higher-tier discoveries should potentially be worth substantially more than routine surveys.
+The detail view must:
 
-Completely undiscovered systems and exceptional celestial discoveries should offer particularly valuable cartographic or scientific reports.
+- Display the correct information for the selected object.
+- Have a reliable close/back interaction.
+- Work with touch input.
+- Avoid interfering with the map or unrelated controls.
+- Remain usable on smaller mobile screens.
+- Avoid displaying stale information after selecting another object.
 
-Do not use arbitrary rewards that ignore the discovery.
+Where appropriate, use a consistent detail-panel design throughout the game.
 
-Global one-time sale rule
+Do not make every detail permanently visible. Preserve compact cards and allow the player to expand information when needed.
 
-A research report can only be sold once in the entire game.
+4. PRODUCT DESCRIPTIONS AND COMMODITY ICONS
 
-Once sold:
+Commodities currently need better identification and contextual information.
 
-- Its sale status is permanently recorded.
-- Every other buyer must recognize that it has already been sold.
-- Another station or faction cannot purchase the same report.
-- Reloading, repeating an interaction, changing sectors or retrying a transaction cannot issue another payment.
-- The transaction must be atomic and idempotent.
+A product should not merely be a name and a price.
 
-Selling the report transfers its commercial value, not the player's personal scientific knowledge.
+Implement or complete a consistent commodity information view.
 
-Research budgets
+Where the existing data supports it, display:
 
-Research facilities must not generate unlimited Credits.
+- Product name.
+- Description.
+- Commodity category.
+- Physical or non-physical classification.
+- Production method.
+- Legitimate resource origins.
+- Industrial applications.
+- Production recipes that consume or produce it.
+- Local supply and demand.
+- Relevant storage or availability information.
 
-Use finite purchasing funds or a coherent funding mechanism tied to the economic model.
+Do not invent lore, recipes, production sources, or uses that contradict the actual game data.
 
-If a facility cannot afford a report, it must decline or offer only what it can legitimately pay.
+Use existing authoritative commodity and recipe definitions wherever possible.
 
-Research data sales must integrate with the existing Credits economy.
+Consistent icons
 
-Do not accidentally duplicate exploration rewards, Research Data rewards and commercial payments.
+Introduce or complete a consistent icon system for commodities.
 
-Research Data remains a separate non-cargo resource. A commercial report sale pays Credits; it does not automatically manufacture Research Data.
+The same commodity should use the same icon throughout:
 
-6. NATURAL RESOURCE DEPOSITS
-
-Implement persistent, deterministic natural deposits for eligible:
-
-- Planets.
-- Moons.
-- Asteroid belts.
-- Other appropriate celestial bodies.
-
-Use body characteristics and stable procedural generation to determine plausible resources.
-
-Examples:
-
-- Basaltic worlds: structural ore and rare minerals.
-- Oceanic worlds: water and volatiles.
-- Verdant worlds: water, biomass and agricultural potential.
-- Cryogenic worlds: subsurface ice and minerals.
-- Gas giants: atmospheric resources.
-- Moons: resources appropriate to their composition.
-- Asteroid belts: finite mineral deposits.
-
-Each deposit needs:
-
-- Stable identity.
-- Resource type.
-- Total quantity.
-- Remaining quantity.
-- Quality or concentration.
-- Extraction difficulty.
-- Appropriate extraction capability.
-- Survey/discovery status.
-
-Exploration reveals deposits; it does not automatically extract them.
-
-Deposits must be finite and persistent.
-
-7. FACILITIES AND INDUSTRIAL INFRASTRUCTURE
-
-Implement a persistent facility model using existing station, outpost, activity and power foundations.
-
-A facility should track:
-
-- Stable identity.
-- Facility type and level.
-- Owner and operator.
-- Enabled/disabled state.
-- Capabilities.
-- Power requirements and availability.
-- Input buffer and capacity.
-- Output buffer and capacity.
-- Target deposit, where applicable.
-- Active recipe or job.
-- Construction or upgrade progress.
-
-Facility types should include, where appropriate:
-
-- Mine.
-- Water Extractor.
-- Atmospheric Harvester.
-- Farm.
-- Refinery.
-- Alloy Foundry.
-- Chemical Plant.
-- Electronics Factory.
-- Pharmaceutical Facility.
-- Component Manufacturer.
-- Shipyard.
-- Research Facility.
-- Storage Facility.
-
-Reuse existing systems rather than implementing duplicate facility architectures.
-
-A station's specialty or hub archetype must not automatically produce goods. Production requires actual facilities and inputs.
-
-Only installed, generated or constructed facilities can operate.
-
-8. PRODUCTION JOBS AND RECIPES
-
-Implement persistent, data-driven production jobs.
-
-A production job must track:
-
-- Recipe.
-- Batch size.
-- Duration.
-- Progress.
-- Start and last simulation timestamps.
-- Required inputs.
-- Deposit extraction, if relevant.
-- Output.
-- Operational status.
-
-Production must stop or pause appropriately when:
-
-- Required inputs are missing.
-- Power is insufficient.
-- Output storage is full.
-- The deposit is depleted.
-- The facility is disabled.
-- The facility is otherwise unable to operate.
-
-Starting, cancelling, saving, reloading and completing jobs must never duplicate or destroy resources.
-
-Use the following initial production chains, adapting IDs to the existing goods catalogue.
-
-Natural extraction
-
-Extract resources such as:
-
-- Stardust Ore.
-- Sparklight.
-- Rarium.
-- Water.
-- Volatile Gas.
-- Plants or other naturally harvested materials where appropriate.
-
-Refining
-
-- 2 Stardust Ore → 1 Ferronium.
-
-Intermediate manufacturing
-
-- 2 Ferronium + 1 Rarium → 2 Precision Alloys.
-- 2 Water + 1 Volatile Gas → 2 Industrial Chemicals.
-- 1 Sparklight + 1 Ferronium + 1 Industrial Chemicals → 2 Photonic Circuits.
-
-Finished products
-
-- 2 Precision Alloys + 1 Photonic Circuit → 1 Ship Components.
-- 2 Plants + 1 Industrial Chemicals + 1 Water → 2 Medicines.
-
-Agriculture
-
-- 2 Water + 1 Volatile Gas → 3 Plants.
-- 2 Plants + 1 Water → 3 Rations.
-
-Balance recipes, durations and quantities so the economy is meaningful and not trivially exploitable.
-
-Research Data remains a separate non-cargo resource earned through appropriate exploration and research activities.
-
-Voidium remains a physical commodity. Dark Matter must come from legitimate voidium refining/containment or established anomaly/jump-related sources. Do not award arbitrary Dark Matter through ordinary refining.
-
-9. CONSTRUCTION, OWNERSHIP AND FACILITY ACCESS
-
-Allow the player to establish appropriate infrastructure at eligible locations.
-
-Use existing stations, outposts and construction foundations.
-
-Construction must:
-
-- Consume actual Credits and required materials.
-- Take time using the Starward Calendar.
-- Persist across saves and visits.
-- Support upgrades that consume their costs when started.
-- Prevent cancellation exploits that refund or duplicate resources.
-
-Storage upgrades must expand real storage capacity.
-
-Extraction facilities must require compatible, surveyed deposits.
-
-A research facility must perform actual research-related work or purchase eligible information. It must not be a decorative building.
-
-Ownership and access must be distinct:
-
-- Owner.
-- Operator.
-- Player storage rights.
-- Facility operating rights.
-- Commercial market ownership.
-- Docking permissions.
-- Trading permissions.
-
-Helios Anchor remains League-owned and operated.
-
-The player may retain legitimate starter storage and commercial access without owning the station.
-
-Leasing storage is not station ownership. Claiming a station must not silently transfer faction property.
-
-Preserve existing legitimate player investments in legacy saves.
-
-10. SEVEN DISTINCT INVENTORY CONTAINERS
-
-Preserve these distinct storage scopes:
-
-1. Flagship cargo.
-2. Station private warehouse.
-3. Planetary outpost storage.
-4. Facility input buffer.
-5. Facility output buffer.
-6. Fleet vessel cargo.
-7. Market stock.
-
-Market stock is a commercial inventory, not a logistics warehouse.
-
-Transfers must:
-
-- Require physical access or a legitimate explicitly implemented logistics operation.
-- Check capacity.
-- Check ownership and access.
-- Respect reservations.
-- Be atomic.
-- Avoid duplicated items.
-- Never silently consume facility inputs or move facility outputs.
-
-Discovered remote locations should be inspectable, but must not appear as physically connected transfer destinations.
-
-Full automated logistics networks are outside this phase.
-
-Retire passive fleet rewards that mint Credits, materials or Research Data. Fleet cargo and existing fleet functionality must remain compatible.
-
-11. NPC ECONOMY AND MARKETS
-
-NPC stations and facilities must follow the same economic rules as the player.
-
-Unify existing "HUB_PROFILES" and "HUB_CHAINS" into coherent canonical economic definitions.
-
-Support:
-
-- League.
-- Guild.
-- Syndicate.
-- Independent corporations.
-- Neutral locations.
-- Player-owned operations.
-
-NPC production must consume inputs, require appropriate facilities and power, and respect storage capacity.
-
-Population consumption must be bounded.
-
-NPC imports and convoy activity may provide limited, consistent economic movement, but must not become an unlimited stock or money generator.
-
-Reuse existing dynamic pricing, "quoteTrade", fees and stock-sensitive pricing.
-
-Selling must respect:
-
-- Buyer purchasing funds.
-- Stock capacity.
-- Demand.
-- Access permissions.
-- Market rules.
-
-Buying must respect:
-
-- Actual available stock.
-- Player Credits.
-- Cargo capacity.
-- Access permissions.
-
-A mining facility does not automatically imply a commercial market.
-
-Research offices are a separate type of research buyer and must not be confused with ordinary commodity markets.
-
-12. REMOVE OR RETIRE OBSOLETE ECONOMIC MECHANICS
-
-Replace obsolete systems with the real economy.
-
-Specifically inspect and retire or migrate:
-
-- Synthetic market production in "tickSectorMarkets".
-- Instant refinery cash-out in "refineMineralAtStation".
-- Old "outpost_process_ore" behavior.
-- Passive fleet rewards that mint Credits, Data or materials.
-- Unbacked contracts that create arbitrary rewards.
-- Passive outpost Research Data generation.
-
-Migrate legitimate existing functionality into the new production and transaction model.
-
-Preserve legitimate Voidium-related mechanics.
-
-Do not simply delete buttons or references and leave broken UI.
-
-If an operation cannot yet function legitimately, present it honestly as unavailable rather than pretending it works.
-
-Do not silently destroy existing save data.
-
-13. ECONOMIC TIME AND POWER
-
-Use the existing Starward Calendar as the single authority for economic progression.
-
-- Paused simulation means no production or consumption.
-- Simulation speed affects production and consumption consistently.
-- Offline catch-up is bounded.
-- Sector catch-up uses persistent timestamps or watermarks.
-- Catch-up must not run twice for the same interval.
-- Inactive sectors must not generate unlimited production.
-
-Industrial facilities must have real power requirements.
-
-Power availability must depend on actual generation and demand.
-
-When a facility has insufficient power, production must stop or be reduced according to a clearly implemented rule.
-
-Zero-power facilities must not continue producing goods.
-
-Do not introduce another independent economic clock.
-
-14. UI AND PLAYER EXPERIENCE
-
-Keep the game map-first, landscape-first and touch-friendly.
-
-The player should feel like they command a ship in a living universe, not operate a spreadsheet.
-
-Integrate the new systems into existing panels and interactions.
-
-Planetary exploration
-
-Show useful distinctions between:
-
-- Discovered body.
-- Surveyed body.
-- Revealed deposits.
-- Revealed installations.
-- Research findings.
-- Commercial infrastructure.
-- Player facilities.
-- Extraction activity.
-- Storage.
-
-Research and Codex
-
-Show:
-
-- Known systems.
-- Charting completeness.
-- Discovered celestial bodies.
-- Survey and probe findings.
-- Unsold research reports.
-- Sold report history.
-- Report values where buyers or valuation information is available.
-
-Selling a report must not erase its associated knowledge.
-
-Facility management
-
-Show:
-
-- Facility status.
-- Recipe or operation.
-- Input and output buffers.
-- Power availability.
-- Production progress.
-- Construction or upgrade progress.
-- Relevant limitations and missing requirements.
-
-Market interface
-
-Keep the local market interface understandable and grounded.
-
-Show local stock, needs, pricing and production context without turning it into an overwhelming spreadsheet.
-
-Cargo transfers
-
-Clearly distinguish physically accessible storage from remote locations that can only be inspected.
-
-Do not expose fake or impossible transfer actions.
-
-Navigation and map
-
-Preserve free coordinate plotting and fixed celestial positions.
-
-Do not reintroduce planetary orbits or orbital mechanics.
-
-15. SAVE COMPATIBILITY AND DATA PERSISTENCE
-
-Preserve the current save format and Schema v3 wherever possible.
-
-Do not bump the schema merely for convenience.
-
-Persist all required new state, including:
-
-- Natural deposits and remaining quantities.
-- Facilities and ownership.
-- Production jobs and progress.
-- Input/output buffers.
-- Market stock and purchasing funds.
-- Economic simulation watermarks.
-- Galactic charting state.
-- System and celestial discoveries.
-- Survey and probe findings.
-- Research report identities.
-- Research report sale status.
-- Research facility purchasing funds.
-
-Ensure sector-delta serialization and dirty-state detection include every new field.
-
-Hydration must be deterministic.
-
-Preserve existing:
-
-- Explored systems.
-- Surveyed planets.
-- Probe findings.
+- Market.
 - Cargo.
-- Station warehouses.
-- Outposts.
-- Fleet data.
-- Market stock.
-- Player investments.
-- Existing discoveries.
+- Station storage.
+- Outpost storage.
+- Production facilities.
+- Codex.
+- Trade orders.
+- Inventory transfer interfaces.
 
-Do not reset the player's knowledge during migration.
+Do not use random emoji as a replacement for a proper icon system if the project already has an established visual language.
 
-Helios Anchor must remain League-owned, while existing legitimate player storage and commercial rights are preserved.
+Keep icons legible at mobile sizes.
 
-Old passive fleet orders must not resume generating free rewards.
+Icons must complement text, not replace essential information.
 
-If a schema migration is genuinely unavoidable, implement an explicit tested migration. Never discard existing data.
+5. FIX INVENTORY LOCATION FEEDBACK IN THE MARKET
 
-16. TESTING AND VERIFICATION
+A concrete gameplay problem was observed.
 
-Add meaningful engine-level tests, not just U
+The player owned one Ferronium stored in station storage. The market indicated that one existed, but refused to sell it because it was not in flagship cargo.
+
+The underlying physical inventory restriction is correct.
+
+The communication and interaction need improvement.
+
+Preserve physical inventory separation
+
+The game has distinct physical inventory locations.
+
+Goods must not teleport between them.
+
+A market sale must respect the inventory location from which the goods can legitimately be supplied.
+
+Being in the same system does not automatically authorize remote inventory transfers.
+
+Required improvements
+
+When preparing a trade order:
+
+- Show the quantity in flagship cargo.
+- Show quantities stored at accessible station storage when relevant.
+- Distinguish physically accessible stock from remote stock.
+- Explain why an item cannot be sold from its current location.
+- Provide a legitimate transfer action when the player has the necessary access and physical connection.
+- Use the existing Ship ↔ Station Storage transfer mechanism.
+- Do not create a second competing cargo-transfer system.
+
+The player should understand immediately whether an item is unavailable, stored elsewhere, inaccessible, or simply not present.
+
+The sale must remain atomic and authoritative.
+
+Never silently transfer goods to make an order succeed.
+
+Preserve the improved market interface
+
+The recent market interface is a successful improvement.
+
+It displays locally produced goods and products in demand.
+
+Selecting an item prepares an order, with quantity selection and transaction details.
+
+Preserve:
+
+- Local production information.
+- Local demand information.
+- Product selection.
+- Quantity selection.
+- Transaction preview.
+- Cargo validation.
+- Market stock validation.
+- Buyer reserve validation.
+- Confirmation and transaction feedback.
+
+Do not redesign this into a generic shop.
+
+The local economy must continue to distinguish goods produced by a hub from goods it needs to purchase.
+
+6. INVESTIGATE UNEXPECTED HELIOS ANCHOR OWNERSHIP
+
+During the playtest, the player discovered that the game appeared to indicate ownership of Helios Anchor.
+
+The player does not remember purchasing the station.
+
+This is unexpected because the intended design is:
+
+- Helios Anchor remains League-owned and League-operated.
+- The player receives legitimate starter storage and commercial access.
+- Access rights are not equivalent to station ownership.
+
+Investigate the actual ownership and permission data.
+
+Check:
+
+- Station ownership.
+- Station operator.
+- Purchase transactions.
+- Ownership initialization.
+- Starter-game setup.
+- UI ownership labels.
+- Docking permissions.
+- Storage rights.
+- Market permissions.
+- Facility operating rights.
+- Any automatic ownership assignment.
+
+Do not simply change the UI label.
+
+Correct the authoritative underlying state if necessary.
+
+Ownership, operation, storage access, market access and facility permissions must remain distinct.
+
+Do not remove legitimate player investments or ownership of other assets.
+
+If the player really purchased an asset, its ownership must persist correctly.
+
+If Helios Anchor is only accessible to the player, the interface must communicate that distinction.
+
+7. GLOBAL TEXT-SIZE AND READABILITY SETTINGS
+
+The interface is becoming information-dense.
+
+The game has useful systems, but too much text is competing for screen space. Some panels are oversized, and some content is clipped.
+
+The player suggested reducing text size and adding settings to adjust it.
+
+Implement a global, user-adjustable typography setting.
+
+Required options
+
+- Compact.
+- Normal.
+- Large.
+- Extra Large.
+
+Normal should be the default unless an existing user preference must be preserved.
+
+Compact should provide a denser information layout without making text unusable.
+
+Large and Extra Large should improve accessibility.
+
+Global coverage
+
+The setting should apply consistently to:
+
+- HUD.
+- Navigation controls.
+- Market screens.
+- Trade orders.
+- Crew and recruitment.
+- Cargo.
+- Station consoles.
+- Production interfaces.
+- Codex.
+- Exploration panels.
+- Alerts.
+- Tooltips.
+- Dialogues and information panels.
+
+Use shared typography variables, CSS custom properties, or the project's existing design-token architecture.
+
+Do not individually shrink arbitrary elements.
+
+Important constraints
+
+- Preserve comfortable touch-target dimensions.
+- Do not make buttons too small to operate.
+- Keep important prices, quantities, totals and statuses visually prominent.
+- Ensure labels do not overlap.
+- Avoid clipped text.
+- Support landscape mobile layouts.
+- Ensure panels remain scrollable when content exceeds available space.
+- Persist the selected setting across reloads and save-slot changes, unless the existing architecture intentionally stores it per game.
+
+The text-size setting is a display preference, not a gameplay-state variable.
+
+8. PRODUCTION SCREEN REFINEMENT
+
+Production screens currently feel bloated.
+
+The objective is to make production understandable at a glance.
+
+Do not remove production mechanics or simplify the economic model.
+
+Refine the presentation.
+
+Information hierarchy
+
+A production card or job should prioritize:
+
+1. Product being produced.
+2. Production status.
+3. Required inputs.
+4. Available versus missing inputs.
+5. Expected output.
+6. Time remaining or progress.
+7. Power or operational restrictions.
+8. Storage capacity or output destination.
+
+Additional explanations should be expandable rather than permanently occupying the screen.
+
+Use compact product icons and clear quantities.
+
+Avoid repeating the same explanatory text in every production card.
+
+Use internal scrolling for long facility lists.
+
+Preserve actual recipe requirements, production jobs, inventory consumption, output storage, power restrictions and simulation timing.
+
+Do not turn production into an instant conversion interface.
+
+Do not create resources or outputs through UI actions.
+
+9. CREW AND RECRUITMENT SCREEN REFINEMENT
+
+The recruitment interface already contains useful information:
+
+- Role.
+- Wage.
+- Traits.
+- Specialties.
+- Recruitment cost.
+- Officer or ordinary crew classification.
+
+Preserve these mechanics.
+
+Improve presentation:
+
+- Reduce unnecessarily large cards.
+- Make multiple cards fit more comfortably on screen.
+- Avoid partially hidden cards.
+- Ensure the recruitment panel scrolls correctly.
+- Use compact summaries.
+- Allow trait details to expand through the repaired information interaction.
+- Keep recruitment costs and wages readable.
+- Preserve the distinction between officers and ordinary crew.
+
+Do not remove crew traits or recruitment functionality.
+
+Do not alter crew wages or recruitment costs unless a genuine logic bug is found and documented.
+
+10. MOBILE-FIRST EXPERIENCE AND LAYOUT PROTECTION
+
+Starward is a landscape-first, touch-focused mobile game.
+
+The map remains the primary experience.
+
+All interface improvements must respect that.
+
+- Do not cover the map unnecessarily.
+- Avoid oversized panels.
+- Use internal scrolling.
+- Preserve existing navigation and flight controls.
+- Keep touch targets usable.
+- Prevent dialogs from extending beyond the viewport.
+- Avoid controls overlapping the HUD.
+- Make information panels easy to open and dismiss.
+- Keep important game-state information visible.
+- Do not introduce desktop-only interaction assumptions.
+
+Do not sacrifice the immersive map experience to display more text.
+
+11. PRESERVE EXISTING GAMEPLAY AND ECONOMIC RULES
+
+This update is primarily a stabilization and interface-refinement task.
+
+Do not accidentally reintroduce previously corrected problems.
+
+Preserve:
+
+- Continuous physical ship movement.
+- Free coordinate-based course plotting.
+- Actual ship position as the origin for probe and crew dispatch.
+- No planetary orbits.
+- Real docking and undocking restrictions.
+- Station services requiring legitimate docking.
+- Physical inventory separation.
+- Local markets.
+- Finite market stock and buyer funds.
+- Legitimate production inputs and outputs.
+- Exploration reward protections.
+- Persistent discoveries and Codex knowledge.
+- Calendar-based simulation.
+- Existing power and production rules.
+- Save compatibility.
+- Existing player investments and progression.
+
+Do not introduce:
+
+- Free Credits.
+- Free Research Data.
+- Synthetic resource generation.
+- Automatic inventory transfers.
+- Passive fleet income.
+- Unlimited repeatable exploration rewards.
+- Fake station ownership.
+- Unbacked market stock.
+- UI-only production.
+- Teleportation disguised as logistics.
+
+The game must continue to follow its established physical and economic rules.
+
+12. IMPLEMENTATION PROCESS
+
+Before modifying code:
+
+1. Inspect the current main branch.
+2. Read the project documentation and relevant recovery/implementation reports.
+3. Inspect the current save implementation.
+4. Inspect discovery and charting state.
+5. Inspect the information-panel interactions.
+6. Inspect inventory transfer and market transaction logic.
+7. Inspect station ownership and permissions.
+8. Inspect the shared UI and typography architecture.
+9. Inspect production and recruitment components.
+10. Identify the smallest safe set of changes that addresses the problems.
+
+Do not assume that older documentation perfectly describes the current source.
+
+The source code is authoritative.
+
+If an expected feature already exists, verify its actual behavior before modifying it.
+
+If a feature is partially implemented, finish it without duplicating its architecture.
+
+If the source contradicts an older design document, document the discrepancy and preserve the intended game rules unless a deliberate design decision is required.
+
+Incremental implementation
+
+Implement in this priority order:
+
+Priority 1 — Save integrity
+
+- Slot isolation.
+- Discovery-state restoration.
+- Save summaries.
+- Regression tests.
+
+Priority 2 — Shared information interactions
+
+- Root-cause repair.
+- Crew details.
+- Product details.
+- Cargo details.
+
+Priority 3 — Economic correctness and communication
+
+- Helios ownership investigation.
+- Storage-location feedback.
+- Legitimate transfer integration.
+- Preserve market behavior.
+
+Priority 4 — Readability
+
+- Global text-size preferences.
+- Production refinement.
+- Recruitment refinement.
+- Responsive panel behavior.
+
+Priority 5 — Final integration
+
+- Full regression testing.
+- Documentation.
+- Build and lint.
+- Commit.
+
+These are implementation priorities within one assignment, not separate requests for partial completion.
+
+13. REQUIRED TESTING
+
+Add meaningful tests for the actual systems.
+
+At minimum:
+
+Save and discovery
+
+- New game initialization.
+- Independent save slots.
+- Independent loading.
+- Discovery persistence.
+- Discovery isolation.
+- Slot switching.
+- New-game reset.
+- Save summary correctness.
+- Generated versus discovered systems.
+- Existing save migration and compatibility.
+
+Information interactions
+
+- Information buttons open the correct details.
+- Different cards open different details.
+- Closing details works.
+- Re-rendering does not break listeners.
+- Touch interaction works through the supported event system.
+
+Inventory and market
+
+- Ship cargo can be sold when valid.
+- Station storage is not incorrectly treated as ship cargo.
+- Accessible storage quantities are displayed correctly.
+- Transfer requires legitimate access.
+- Transfer does not duplicate goods.
+- A completed sale consumes the correct physical inventory.
+- Failed sales leave inventory unchanged.
+
+Station ownership
+
+- Helios Anchor retains its intended ownership.
+- Operator and owner remain distinct.
+- Player storage and commercial access remain functional.
+- Other legitimately player-owned assets remain owned.
+
+Typography and layout
+
+- Text-size settings change the global typography.
+- Preferences persist.
+- Layout remains usable at each size.
+- Touch targets remain usable.
+- Long content does not become inaccessible.
+
+Production and crew
+
+- Existing production recipes remain unchanged.
+- Production consumes correct inputs.
+- Output is correctly stored.
+- Power and calendar restrictions remain functional.
+- Crew and recruitment information remains accessible.
+- Existing recruitment behavior remains intact.
+
+Do not write tests that merely construct objects with expected properties and call that proof of functionality.
+
+Tests must exercise the real functions, state transitions and persistence paths.
+
+14. SAVE COMPATIBILITY AND MIGRATION
+
+Protect existing player progression.
+
+Before changing persistence:
+
+- Understand the current schema.
+- Identify which data is stored as full snapshots and which uses deltas.
+- Verify dirty-state detection.
+- Preserve existing discoveries.
+- Preserve cargo and inventories.
+- Preserve investments and assets.
+- Preserve crew.
+- Preserve station and outpost data.
+- Preserve calendar progression.
+- Preserve existing save slots.
+
+Do not reset existing players' progress.
+
+Do not silently overwrite saves.
+
+Do not increase schema versions simply to avoid understanding the existing persistence model.
+
+If a migration is genuinely necessary, implement it explicitly, test old saves, and document it.
+
+15. DOCUMENTATION AND DELIVERY
+
+After implementation:
+
+1. Update relevant documentation.
+2. Create or update a dedicated post-playtest implementation report.
+3. Update "Docs/latest_answer.md" with a concise but complete summary.
+4. Include root causes discovered.
+5. Include files changed.
+6. Include save compatibility details.
+7. Include tests added.
+8. Include actual test results.
+9. Include any remaining limitations.
+
+Run the actual project commands:
+
+- "npm test"
+- "npm run lint"
+- "npm run build"
+
+If a command fails, investigate and report the failure honestly.
+
+Do not claim that commands passed if they were not executed.
+
+Commit actual source-code and test changes to the current "main" branch.
+
+Provide:
+
+- Exact commit hash.
+- Commit message.
+- Files changed.
+- Test totals.
+- Lint result.
+- Build result.
+- Remaining known issues.
+
+A documentation-only commit is not completion.
+
+A test-only commit is not completion.
+
+A successful build alone is not completion.
+
+The source code must contain the actual implementation.
+
+16. FINAL ACCEPTANCE CRITERIA
+
+This update is complete only when:
+
+- Save slots are demonstrably independent.
+- Loading a slot cannot reveal discoveries from another slot.
+- Generated systems are not automatically treated as discovered.
+- Save summaries reflect actual player knowledge.
+- Information arrows work consistently.
+- Crew traits and product descriptions can be opened.
+- Commodities have consistent icons and meaningful descriptions.
+- Market sales clearly distinguish ship cargo from station storage.
+- Legitimate transfer actions use the existing logistics system.
+- Helios Anchor ownership and permissions are correct.
+- Global text-size settings work and persist.
+- Production screens are easier to read.
+- Recruitment screens are more compact and functional.
+- The landscape map-first experience remains intact.
+- Existing navigation, docking, exploration, trading, production and save behavior remain functional.
+- Existing player progression is preserved.
+- Tests, lint and build have been executed and their results reported.
+- The actual source changes have been committed.
+
+---
+
+FINAL INSTRUCTION
+
+Do not sacrifice working gameplay for architectural cleanliness or visual simplification.
+
+Starward is beginning to feel like a living universe. The player should be able to explore, discover, survey, trade, manage resources, recruit specialists and gradually build an operation in space.
+
+The recent market improvements are a good example of the direction we want: meaningful information, real choices, physical constraints and satisfying transactions.
+
+Protect that experience.
+
+Fix the underlying problems, improve the interface, preserve the systems that already work, and deliver a coherent update rather than a collection of disconnected patches.
+
+Inspect first. Implement carefully. Test honestly. Commit the real work.
+
+The objective is to make Starward more enjoyable and more reliable without losing what makes it fun.
