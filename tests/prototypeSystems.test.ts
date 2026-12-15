@@ -182,10 +182,14 @@ test('Physical cargo transfers isolate Ship/Station/Outpost inventories, enforce
   const stationPoi = anchor.system.pois.find((p) => p.kind === 'base' && p.station)!;
   const hubPoi = anchor.system.pois.find((p) => p.kind === 'planet' && p.hub)!;
 
-  // Anchor Station starts claimed; test isolated Ship Cargo vs Station Storage transfer
+  // Helios Anchor Station starts League-operated (not player-owned), rejects claiming, and permits starter storage transfer
   state.credits = 2000;
   state.data = 200;
-  assert.equal(stationPoi.station!.claimed, true);
+  assert.equal(stationPoi.station!.claimed, false);
+  assert.equal(stationPoi.station!.faction, 'league');
+  const blockedAnchorClaim = claimSystemStation(state, 0, stationPoi.id, NOW);
+  assert.equal(blockedAnchorClaim.sound, 'warn');
+  assert.equal(stationPoi.station!.claimed, false);
   state.cargo.ferronium = 0;
   addGoodToLocation(state, { kind: 'station', depth: 1, nodeId: 0, poiId: stationPoi.id }, 'ferronium', 5);
 

@@ -12,6 +12,7 @@ import {
   getScannerRangeLy,
   getWarpDriveSpecs,
   isDockedAt,
+  isHeliosAnchorStation,
   isWithinApproachRange,
   isWithinDockingRange,
   validateSystemCoordinates,
@@ -276,7 +277,7 @@ function renderSystemMap(
             : poi.kind === 'moon'
               ? poi.explored ? 'MOON · SURVEYED' : 'MOON'
               : poi.kind === 'base' && poi.station
-                ? `${poi.station.claimed ? 'OWNED' : 'NEUTRAL'} Mk.${poi.station.level}`
+                ? `${poi.station.claimed ? 'OWNED' : isHeliosAnchorStation(state.sector.depth, node.id, poi.id) ? 'LEAGUE' : 'NEUTRAL'} Mk.${poi.station.level}`
                 : poi.kind === 'planet' && poi.hub
                   ? poi.commercialFacilityDiscovered
                     ? `${poi.hub.archetype.toUpperCase()}${poi.hub.outpostSettled ? ' · OUTPOST' : ''}`

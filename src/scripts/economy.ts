@@ -1,5 +1,6 @@
 import { getGoodDef, GOODS_LIST, type GoodId } from './goods';
 import { INITIAL_PRICES } from './initialPrices';
+import { isHeliosAnchorStation } from './state';
 import { aggregateShipTraitEffects } from './traits';
 import type {
   FactionId,
@@ -126,7 +127,7 @@ export function getTotalHoardedQty(state: GameState, goodId: GoodId): number {
   let total = state.cargo[goodId] || 0;
   for (const node of state.sector.nodes) {
     for (const poi of node.system.pois) {
-      if (poi.station?.claimed) {
+      if (poi.station && (poi.station.claimed || isHeliosAnchorStation(state.sector.depth, node.id, poi.id))) {
         total += poi.station.warehouse?.[goodId] || 0;
       }
     }

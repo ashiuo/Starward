@@ -578,8 +578,8 @@ export function generateStarSystem(
     station: {
       level: 1,
       specialty,
-      faction: stationFaction(specialty),
-      claimed: isAnchor,
+      faction: isAnchor ? 'league' : stationFaction(specialty),
+      claimed: false,
       lastDockAt: 0,
       assignedCrewId: null,
       warehouse: {},

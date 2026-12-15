@@ -1,5 +1,4 @@
-import { generateSector } from './procedural';
-import { createFreshState, dehydrateState, hydrateState, SCHEMA_VERSION } from './state';
+import { createFreshState, dehydrateState, hydrateSector, hydrateState, SCHEMA_VERSION } from './state';
 import type { CompactSavePayload, GameState, SaveSlotId, SaveSlotSummary } from './types';
 
 const DB_NAME = 'starward-frontier-db';
@@ -471,23 +470,24 @@ export function idbDelete(db: IDBDatabase, store: string, key: string): Promise<
 }
 
 async function performSaveWrite(payload: CompactSavePayload): Promise<SaveWriteResult> {
+  const cloned = structuredClone(payload);
   const db = await openDatabase();
   if (!db) {
-    memorySaves.set(payload.slotId, payload);
+    memorySaves.set(cloned.slotId, cloned);
     return {
-      slotId: payload.slotId,
+      slotId: cloned.slotId,
       backend: 'memory',
       persistent: false,
-      savedAt: payload.savedAt,
+      savedAt: cloned.savedAt,
     };
   }
 
   try {
-    await idbPut(db, STORE_SAVES, payload);
+    await idbPut(db, STORE_SAVES, cloned);
   } catch (err) {
     if (err instanceof StorageError) {
-      const wrapped = new StorageError(err.code, `Failed to save ${payload.slotId}: ${err.message}`, {
-        slotId: payload.slotId,
+      const wrapped = new StorageError(err.code, `Failed to save ${cloned.slotId}: ${err.message}`, {
+        slotId: cloned.slotId,
         cause: err,
       });
       lastStorageError = wrapped.message;
@@ -497,12 +497,12 @@ async function performSaveWrite(payload: CompactSavePayload): Promise<SaveWriteR
   }
 
   lastStorageError = null;
-  memorySaves.set(payload.slotId, payload);
+  memorySaves.set(cloned.slotId, structuredClone(cloned));
   return {
-    slotId: payload.slotId,
+    slotId: cloned.slotId,
     backend: 'indexeddb',
     persistent: true,
-    savedAt: payload.savedAt,
+    savedAt: cloned.savedAt,
   };
 }
 
@@ -577,7 +577,8 @@ export async function initAndLoadActiveState(now = Date.now()): Promise<GameStat
 export function loadSlot(slotId: SaveSlotId, now = Date.now()): Promise<GameState> {
   return enqueueSlotOperation(slotId, async () => {
     const db = await openDatabase();
-    const rawPayload = db ? await idbGet<unknown>(db, STORE_SAVES, slotId) : memorySaves.get(slotId);
+    const rawFromStore = db ? await idbGet<unknown>(db, STORE_SAVES, slotId) : memorySaves.get(slotId);
+    const rawPayload = rawFromStore === undefined ? undefined : structuredClone(rawFromStore);
 
     // Only create a fresh game when the slot is genuinely empty (`undefined`).
     // Write directly via performSaveWrite inside the same queued critical section to prevent deadlocking queue.tail.
@@ -621,15 +622,20 @@ export function loadSlot(slotId: SaveSlotId, now = Date.now()): Promise<GameStat
     }
 
     lastStorageError = null;
-    memorySaves.set(slotId, rawPayload);
+    memorySaves.set(slotId, structuredClone(rawPayload));
     return hydrated;
   });
 }
 
-export function saveSlot(state: GameState, now = Date.now()): Promise<SaveWriteResult> {
+export function saveSlot(
+  state: GameState,
+  now = Date.now(),
+  targetSlotId: SaveSlotId = state.slotId,
+): Promise<SaveWriteResult> {
   // Snapshot state synchronously before yielding so queued/coalesced writes never read stale or torn references.
   const payload = dehydrateState(state, now);
-  const queue = getSlotQueue(state.slotId);
+  payload.slotId = targetSlotId;
+  const queue = getSlotQueue(targetSlotId);
 
   return new Promise<SaveWriteResult>((resolve, reject) => {
     if (queue.pendingSave) {
@@ -716,13 +722,27 @@ export async function listSaveSlots(): Promise<SaveSlotSummary[]> {
         }
 
         try {
-          const sec = generateSector(rawPayload.currentSector.depth, rawPayload.currentSector.seed);
+          const sec = hydrateSector(rawPayload.currentSector);
+          const revealedNodes = sec.nodes.filter((n) => n.revealed);
+          const knownSystemsCount = revealedNodes.length;
+          const chartedSystemsCount = sec.nodes.filter((n) => n.charted).length;
+          const totalSystemsCount = sec.nodes.length;
+          const curNode =
+            typeof rawPayload.currentNodeId === 'number'
+              ? sec.nodes.find((n) => n.id === rawPayload.currentNodeId)
+              : sec.nodes[0];
+          const currentSystemName = curNode && curNode.revealed ? curNode.name : 'Helios Anchor';
+          const hideBasinName = sec.depth === 1 && knownSystemsCount <= 1;
           return {
             slotId,
             exists: true,
             savedAt: rawPayload.savedAt || 0,
             sectorDepth: rawPayload.currentSector.depth,
-            sectorName: sec.name,
+            sectorName: hideBasinName ? currentSystemName : sec.name,
+            currentSystemName,
+            knownSystemsCount,
+            chartedSystemsCount,
+            totalSystemsCount,
             darkMatter: rawPayload.darkMatter || 0,
             crewCount: Array.isArray(rawPayload.crew) ? rawPayload.crew.length : 0,
             status: 'valid',

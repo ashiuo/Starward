@@ -77,6 +77,7 @@ import {
   hullTierUpgradeCost,
   hydrateSector,
   isDockedAt,
+  isHeliosAnchorStation,
   isWithinApproachRange,
   isWithinDockingRange,
   maxActiveProbes,
@@ -114,6 +115,7 @@ import type {
   SectorNode,
   ShipBayKey,
   SimSpeed,
+  SystemPoi,
 } from './types';
 
 export interface EngineActionOutcome {
@@ -1454,7 +1456,9 @@ export function depositWarehouseGood(
   if (dockErr) return dockErr;
 
   const node = state.sector.nodes.find((n) => n.id === nodeId);
-  const poi = node?.system?.pois.find((p) => p.id === poiId && p.station?.claimed);
+  const canUseStorage = (p: SystemPoi) =>
+    Boolean(p.station && (p.station.claimed || isHeliosAnchorStation(state.sector.depth, nodeId, p.id)));
+  const poi = node?.system?.pois.find((p) => p.id === poiId && canUseStorage(p));
   if (!node || !poi || !poi.station) return { toast: 'Claim this Station first to unlock hoarding warehouse.', sound: 'warn' };
 
   const res = transferGoodsBetweenLocations(
@@ -1481,7 +1485,9 @@ export function withdrawWarehouseGood(
   if (dockErr) return dockErr;
 
   const node = state.sector.nodes.find((n) => n.id === nodeId);
-  const poi = node?.system?.pois.find((p) => p.id === poiId && p.station?.claimed);
+  const canUseStorage = (p: SystemPoi) =>
+    Boolean(p.station && (p.station.claimed || isHeliosAnchorStation(state.sector.depth, nodeId, p.id)));
+  const poi = node?.system?.pois.find((p) => p.id === poiId && canUseStorage(p));
   if (!node || !poi || !poi.station) return {};
 
   const res = transferGoodsBetweenLocations(
@@ -1855,6 +1861,12 @@ export function claimSystemStation(state: GameState, nodeId: number, poiId: stri
   const node = state.sector.nodes.find((n) => n.id === nodeId);
   const poi = node?.system?.pois.find((p) => p.id === poiId && p.kind === 'base' && p.station);
   if (!node || !poi || !poi.station) return {};
+  if (isHeliosAnchorStation(state.sector.depth, nodeId, poiId)) {
+    return {
+      toast: `${poi.name} is League-owned and League-operated; starter storage is already open, but League sovereignty cannot be claimed.`,
+      sound: 'warn',
+    };
+  }
   if (poi.station.claimed) return { toast: 'Station is already under your banner.', sound: 'warn' };
 
   const crCost = INITIAL_PRICES.station.claimCredits;

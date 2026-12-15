@@ -838,47 +838,61 @@ test('Market Console UI grounds intel, previews quotes & impacts, disables inval
 test('Cargo Transfer UI separates connected vs remote/unclaimed targets and preserves cargo invariants', () => {
   const state = createFreshState('slot-1', NOW);
   const home = state.sector.nodes[0];
-  const station = home.system.pois.find((p) => p.kind === 'base' && p.station)!;
-  station.station!.claimed = false;
-  const remoteNode = state.sector.nodes[1];
-  remoteNode.revealed = true;
-  remoteNode.entered = true;
-  ensureNodeSystem(remoteNode, state.sector.depth, state.sector.seed);
-  const remoteStation = remoteNode.system.pois.find((p) => p.kind === 'base' && p.station)!;
+  const anchorStation = home.system.pois.find((p) => p.kind === 'base' && p.station)!;
+  const outerNode = state.sector.nodes[1];
+  outerNode.revealed = true;
+  outerNode.entered = true;
+  ensureNodeSystem(outerNode, state.sector.depth, state.sector.seed);
+  const outerStation = outerNode.system.pois.find((p) => p.kind === 'base' && p.station)!;
+  outerStation.station!.claimed = false;
+
+  const farNode = state.sector.nodes[2];
+  farNode.revealed = true;
+  farNode.entered = true;
+  ensureNodeSystem(farNode, state.sector.depth, state.sector.seed);
+  const remoteStation = farNode.system.pois.find((p) => p.kind === 'base' && p.station)!;
   remoteStation.station!.claimed = true;
 
   state.cargo = { ferronium: 4, rations: 2 };
-  state.localPosition = { nodeId: 0, x: station.x, y: station.y, headingDeg: 0 };
-  dockAtStation(state, 0, station.id, NOW);
+  state.localPosition = { nodeId: 0, x: anchorStation.x, y: anchorStation.y, headingDeg: 0 };
+  dockAtStation(state, 0, anchorStation.id, NOW);
 
-  // Unclaimed docked station shows under Remote/Locked group; claimed remote station shows under Discovered Remote/Locked
-  const beforeView = renderCargoTransfersPopupHtml(state, undefined, 1);
-  assert.ok(beforeView.html.includes('Physically Connected Locations'));
-  assert.ok(beforeView.html.includes('Discovered Remote / Locked Locations'));
-  assert.ok(beforeView.html.includes('Commercial Markets remain separate'));
+  // Docked Helios Anchor starter storage is physically connected while remote outer station is Remote / Locked
+  const anchorKey = `station:${state.sector.depth}:0:${anchorStation.id}`;
+  const anchorView = renderCargoTransfersPopupHtml(state, undefined, 1);
+  assert.ok(anchorView.html.includes('Physically Connected Locations'));
+  assert.ok(anchorView.html.includes('Discovered Remote / Locked Locations'));
+  assert.ok(anchorView.html.includes('Commercial Markets remain separate'));
+  assert.equal(transferCargoBetweenLocationsAction(state, 'ship', anchorKey, 'ferronium', 1, false, NOW).sound, 'click');
+  assert.equal(anchorStation.station!.warehouse.ferronium, 1);
 
-  const remoteKey = `station:${state.sector.depth}:${remoteNode.id}:${remoteStation.id}`;
+  const remoteKey = `station:${state.sector.depth}:${farNode.id}:${remoteStation.id}`;
   assert.match(
     transferCargoBetweenLocationsAction(state, 'ship', remoteKey, 'ferronium', 1, false, NOW).toast || '',
     /Warp to/i,
   );
 
-  const localKey = `station:${state.sector.depth}:0:${station.id}`;
+  // Move ship to outerNode and dock at unclaimed outer station: requires claim first, then unlocks
+  state.currentNodeId = outerNode.id;
+  state.localPosition = { nodeId: outerNode.id, x: outerStation.x, y: outerStation.y, headingDeg: 0 };
+  dockAtStation(state, outerNode.id, outerStation.id, NOW + 5);
+
+  const outerKey = `station:${state.sector.depth}:${outerNode.id}:${outerStation.id}`;
   assert.match(
-    transferCargoBetweenLocationsAction(state, 'ship', localKey, 'ferronium', 1, false, NOW).toast || '',
+    transferCargoBetweenLocationsAction(state, 'ship', outerKey, 'ferronium', 1, false, NOW + 6).toast || '',
     /Claim/i,
   );
 
-  // Claim docked station -> becomes Physically Connected and conserves total goods across round-trip
+  // Claim docked outer station -> becomes Physically Connected and conserves total goods across round-trip
   state.credits = 10_000;
   state.data = 200;
-  assert.equal(claimSystemStation(state, 0, station.id, NOW + 10).sound, 'success');
+  assert.equal(claimSystemStation(state, outerNode.id, outerStation.id, NOW + 10).sound, 'success');
   const ferStart = state.cargo.ferronium || 0;
-  assert.equal(transferCargoBetweenLocationsAction(state, 'ship', localKey, 'ferronium', 1, false, NOW + 20).sound, 'click');
-  assert.equal(station.station!.warehouse.ferronium, 1);
-  assert.equal((state.cargo.ferronium || 0) + (station.station!.warehouse.ferronium || 0), ferStart);
+  assert.equal(transferCargoBetweenLocationsAction(state, 'ship', outerKey, 'ferronium', 1, false, NOW + 20).sound, 'click');
+  assert.equal(outerStation.station!.warehouse.ferronium, 1);
+  assert.equal((state.cargo.ferronium || 0) + (outerStation.station!.warehouse.ferronium || 0), ferStart);
 
-  const connectedView = renderCargoTransfersPopupHtml(state, localKey, 1);
+  const connectedView = renderCargoTransfersPopupHtml(state, outerKey, 1);
   assert.ok(connectedView.html.includes('Transfer Ready'));
   assert.ok(usedCargoWeight(state) <= maxCargoCapacity(state));
 });

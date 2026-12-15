@@ -16,6 +16,7 @@ import {
   runRadarScan,
   visitUnlockedSector,
 } from '../src/scripts/engine';
+import { ensureNodeSystem } from '../src/scripts/procedural';
 import { createFreshState } from '../src/scripts/state';
 import { aggregateShipTraitEffects } from '../src/scripts/traits';
 import type { CrewMember, FleetVessel, GameState, SystemPoi } from '../src/scripts/types';
@@ -80,7 +81,8 @@ function createBaselineState(): {
   let hubPoi: SystemPoi | undefined;
 
   for (const node of state.sector.nodes) {
-    if (!stationPoi) {
+    if (!stationPoi && node.id !== 0) {
+      ensureNodeSystem(node, state.sector.depth, state.sector.seed);
       const st = node.system.pois.find((p) => p.kind === 'base' && p.station);
       if (st?.station) {
         st.station.claimed = true;

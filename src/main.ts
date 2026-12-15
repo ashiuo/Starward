@@ -3,6 +3,7 @@ import { advanceSimulation, applyOfflineProgress } from './scripts/engine';
 import { getUnacknowledgedCriticalEvents } from './scripts/events';
 import { fx } from './scripts/fx';
 import { initAndLoadActiveState } from './scripts/storage';
+import { initTextSizePreference } from './ui/displaySettings';
 import { OrientationController } from './ui/orientation';
 import { StarwardShell } from './ui/shell';
 
@@ -56,6 +57,7 @@ let activeOrientationCtrl: OrientationController | null = null;
 let intervalsStarted = false;
 
 async function bootstrap(): Promise<void> {
+  initTextSizePreference();
   const root = document.getElementById('app');
   const gateEl = document.getElementById('orientation-gate');
   if (!root) return;

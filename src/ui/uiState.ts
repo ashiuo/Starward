@@ -62,6 +62,13 @@ export function isSamePrimaryInterface(a: PrimaryInterfaceState, b: PrimaryInter
     if (a.popup.type === 'cargo' && b.popup.type === 'cargo') {
       return a.popup.targetLoc === b.popup.targetLoc && a.popup.detailId === b.popup.detailId;
     }
+    if (
+      (a.popup.type === 'crew' && b.popup.type === 'crew') ||
+      (a.popup.type === 'fleet' && b.popup.type === 'fleet') ||
+      (a.popup.type === 'factions' && b.popup.type === 'factions')
+    ) {
+      return a.popup.detailId === b.popup.detailId;
+    }
     return true;
   }
   return false;

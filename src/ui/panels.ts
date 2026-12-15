@@ -1,10 +1,4 @@
-import {
-  ACTIVITY_RECIPES,
-  CAPABILITY_LABELS,
-  evaluateRecipeEligibility,
-  getOutpostCapabilities,
-  getStationCapabilities,
-} from '../scripts/activities';
+import { getStationCapabilities, ACTIVITY_RECIPES, CAPABILITY_LABELS, evaluateRecipeEligibility, getOutpostCapabilities, type ActivityRecipe } from '../scripts/activities';
 import {
   CYCLES_PER_PERIOD,
   CYCLES_PER_WEEK,
@@ -15,12 +9,12 @@ import {
   STARWARD_CYCLE_MS,
   STARWARD_HOUR_MS,
 } from '../scripts/calendar';
-import { FACTIONS_CATALOG } from '../scripts/economy';
+import { FACTIONS_CATALOG, HUB_CHAINS, STATION_CHAINS, getTotalHoardedQty, isMarketCornered } from '../scripts/economy';
 import {
   filterEvents,
   getUnacknowledgedCriticalEvents,
 } from '../scripts/events';
-import { getGoodDef, GOODS_LIST, type GoodId } from '../scripts/goods';
+import { getGoodDef, goodIconSvg, GOODS_LIST, type GoodId } from '../scripts/goods';
 import { INITIAL_PRICES } from '../scripts/initialPrices';
 import {
   decodeLocationKey,
@@ -50,6 +44,7 @@ import {
   getScannerRangeLy,
   getWarpDriveSpecs,
   isDockedAt,
+  isHeliosAnchorStation,
   isWithinApproachRange,
   isWithinDockingRange,
   maxCargoCapacity,
@@ -63,8 +58,11 @@ import type {
   EventSeverity,
   FacilityCapability,
   GameState,
+  HubArchetype,
   PowerProfileId,
   SimSpeed,
+  StationSpecialty,
+  SystemPoi,
 } from '../scripts/types';
 
 function escapeHtml(s: string): string {
@@ -105,6 +103,228 @@ export function areAllSystemPoisSwept(state: GameState, nodeId: number): boolean
   const node = state.sector.nodes.find((n) => n.id === nodeId);
   if (!node?.system) return false;
   return node.system.pois.filter((p) => !p.persistent && !p.consumed).length >= 4;
+}
+
+export function arrowBtn(detailKey: string, currentDetail?: string, label = 'Inspect details'): string {
+  const open = currentDetail === detailKey;
+  return `<button type="button" class="arrow-expand-btn ${open ? 'active' : ''}" data-action="toggle-detail" data-detail="${escapeHtml(detailKey)}" aria-expanded="${open ? 'true' : 'false'}" aria-label="${escapeHtml(label)}" title="Expand telemetry detail">${open ? '▼' : '▶'}</button>`;
+}
+
+export function renderDetailCloseHeader(kicker: string, kickerStyle = ''): string {
+  return `
+    <div class="detail-drawer-head">
+      <div class="popup-kicker"${kickerStyle ? ` style="${kickerStyle}"` : ''}>${kicker}</div>
+      <button type="button" class="drawer-close" data-action="close-detail" aria-label="Close detail panel">✕</button>
+    </div>
+  `;
+}
+
+export function wrapWithDrawer(mainHtml: string, drawerHtml: string | null): { html: string; hasDrawer: boolean } {
+  if (!drawerHtml) return { html: mainHtml, hasDrawer: false };
+  return {
+    hasDrawer: true,
+    html: `
+      <div class="popup-split">
+        <div class="popup-main">${mainHtml}</div>
+        <aside class="detail-drawer" aria-label="Expanded Detail Panel">${drawerHtml}</aside>
+      </div>
+    `,
+  };
+}
+
+function getGoodExpectedOutputText(recipe: ActivityRecipe): string {
+  switch (recipe.id) {
+    case 'ship_reactor_repair':
+      return 'Output: Core Restored (0% Damage)';
+    case 'ship_reactor_output':
+      return 'Output: +7 MW Reactor Capacity';
+    case 'ship_reactor_efficiency':
+      return 'Output: Lower Reserve Drain';
+    case 'ship_distributor_up':
+      return 'Output: +8 MW Bus Delivery';
+    case 'ship_reserve_up':
+      return 'Output: +55 MWs Battery Reserve';
+    case 'ship_warp_range_up':
+      return 'Output: +3.8 LY Warp Range';
+    case 'ship_scanner_array_up':
+      return 'Output: +3.5 LY Scan Range';
+    case 'ship_cargo_mod_up':
+      return 'Output: +14t Flagship Hold';
+    case 'outpost_cargo_module':
+      return 'Output: +16u Outpost Storage';
+    case 'outpost_process_ore':
+      return 'Output: +1 Ferronium → Outpost Storage';
+    case 'research_telemetry_pack':
+      return 'Output: +24 Research Data';
+    default:
+      return 'Output: Facility Completion';
+  }
+}
+
+function getRecipeDestinationLabel(recipe: ActivityRecipe): string {
+  if (recipe.locationKind === 'ship') return 'Flagship Systems / Hold';
+  if (recipe.locationKind === 'outpost') return 'Outpost Local Storage';
+  return 'Station Operations / Research';
+}
+
+export function renderProductionRecipeCard(
+  state: GameState,
+  recipe: ActivityRecipe,
+  facilityPoi: SystemPoi | undefined,
+  facilityCaps: FacilityCapability[],
+  atCurrentSystem: boolean,
+  targetNodeId: number,
+  options: { showSchedule?: boolean; compactAction?: boolean } = {},
+): string {
+  const el = evaluateRecipeEligibility(state, recipe, facilityPoi, facilityCaps, atCurrentSystem, targetNodeId);
+  const locRef =
+    recipe.locationKind === 'ship'
+      ? ({ kind: 'ship' } as const)
+      : recipe.locationKind === 'outpost' && facilityPoi
+        ? ({ kind: 'outpost', depth: state.sector.depth, nodeId: targetNodeId, poiId: facilityPoi.id } as const)
+        : facilityPoi
+          ? ({ kind: 'station', depth: state.sector.depth, nodeId: targetNodeId, poiId: facilityPoi.id } as const)
+          : ({ kind: 'ship' } as const);
+  const invView = getLocationInventoryView(state, locRef);
+
+  const matChips: string[] = [];
+  if (recipe.creditsCost > 0) {
+    const ok = state.credits >= recipe.creditsCost;
+    matChips.push(
+      `<span class="prod-mat-chip ${ok ? 'ok' : 'missing'}"><b class="num">${formatNum(state.credits)}/${formatNum(recipe.creditsCost)}</b> CR</span>`,
+    );
+  }
+  if ((recipe.dataCost || 0) > 0) {
+    const reqData = recipe.dataCost || 0;
+    const ok = state.data >= reqData;
+    matChips.push(
+      `<span class="prod-mat-chip ${ok ? 'ok' : 'missing'}"><b class="num">${state.data}/${reqData}</b> Data</span>`,
+    );
+  }
+  for (const [gid, reqQty] of Object.entries(recipe.materials) as Array<[GoodId, number]>) {
+    const def = getGoodDef(gid);
+    const avail = invView ? getAvailableQtyAtLocation(invView, gid) : 0;
+    const ok = avail >= reqQty;
+    matChips.push(
+      `<span class="prod-mat-chip ${ok ? 'ok' : 'missing'}">${goodIconSvg(gid, 13)}<b class="num">${avail}/${reqQty}</b> ${escapeHtml(def.name)}</span>`,
+    );
+  }
+
+  const reqCapText = recipe.requiredCapabilities.map((c) => CAPABILITY_LABELS[c]).join(' · ');
+  const statusChip = el.canStartNow
+    ? '<span class="state-chip on">READY</span>'
+    : el.canScheduleFuture
+      ? '<span class="state-chip off">CREDITS/DATA</span>'
+      : '<span class="state-chip crit">BLOCKED</span>';
+
+  const actionsHtml = options.showSchedule
+    ? `
+      <button type="button" class="${el.canStartNow ? 'primary' : ''}" data-action="start-activity" data-recipe="${recipe.id}" data-node="${targetNodeId}" ${facilityPoi ? `data-poi="${escapeHtml(facilityPoi.id)}"` : ''} data-offset="0" ${el.canStartNow ? '' : 'disabled'}>Now</button>
+      <button type="button" data-action="start-activity" data-recipe="${recipe.id}" data-node="${targetNodeId}" ${facilityPoi ? `data-poi="${escapeHtml(facilityPoi.id)}"` : ''} data-offset="${STARWARD_HOUR_MS}" ${el.canScheduleFuture ? '' : 'disabled'}>+1h</button>
+      <button type="button" data-action="start-activity" data-recipe="${recipe.id}" data-node="${targetNodeId}" ${facilityPoi ? `data-poi="${escapeHtml(facilityPoi.id)}"` : ''} data-offset="${STARWARD_CYCLE_MS}" ${el.canScheduleFuture ? '' : 'disabled'}>+1C</button>
+    `
+    : `<button type="button" class="${el.canStartNow ? 'primary' : ''}" data-action="start-activity" data-recipe="${recipe.id}" data-node="${targetNodeId}" ${facilityPoi ? `data-poi="${escapeHtml(facilityPoi.id)}"` : ''} data-offset="0" ${el.canStartNow ? '' : 'disabled'}>Start</button>`;
+
+  return `
+    <div class="prod-card">
+      <div class="prod-card-head">
+        <div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <b>${escapeHtml(recipe.title)}</b>
+            ${statusChip}
+            <span class="dim num" style="font-size:0.74rem">${formatStarwardDuration(recipe.durationSimMs)}</span>
+          </div>
+          <div class="dim" style="font-size:0.76rem;margin-top:2px">${escapeHtml(getGoodExpectedOutputText(recipe))} · Dest: ${escapeHtml(getRecipeDestinationLabel(recipe))}</div>
+        </div>
+        <div class="prod-card-actions">${actionsHtml}</div>
+      </div>
+      <div class="prod-mats-row">${matChips.join('')}</div>
+      ${
+        !el.canStartNow && el.missingReasons[0]
+          ? `<div class="dim" style="font-size:0.75rem;color:var(--warn)">${escapeHtml(el.missingReasons[0])}</div>`
+          : `<div class="dim" style="font-size:0.74rem">Source: ${escapeHtml(el.materialSourceLabel)} · Req: ${escapeHtml(reqCapText)}</div>`
+      }
+      <details class="prod-card-details">
+        <summary>Operation Specs &amp; Restrictions</summary>
+        <div class="dim" style="font-size:0.76rem;padding-top:4px">${escapeHtml(recipe.description)}${recipe.prereqDesc ? ` · Prereq: ${escapeHtml(recipe.prereqDesc)}.` : ''}</div>
+      </details>
+    </div>
+  `;
+}
+
+export function renderGoodDetailDrawer(state: GameState, goodId: GoodId, extraHtml = ''): string {
+  const def = getGoodDef(goodId);
+  const held = state.cargo[goodId] || 0;
+  const free = getUnreservedGoodQty(state, goodId);
+  const hoarded = getTotalHoardedQty(state, goodId);
+  const cornered = isMarketCornered(state, goodId);
+
+  const hubProducers = (Object.entries(HUB_CHAINS) as Array<[HubArchetype, { produces: GoodId[]; consumes: GoodId[] }]>)
+    .filter(([, chain]) => chain.produces.includes(goodId))
+    .map(([name]) => `${name} Hub`);
+  const stationProducers = (Object.entries(STATION_CHAINS) as Array<[StationSpecialty, { produces: GoodId[]; consumes: GoodId[] }]>)
+    .filter(([, chain]) => chain.produces.includes(goodId))
+    .map(([name]) => `${name} Station`);
+  const producersList = [...hubProducers, ...stationProducers];
+
+  const hubConsumers = (Object.entries(HUB_CHAINS) as Array<[HubArchetype, { produces: GoodId[]; consumes: GoodId[] }]>)
+    .filter(([, chain]) => chain.consumes.includes(goodId))
+    .map(([name]) => `${name} Hub`);
+  const stationConsumers = (Object.entries(STATION_CHAINS) as Array<[StationSpecialty, { produces: GoodId[]; consumes: GoodId[] }]>)
+    .filter(([, chain]) => chain.consumes.includes(goodId))
+    .map(([name]) => `${name} Station`);
+  const consumersList = [...hubConsumers, ...stationConsumers];
+
+  const relatedRecipes = ACTIVITY_RECIPES.filter(
+    (r) => (r.materials[goodId] || 0) > 0 || (r.id === 'outpost_process_ore' && goodId === 'ferronium'),
+  );
+
+  const stockLocations = listAllLocationInventories(state)
+    .filter((v) => (v.held[goodId] || 0) > 0)
+    .map((v) => {
+      const q = Math.floor(v.held[goodId] || 0);
+      const avail = getAvailableQtyAtLocation(v, goodId);
+      const accessTag = v.kind === 'ship' ? 'Active Hold' : v.reachableForTransfer ? 'Transfer Ready' : 'Remote / Locked';
+      return `<div class="dim" style="font-size:0.78rem">• <b>${escapeHtml(v.label)}:</b> <span class="num">${q}</span> (${avail} free · ${accessTag})</div>`;
+    });
+
+  const catLabel = def.category === 'mineral' ? 'Mineral Resource' : 'Trade Commodity';
+
+  return `
+    ${renderDetailCloseHeader('Commodity Codex &amp; Logistics Intel')}
+    <h3 style="display:flex;align-items:center;gap:6px">${goodIconSvg(def.id, 20)}<span>${escapeHtml(def.name)}</span></h3>
+    <div class="dim" style="font-size:0.76rem;margin-bottom:6px">${escapeHtml(def.classification)} · ${catLabel} · ${def.weight}t/unit · Rarity ${def.rarity}</div>
+    <div class="dim" style="margin:6px 0">${escapeHtml(def.description)}</div>
+    <div class="stat-grid" style="grid-template-columns:1fr 1fr">
+      <div class="stat-tile"><span>Base Value</span><b class="num">${def.baseCredits} CR</b></div>
+      <div class="stat-tile"><span>Ship Hold / Hoard</span><b class="num">${free}${held > free ? `/${held}` : ''} · ${hoarded}</b></div>
+    </div>
+    <div class="dim" style="font-size:0.8rem;margin:6px 0"><b>Origin:</b> ${escapeHtml(def.origin)}</div>
+    <div class="dim" style="font-size:0.8rem;margin-bottom:6px"><b>Production Method:</b> ${escapeHtml(def.productionMethod)}</div>
+    <div class="dim" style="font-size:0.8rem;margin-bottom:6px"><b>Applications:</b> ${escapeHtml(def.usage)}</div>
+    <div class="dim" style="font-size:0.8rem;margin-bottom:6px">
+      <b>Refinery:</b> ${def.category === 'mineral' ? `+${def.refineData} Research Data${def.refineDm > 0 ? `, +${def.refineDm} DM` : ''} (base yield)` : 'Not refinable as ore; traded, supplied to crew, or crafted'}
+    </div>
+    <div class="dim" style="font-size:0.78rem;margin-bottom:6px">
+      <b>Produced By:</b> ${producersList.length ? escapeHtml(producersList.join(', ')) : 'Field extraction / refinery'}<br/>
+      <b>Consumed By:</b> ${consumersList.length ? escapeHtml(consumersList.join(', ')) : 'Specialist contracts'}
+    </div>
+    ${
+      relatedRecipes.length > 0
+        ? `<div class="dim" style="font-size:0.78rem;margin-bottom:6px"><b>Facility Recipes:</b> ${relatedRecipes.map((r) => `${escapeHtml(r.title)} (${r.id === 'outpost_process_ore' && goodId === 'ferronium' ? 'produces 1×' : `uses ${r.materials[goodId]}×`})`).join(' · ')}</div>`
+        : ''
+    }
+    ${
+      stockLocations.length > 0
+        ? `<div class="stat-tile" style="margin-top:6px"><span>Known Stored Stock</span>${stockLocations.join('')}</div>`
+        : ''
+    }
+    <div class="stat-tile" style="margin-top:6px">
+      <span>Cornering Status</span>
+      <b style="color:${cornered ? '#ffb469' : '#9ec5ff'}">${cornered ? 'MONOPOLY SURGE ACTIVE' : `Need ${INITIAL_PRICES.economy.monopolyStockThreshold}+ Hoarded`}</b>
+    </div>
+    ${extraHtml}
+  `;
 }
 
 export function renderOverlayControls(
@@ -612,6 +832,7 @@ export function renderContextDrawerHtml(
 
     if (poi.kind === 'base' && poi.station) {
       const st = poi.station;
+      const isAnchor = isHeliosAnchorStation(state.sector.depth, node.id, poi.id);
       const caps = getStationCapabilities(poi);
       const stView = getLocationInventoryView(state, { kind: 'station', depth: state.sector.depth, nodeId: node.id, poiId: poi.id });
       const dockCdSec = Math.max(8, INITIAL_PRICES.station.dockCooldownSec - (st.level - 1) * 2);
@@ -632,7 +853,7 @@ export function renderContextDrawerHtml(
         </div>
         <div class="stat-grid" style="grid-template-columns:1fr 1fr">
           <div class="stat-tile"><span>Station Storage</span><b class="num">${stView ? `${stView.usedCapacity}/${stView.maxCapacity}u` : 'N/A'}</b></div>
-          <div class="stat-tile"><span>Docking Status</span><b>${dockedHere ? 'Docked' : st.claimed ? 'Owned' : 'Neutral Dock'}</b></div>
+          <div class="stat-tile"><span>Docking Status</span><b>${dockedHere ? 'Docked' : st.claimed ? 'Owned' : isAnchor ? 'League Starter' : 'Neutral Dock'}</b></div>
         </div>
         ${poiAccessBanner}
         <div class="drawer-actions">
@@ -814,30 +1035,11 @@ export function renderPowerSectionHtml(state: GameState): string {
     <details class="disclosure-panel" style="margin-top:10px">
       <summary>Ship &amp; Power Modular Upgrades (${ACTIVITY_RECIPES.filter((r) => r.locationKind === 'ship').length} Available)</summary>
       <div class="disclosure-body">
-        ${ACTIVITY_RECIPES.filter((r) => r.locationKind === 'ship')
-          .map((r) => {
-            const el = evaluateRecipeEligibility(state, r, curStation, stCaps, !state.shipTravel, curNode.id);
-            const mats = Object.entries(r.materials)
-              .map(([gid, q]) => `${q}x ${getGoodDef(gid as GoodId).name}`)
-              .join(', ');
-            return `
-              <div class="row-item">
-                <div>
-                  <b>${escapeHtml(r.title)}</b> <span class="dim num">(${formatStarwardDuration(r.durationSimMs)})</span>
-                  <div class="dim" style="font-size:0.78rem">${escapeHtml(r.description)}</div>
-                  <div class="dim" style="font-size:0.76rem;color:${el.canStartNow ? 'var(--accent)' : 'var(--warn)'}">
-                    Cost: ${r.creditsCost} CR${r.dataCost ? ` + ${r.dataCost} Data` : ''} + ${mats || 'None'} ·
-                    ${el.canStartNow ? 'Ready in Ship Cargo' : escapeHtml(el.missingReasons[0] || '')}
-                  </div>
-                </div>
-                <div style="display:flex;gap:6px;flex-wrap:wrap">
-                  <button type="button" class="${el.canStartNow ? 'primary' : ''}" data-action="start-activity" data-recipe="${r.id}" data-node="${curNode.id}" ${curStation ? `data-poi="${escapeHtml(curStation.id)}"` : ''} data-offset="0" ${el.canStartNow ? '' : 'disabled'}>Start Now</button>
-                  <button type="button" data-action="start-activity" data-recipe="${r.id}" data-node="${curNode.id}" ${curStation ? `data-poi="${escapeHtml(curStation.id)}"` : ''} data-offset="${STARWARD_HOUR_MS}" ${el.canScheduleFuture ? '' : 'disabled'}>+1h Sched</button>
-                </div>
-              </div>
-            `;
-          })
-          .join('')}
+        <div class="prod-card-list">
+          ${ACTIVITY_RECIPES.filter((r) => r.locationKind === 'ship')
+            .map((r) => renderProductionRecipeCard(state, r, curStation, stCaps, !state.shipTravel, curNode.id, { showSchedule: true }))
+            .join('')}
+        </div>
       </div>
     </details>
   `;
@@ -848,6 +1050,7 @@ export function renderCargoTransfersPopupHtml(
   targetKeyParam: string | undefined,
   qty: number,
   backLabel?: string | null,
+  detailId?: string,
 ): { html: string; narrow: boolean; hasDrawer: boolean } {
   const allViews = listAllLocationInventories(state);
   const shipView = allViews.find((v) => v.kind === 'ship')!;
@@ -866,6 +1069,14 @@ export function renderCargoTransfersPopupHtml(
   const cargoPct = Math.round((usedCargoWeight(state) / Math.max(1, maxCargoCapacity(state))) * 100);
   const transferReady = Boolean(chosenOther && !inTransit && chosenOther.reachableForTransfer);
 
+  let drawerHtml: string | null = null;
+  if (detailId?.startsWith('good:')) {
+    const gid = detailId.slice(5) as GoodId;
+    if (getGoodDef(gid)) {
+      drawerHtml = renderGoodDetailDrawer(state, gid);
+    }
+  }
+
   const renderInvColumn = (
     roleTitle: string,
     view: typeof shipView | null,
@@ -878,7 +1089,7 @@ export function renderCargoTransfersPopupHtml(
           <div>
             <div class="popup-kicker">${escapeHtml(roleTitle)}</div>
             <b>No Physical Storage Selected</b>
-            <p class="dim" style="margin-top:6px">This location has no accessible warehouse. Claim a docked Station or settle a Planetary Outpost to transfer physical cargo.</p>
+            <p class="dim" style="margin-top:6px">Dock at Helios Anchor Starter Storage, claim a docked Station, or settle a Planetary Outpost to transfer physical cargo.</p>
           </div>
         </div>
       `;
@@ -927,12 +1138,12 @@ export function renderCargoTransfersPopupHtml(
                     return `
                       <div class="row-item" style="padding:7px 0">
                         <div>
-                          <b><span class="good-dot" style="background:${g.color}"></span>${escapeHtml(g.name)}</b>
+                          <b style="display:inline-flex;align-items:center">${goodIconSvg(g.id, 16)}${escapeHtml(g.name)}</b>
                           <div class="dim num" style="font-size:0.76rem">
                             Held ${held} · Free ${avail} (${g.weight}u/ea)${res > 0 ? ` · <span style="color:var(--warn)">${res} Reserved</span>` : ''}
                           </div>
                         </div>
-                        <div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end">
+                        <div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;align-items:center">
                           <button type="button" class="${canSend ? 'primary' : ''}" style="min-height:36px;padding:4px 10px;font-size:0.78rem" data-action="transfer-good" data-from="${escapeHtml(fromK)}" data-to="${escapeHtml(toK)}" data-good="${g.id}" data-qty="${qty}" ${canSend ? '' : 'disabled'}>
                             ${
                               !colReachable
@@ -949,6 +1160,7 @@ export function renderCargoTransfersPopupHtml(
                               ? `<button type="button" class="danger" style="min-height:36px;padding:4px 9px;font-size:0.76rem" data-action="ask-jettison-cargo" data-good="${g.id}" data-qty="${Math.min(qty, avail)}" ${avail > 0 ? '' : 'disabled'}>Jettison</button>`
                               : ''
                           }
+                          ${arrowBtn(`good:${g.id}`, detailId, `Inspect ${g.name} details`)}
                         </div>
                       </div>
                     `;
@@ -967,86 +1179,89 @@ export function renderCargoTransfersPopupHtml(
     `;
   };
 
+  const mainHtml = `
+    <div class="popup-head">
+      <div>
+        <div class="popup-kicker">Physical Location-Bound Inventories · Markets Separate</div>
+        <h2>Cargo Hold &amp; Zero-Time Transfers</h2>
+      </div>
+      ${renderOverlayControls(backLabel, 'Close')}
+    </div>
+
+    ${inTransit ? `<div class="warn-callout" style="margin-bottom:10px">Flagship is currently in warp transit — cargo transfers between ship and facilities pause until arrival.</div>` : ''}
+
+    <div class="stat-grid" style="margin-top:0">
+      <div class="stat-tile"><span>Source: Ship Hold</span><b class="num">${shipView.usedCapacity} / ${shipView.maxCapacity}u (${cargoPct}%)</b></div>
+      <div class="stat-tile"><span>Selected Target</span><b>${chosenOther ? escapeHtml(chosenOther.label) : 'None Available'}</b></div>
+      <div class="stat-tile"><span>Transfer Access</span><b style="color:${transferReady ? 'var(--accent)' : 'var(--warn)'}">${transferReady ? 'Connected (0s Transfer)' : inTransit ? 'Paused in Warp' : chosenOther ? 'Unavailable (Remote / Locked)' : 'No Warehouse'}</b></div>
+    </div>
+
+    <div class="cargo-isolation-note dim">
+      Physical storage transfers operate strictly between your Flagship Hold and a physically connected local facility (Docked Station Warehouse, Approached Planetary Outpost, or Local Fleet Vessel). Commercial Markets remain separate. Click <b>▶</b> on any item for commodity details.
+    </div>
+
+    <div class="cargo-targets-section">
+      <div class="cargo-group-block">
+        <div class="cargo-group-label">Physically Connected Locations (Transfer Ready)</div>
+        <div class="cargo-target-row">
+          ${
+            accessibleViews.length === 0
+              ? `<span class="dim" style="font-size:0.78rem">No warehouses currently docked or within local transfer range.</span>`
+              : accessibleViews
+                  .map(
+                    (ov) => `<button type="button" class="${chosenOther?.key === ov.key ? 'primary' : ''}" data-action="select-cargo-target" data-target="${escapeHtml(ov.key)}">
+                      ${escapeHtml(ov.label)} <span class="num">(${ov.usedCapacity}/${ov.maxCapacity}u)</span>
+                    </button>`,
+                  )
+                  .join('')
+          }
+        </div>
+      </div>
+
+      ${
+        remoteViews.length > 0
+          ? `<div class="cargo-group-block">
+               <div class="cargo-group-label">Discovered Remote / Locked Locations (Inspect Only · Transfer Unavailable)</div>
+               <div class="cargo-target-row">
+                 ${remoteViews
+                   .map((ov) => {
+                     const statusTag = inTransit
+                       ? 'Transit'
+                       : ov.unreachableReason?.includes('Claim')
+                         ? 'Unclaimed'
+                         : ov.unreachableReason?.includes('Dock') || ov.unreachableReason?.includes('dock')
+                           ? 'Not Docked'
+                           : 'Remote';
+                     return `<button type="button" class="cargo-remote-btn ${chosenOther?.key === ov.key ? 'active-remote' : ''}" data-action="select-cargo-target" data-target="${escapeHtml(ov.key)}" title="${escapeHtml(ov.unreachableReason || 'Unavailable for transfer')}">
+                       ${escapeHtml(ov.label)} · ${statusTag}
+                     </button>`;
+                   })
+                   .join('')}
+               </div>
+             </div>`
+          : ''
+      }
+    </div>
+
+    <div class="slider-row">
+      <span class="dim" style="font-size:0.8rem">Batch / Jettison Qty</span>
+      <button type="button" class="slider-arrow-btn" data-action="step-slider" data-delta="-1">◀</button>
+      <input type="range" min="1" max="15" value="${Math.min(15, qty)}" data-action="trade-slider"/>
+      <button type="button" class="slider-arrow-btn" data-action="step-slider" data-delta="1">▶</button>
+      <b class="num" style="min-width:26px;text-align:right">${qty}×</b>
+    </div>
+
+    <div class="transfer-grid">
+      ${renderInvColumn('Source · Flagship Cargo Hold', shipView, chosenOther, 'ship->other')}
+      ${renderInvColumn(transferReady ? 'Connected Destination · Transfer Ready' : 'Unavailable Destination · View Only', chosenOther, shipView, 'other->ship')}
+    </div>
+  `;
+
+  const wrapped = wrapWithDrawer(mainHtml, drawerHtml);
   return {
     narrow: false,
-    hasDrawer: false,
-    html: `
-      <div class="popup-head">
-        <div>
-          <div class="popup-kicker">Physical Location-Bound Inventories · Markets Separate</div>
-          <h2>Cargo Hold &amp; Zero-Time Transfers</h2>
-        </div>
-        ${renderOverlayControls(backLabel, 'Close')}
-      </div>
-
-      ${inTransit ? `<div class="warn-callout" style="margin-bottom:10px">Flagship is currently in warp transit — cargo transfers between ship and facilities pause until arrival.</div>` : ''}
-
-      <div class="stat-grid" style="margin-top:0">
-        <div class="stat-tile"><span>Source: Ship Hold</span><b class="num">${shipView.usedCapacity} / ${shipView.maxCapacity}u (${cargoPct}%)</b></div>
-        <div class="stat-tile"><span>Selected Target</span><b>${chosenOther ? escapeHtml(chosenOther.label) : 'None Available'}</b></div>
-        <div class="stat-tile"><span>Transfer Access</span><b style="color:${transferReady ? 'var(--accent)' : 'var(--warn)'}">${transferReady ? 'Connected (0s Transfer)' : inTransit ? 'Paused in Warp' : chosenOther ? 'Unavailable (Remote / Locked)' : 'No Warehouse'}</b></div>
-      </div>
-
-      <div class="cargo-isolation-note dim">
-        Physical storage transfers operate strictly between your Flagship Hold and a physically connected local facility (Docked Claimed Station Warehouse, Approached Planetary Outpost, or Local Fleet Vessel). Commercial Markets remain separate.
-      </div>
-
-      <div class="cargo-targets-section">
-        <div class="cargo-group-block">
-          <div class="cargo-group-label">Physically Connected Locations (Transfer Ready)</div>
-          <div class="cargo-target-row">
-            ${
-              accessibleViews.length === 0
-                ? `<span class="dim" style="font-size:0.78rem">No warehouses currently docked or within local transfer range.</span>`
-                : accessibleViews
-                    .map(
-                      (ov) => `<button type="button" class="${chosenOther?.key === ov.key ? 'primary' : ''}" data-action="select-cargo-target" data-target="${escapeHtml(ov.key)}">
-                        ${escapeHtml(ov.label)} <span class="num">(${ov.usedCapacity}/${ov.maxCapacity}u)</span>
-                      </button>`,
-                    )
-                    .join('')
-            }
-          </div>
-        </div>
-
-        ${
-          remoteViews.length > 0
-            ? `<div class="cargo-group-block">
-                 <div class="cargo-group-label">Discovered Remote / Locked Locations (Inspect Only · Transfer Unavailable)</div>
-                 <div class="cargo-target-row">
-                   ${remoteViews
-                     .map((ov) => {
-                       const statusTag = inTransit
-                         ? 'Transit'
-                         : ov.unreachableReason?.includes('Claim')
-                           ? 'Unclaimed'
-                           : ov.unreachableReason?.includes('Dock') || ov.unreachableReason?.includes('dock')
-                             ? 'Not Docked'
-                             : 'Remote';
-                       return `<button type="button" class="cargo-remote-btn ${chosenOther?.key === ov.key ? 'active-remote' : ''}" data-action="select-cargo-target" data-target="${escapeHtml(ov.key)}" title="${escapeHtml(ov.unreachableReason || 'Unavailable for transfer')}">
-                         ${escapeHtml(ov.label)} · ${statusTag}
-                       </button>`;
-                     })
-                     .join('')}
-                 </div>
-               </div>`
-            : ''
-        }
-      </div>
-
-      <div class="slider-row">
-        <span class="dim" style="font-size:0.8rem">Batch / Jettison Qty</span>
-        <button type="button" class="slider-arrow-btn" data-action="step-slider" data-delta="-1">◀</button>
-        <input type="range" min="1" max="15" value="${Math.min(15, qty)}" data-action="trade-slider"/>
-        <button type="button" class="slider-arrow-btn" data-action="step-slider" data-delta="1">▶</button>
-        <b class="num" style="min-width:26px;text-align:right">${qty}×</b>
-      </div>
-
-      <div class="transfer-grid">
-        ${renderInvColumn('Source · Flagship Cargo Hold', shipView, chosenOther, 'ship->other')}
-        ${renderInvColumn(transferReady ? 'Connected Destination · Transfer Ready' : 'Unavailable Destination · View Only', chosenOther, shipView, 'other->ship')}
-      </div>
-    `,
+    hasDrawer: wrapped.hasDrawer,
+    html: wrapped.html,
   };
 }
 
@@ -1162,24 +1377,11 @@ export function renderCalendarPopupHtml(state: GameState, backLabel?: string | n
       }
 
       <div class="popup-kicker" style="margin-top:12px">Schedule Facility Operations at ${escapeHtml(curNode.name)}</div>
-      ${ACTIVITY_RECIPES.filter((r) => r.locationKind !== 'outpost')
-        .map((r) => {
-          const el = evaluateRecipeEligibility(state, r, curStation, stCaps, !state.shipTravel, curNode.id);
-          return `
-            <div class="row-item">
-              <div>
-                <b>${escapeHtml(r.title)}</b> <span class="dim num">(${formatStarwardDuration(r.durationSimMs)})</span>
-                <div class="dim" style="font-size:0.76rem">${el.canStartNow ? `${r.creditsCost} CR · Materials ready in ${escapeHtml(el.materialSourceLabel)}` : escapeHtml(el.missingReasons[0] || '')}</div>
-              </div>
-              <div style="display:flex;gap:5px;flex-wrap:wrap">
-                <button type="button" class="${el.canStartNow ? 'primary' : ''}" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="start-activity" data-recipe="${r.id}" data-node="${curNode.id}" ${curStation ? `data-poi="${escapeHtml(curStation.id)}"` : ''} data-offset="0" ${el.canStartNow ? '' : 'disabled'}>Now</button>
-                <button type="button" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="start-activity" data-recipe="${r.id}" data-node="${curNode.id}" ${curStation ? `data-poi="${escapeHtml(curStation.id)}"` : ''} data-offset="${STARWARD_HOUR_MS}" ${el.canScheduleFuture ? '' : 'disabled'}>+1h</button>
-                <button type="button" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="start-activity" data-recipe="${r.id}" data-node="${curNode.id}" ${curStation ? `data-poi="${escapeHtml(curStation.id)}"` : ''} data-offset="${STARWARD_CYCLE_MS}" ${el.canScheduleFuture ? '' : 'disabled'}>+1C</button>
-              </div>
-            </div>
-          `;
-        })
-        .join('')}
+      <div class="prod-card-list">
+        ${ACTIVITY_RECIPES.filter((r) => r.locationKind !== 'outpost')
+          .map((r) => renderProductionRecipeCard(state, r, curStation, stCaps, !state.shipTravel, curNode.id, { showSchedule: true }))
+          .join('')}
+      </div>
 
       ${
         recentDone.length > 0
@@ -1396,7 +1598,7 @@ export function renderPrototypeNotePopupHtml(backLabel?: string | null): { html:
       <div class="entity-card" style="margin-bottom:10px">
         <b>Active Prototype Loops (Implemented &amp; Testable)</b>
         <div class="dim" style="font-size:0.82rem;line-height:1.55">
-          • <b>Fog &amp; Discovery:</b> Sector 1 (<i>Vepster Basin</i>) begins with only Helios Anchor revealed; other systems stay hidden in fog until Radar Sweep or Powered Passive Scanners locate them in LY range.<br/>
+          • <b>Fog &amp; Discovery:</b> Sector 1 begins with only Helios Anchor revealed; other systems stay hidden in fog until Radar Sweep or Powered Passive Scanners locate them in LY range.<br/>
           • <b>Lazy Solar Systems &amp; Moons:</b> Systems generate deterministically on first warp entry (Single, Binary, Ternary, or Black Hole) with independently selectable Moons.<br/>
           • <b>Power Network:</b> Single Reactor (Output/Efficiency/Reliability/Damage), Distributor Limit, Reserve, and 4 preset + Custom reorderable Load Shedding profiles. Critical Life Support failure auto-pauses sim.<br/>
           • <b>Physical Location Inventories:</b> Instant 0s transfers Ship ↔ Station / Outpost / Fleet. Ship upgrades draw exclusively from Flagship Cargo.<br/>

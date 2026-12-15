@@ -633,6 +633,10 @@ export interface SaveSlotSummary {
   savedAt: number;
   sectorDepth: number;
   sectorName: string;
+  currentSystemName?: string;
+  knownSystemsCount?: number;
+  chartedSystemsCount?: number;
+  totalSystemsCount?: number;
   darkMatter: number;
   crewCount: number;
   status?: SaveSlotStatus;

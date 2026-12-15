@@ -41,6 +41,10 @@ export const SYSTEM_CENTER_Y = 260;
 export const SYSTEM_ENTRY_X = 502;
 export const SYSTEM_ENTRY_Y = 232;
 
+export function isHeliosAnchorStation(depth: number, nodeId: number, poiId?: string): boolean {
+  return depth === 1 && nodeId === 0 && (!poiId || poiId === 'poi-base-0');
+}
+
 export function countOfficers(state: GameState): number {
   return state.crew.filter((c) => c.rank === 'Officer').length;
 }
@@ -725,8 +729,8 @@ export function createFreshState(slotId: SaveSlotId = 'slot-1', now = Date.now()
         id: `evt-init-${now}`,
         severity: 'routine',
         category: 'exploration',
-        title: `Entered ${sector.name}`,
-        detail: `Stationed at Helios Anchor. Scan the basin to locate unknown systems beyond local sensor range.`,
+        title: 'Commissioned at Helios Anchor',
+        detail: 'Stationed at Helios Anchor orbital hub. Scan local space to locate surrounding systems beyond sensor range.',
         simTimeMs: calendar.simTimeMs,
         realTimeMs: now,
         acknowledged: true,
@@ -747,9 +751,9 @@ export function createFreshState(slotId: SaveSlotId = 'slot-1', now = Date.now()
     discoveries: [
       {
         id: 'disc-anchor-1',
-        title: `${sector.name} Entered`,
+        title: 'Helios Anchor Commissioned',
         detail: `Captain ${captain.name} at Helios Anchor. Active & passive scanners ready to chart surrounding systems.`,
-        sectorName: sector.name,
+        sectorName: 'Sector 1',
         depth: 1,
         timestamp: now,
       },
@@ -757,7 +761,7 @@ export function createFreshState(slotId: SaveSlotId = 'slot-1', now = Date.now()
     feed: [
       {
         time: now,
-        text: `Captain ${captain.name} commissioned at Helios Anchor in ${sector.name} (0 CR).`,
+        text: `Captain ${captain.name} commissioned at Helios Anchor Orbital Station (0 CR).`,
       },
     ],
     sfxEnabled: true,
@@ -956,6 +960,9 @@ export function hydrateSector(delta: SectorDelta): StarSector {
     if (needsSystem) {
       ensureNodeSystem(node, delta.depth, delta.seed);
     }
+    if (nd.entered !== undefined) {
+      node.entered = Boolean(nd.entered);
+    }
 
     node.system.randomSpawnCount = Math.max(node.system.randomSpawnCount, nd.randomSpawnCount || 0);
 
@@ -995,6 +1002,14 @@ export function hydrateSector(delta: SectorDelta): StarSector {
         }
       }
 
+      if (isHeliosAnchorStation(delta.depth, node.id, poi.id) && poi.station) {
+        poi.station.claimed = false;
+        poi.station.faction = 'league';
+        if (poi.station.assignedCrewId) {
+          poi.station.assignedCrewId = null;
+        }
+      }
+
       // Preserve pre-Task-02 v3 saves where entered hubs were already exposed/traded
       if (isLegacyMarketSave && poi.hub) {
         const hadLegacyExposure =
@@ -1025,7 +1040,7 @@ export function hydrateSector(delta: SectorDelta): StarSector {
 
 export function dehydrateState(state: GameState, now = Date.now()): CompactSavePayload {
   const curDelta = dehydrateSector(state.sector);
-  const allSectors = { ...state.sectorsByDepth, [state.sector.depth]: curDelta };
+  const allSectors = { ...structuredClone(state.sectorsByDepth), [state.sector.depth]: curDelta };
   return {
     schemaVersion: SCHEMA_VERSION,
     slotId: state.slotId,
@@ -1051,20 +1066,20 @@ export function dehydrateState(state: GameState, now = Date.now()): CompactSaveP
     passiveScanProgress: state.passiveScanProgress,
     currentSector: curDelta,
     sectorsByDepth: allSectors,
-    sectorHistory: state.sectorHistory.slice(0, 24),
-    contracts: state.contracts.slice(0, 12),
+    sectorHistory: structuredClone(state.sectorHistory.slice(0, 24)),
+    contracts: structuredClone(state.contracts.slice(0, 12)),
     ship: { ...state.ship },
     powerNetwork: structuredClone(state.powerNetwork),
     calendar: { ...state.calendar, notificationPrefs: { ...state.calendar.notificationPrefs } },
-    activities: state.activities.slice(0, 40),
-    events: state.events.slice(0, 100),
+    activities: structuredClone(state.activities.slice(0, 40)),
+    events: structuredClone(state.events.slice(0, 100)),
     voidPerks: { ...state.voidPerks },
-    crew: state.crew,
-    recruitOffer: state.recruitOffer,
-    fleet: state.fleet,
-    missions: state.missions,
-    discoveries: state.discoveries.slice(0, 50),
-    feed: state.feed.slice(0, 35),
+    crew: structuredClone(state.crew),
+    recruitOffer: state.recruitOffer ? structuredClone(state.recruitOffer) : null,
+    fleet: structuredClone(state.fleet),
+    missions: structuredClone(state.missions),
+    discoveries: structuredClone(state.discoveries.slice(0, 50)),
+    feed: structuredClone(state.feed.slice(0, 35)),
     sfxEnabled: state.sfxEnabled,
     vfxEnabled: state.vfxEnabled,
     musicEnabled: state.musicEnabled,
@@ -1100,7 +1115,18 @@ export function hydrateState(raw: unknown, slotIdFallback: SaveSlotId = 'slot-1'
     Number(shipObj.hullMax) || INITIAL_PRICES.starterHullHp + (hullTier - 1) * INITIAL_PRICES.hullTierUpgrade.hpGainPerTier,
   );
 
-  const hydratedCrew = Array.isArray(obj.crew) && obj.crew.length > 0 ? obj.crew : fresh.crew;
+  const hydratedCrew: CrewMember[] =
+    Array.isArray(obj.crew) && obj.crew.length > 0 ? structuredClone(obj.crew) : fresh.crew;
+  for (const member of hydratedCrew) {
+    const assign = member.assignment;
+    if (assign?.kind === 'station' && assign.depth === sector.depth) {
+      const assignedNode = sector.nodes.find((n) => n.id === assign.nodeId);
+      const assignedPoi = assignedNode?.system?.pois.find((p) => p.id === assign.poiId);
+      if (!assignedPoi?.station?.claimed) {
+        member.assignment = { kind: 'ship' };
+      }
+    }
+  }
 
   const defaultPower = createDefaultPowerNetwork();
   const powerNetwork = obj.powerNetwork && typeof obj.powerNetwork === 'object'
@@ -1289,9 +1315,12 @@ export function hydrateState(raw: unknown, slotIdFallback: SaveSlotId = 'slot-1'
     dockedStation,
     passiveScanProgress: Math.max(0, Math.min(1, Number(obj.passiveScanProgress) || 0)),
     sector,
-    sectorsByDepth: obj.sectorsByDepth && typeof obj.sectorsByDepth === 'object' ? obj.sectorsByDepth : { [sector.depth]: obj.currentSector },
-    sectorHistory: Array.isArray(obj.sectorHistory) ? obj.sectorHistory.slice(0, 24) : [],
-    contracts: Array.isArray(obj.contracts) ? obj.contracts : generateFactionContracts(sector.depth, sector.seed),
+    sectorsByDepth:
+      obj.sectorsByDepth && typeof obj.sectorsByDepth === 'object'
+        ? structuredClone(obj.sectorsByDepth)
+        : { [sector.depth]: structuredClone(obj.currentSector) },
+    sectorHistory: Array.isArray(obj.sectorHistory) ? structuredClone(obj.sectorHistory.slice(0, 24)) : [],
+    contracts: Array.isArray(obj.contracts) ? structuredClone(obj.contracts) : generateFactionContracts(sector.depth, sector.seed),
     activeCardRun: null,
     ship: {
       hullTier,
@@ -1312,8 +1341,8 @@ export function hydrateState(raw: unknown, slotIdFallback: SaveSlotId = 'slot-1'
     },
     powerNetwork,
     calendar,
-    activities: Array.isArray(obj.activities) ? obj.activities : [],
-    events: Array.isArray(obj.events) ? obj.events : fresh.events,
+    activities: Array.isArray(obj.activities) ? structuredClone(obj.activities) : [],
+    events: Array.isArray(obj.events) ? structuredClone(obj.events) : fresh.events,
     pendingOfflineSummary: null,
     voidPerks: {
       warpDrive: Math.max(0, Math.floor(Number(perkObj.warpDrive) || 0)),
@@ -1322,11 +1351,11 @@ export function hydrateState(raw: unknown, slotIdFallback: SaveSlotId = 'slot-1'
       crewQuarters: Math.max(0, Math.floor(Number(perkObj.crewQuarters) || 0)),
     },
     crew: hydratedCrew,
-    recruitOffer: Array.isArray(obj.recruitOffer) ? obj.recruitOffer : fresh.recruitOffer,
-    fleet: Array.isArray(obj.fleet) ? obj.fleet : [],
-    missions: Array.isArray(obj.missions) ? obj.missions : [],
-    discoveries: Array.isArray(obj.discoveries) ? obj.discoveries.slice(0, 50) : fresh.discoveries,
-    feed: Array.isArray(obj.feed) ? obj.feed.slice(0, 35) : fresh.feed,
+    recruitOffer: Array.isArray(obj.recruitOffer) ? structuredClone(obj.recruitOffer) : fresh.recruitOffer,
+    fleet: Array.isArray(obj.fleet) ? structuredClone(obj.fleet) : [],
+    missions: Array.isArray(obj.missions) ? structuredClone(obj.missions) : [],
+    discoveries: Array.isArray(obj.discoveries) ? structuredClone(obj.discoveries.slice(0, 50)) : fresh.discoveries,
+    feed: Array.isArray(obj.feed) ? structuredClone(obj.feed.slice(0, 35)) : fresh.feed,
     sfxEnabled: obj.sfxEnabled !== false,
     vfxEnabled: obj.vfxEnabled !== false,
     musicEnabled: obj.musicEnabled !== false,

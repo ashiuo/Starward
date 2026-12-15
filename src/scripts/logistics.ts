@@ -1,6 +1,6 @@
 import { getGoodDef, GOODS_CATALOG, type GoodId } from './goods';
 import { INITIAL_PRICES } from './initialPrices';
-import { isDockedAt, isWithinApproachRange, maxCargoCapacity } from './state';
+import { isDockedAt, isHeliosAnchorStation, isWithinApproachRange, maxCargoCapacity } from './state';
 import type { FleetVessel, GameState, SectorNode, SystemPoi } from './types';
 
 export type InventoryLocationRef =
@@ -115,7 +115,9 @@ export function getLocationInventoryView(state: GameState, ref: InventoryLocatio
     if (!poi.station.reservedCargo) poi.station.reservedCargo = {};
     const dockedHere = !state.shipTravel && !state.localFlight && isDockedAt(state, node.id, poi.id);
     const claimed = Boolean(poi.station.claimed);
-    const reachableForTransfer = dockedHere && claimed;
+    const isAnchor = isHeliosAnchorStation(ref.depth, ref.nodeId, ref.poiId);
+    const canUseStorage = claimed || isAnchor;
+    const reachableForTransfer = dockedHere && canUseStorage;
     let unreachableReason: string | undefined;
     if (!reachableForTransfer) {
       if (state.shipTravel) unreachableReason = 'Flagship is in sector warp transit — dock after arrival.';
@@ -128,7 +130,7 @@ export function getLocationInventoryView(state: GameState, ref: InventoryLocatio
     return {
       key: encodeLocationKey(ref),
       label: `${poi.name} Storage`,
-      sublabel: `${node.name} · ${poi.station.specialty} Station${claimed ? '' : ' (Unclaimed)'}`,
+      sublabel: `${node.name} · ${poi.station.specialty} Station${claimed ? '' : isAnchor ? ' (League · Starter Storage)' : ' (Unclaimed)'}`,
       kind: 'station',
       ref,
       held: poi.station.warehouse,

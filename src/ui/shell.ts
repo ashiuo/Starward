@@ -88,6 +88,7 @@ import type {
   ShipBayKey,
   SimSpeed,
 } from '../scripts/types';
+import { isValidTextSize, initTextSizePreference, setTextSizePreference } from './displaySettings';
 import { renderHudBar, renderImportantBanner, renderMapEdgeControls } from './hud';
 import { MapViewportController } from './mapViewport';
 import { renderNavMenuHtml } from './navMenu';
@@ -184,6 +185,7 @@ export class StarwardShell {
 
   constructor(initialState: GameState) {
     this.state = initialState;
+    initTextSizePreference();
   }
 
   mount(root: HTMLElement): void {
@@ -893,25 +895,71 @@ export class StarwardShell {
     }
   }
 
-  private async switchSaveSlot(slotId: SaveSlotId): Promise<void> {
+  private supportsDetailDrawer(
+    popup: PopupKind,
+  ): popup is Extract<
+    Exclude<PopupKind, null>,
+    { type: 'crew' | 'fleet' | 'factions' | 'ship' | 'systemPoi' | 'cargo' }
+  > {
+    if (!popup) return false;
+    return (
+      popup.type === 'crew' ||
+      popup.type === 'fleet' ||
+      popup.type === 'factions' ||
+      popup.type === 'ship' ||
+      popup.type === 'systemPoi' ||
+      popup.type === 'cargo'
+    );
+  }
+
+  private async saveToSlot(slotId: SaveSlotId, now = Date.now()): Promise<void> {
     try {
-      await saveSlot(this.state);
-      const nextState = await loadSlot(slotId, Date.now());
+      const res = await saveSlot(this.state, now, slotId);
+      await this.refreshSlotSummaries();
+      const label = res.slotId.replace('slot-', 'Slot ');
+      this.showToast(
+        res.persistent
+          ? `Saved snapshot to ${label} (active slot unchanged: ${this.state.slotId.replace('slot-', 'Slot ')}).`
+          : `Saved snapshot to ${label} in session memory.`,
+      );
+    } catch (err) {
+      this.reportStorageError(`Could not save to ${slotId.replace('slot-', 'Slot ')}`, err, true);
+    }
+  }
+
+  private async switchSaveSlot(slotId: SaveSlotId): Promise<void> {
+    const switchNow = Date.now();
+    try {
+      await saveSlot(this.state, switchNow);
+      const nextState = await loadSlot(slotId, switchNow);
+      // Reset lastTick to switch time so offline passive-scan time-jump does not fire immediately on slot switch
+      nextState.lastTick = switchNow;
       await setActiveSlotId(slotId);
       this.state = nextState;
       this.activeSystemNodeId = null;
       this.lastMapSelection = null;
+      this.shipTab = 'power';
+      this.codexTab = 'discoveries';
+      this.heatOverlay = false;
+      this.tradeSliderQty = 1;
       this.marketSide = 'buy';
       this.selectedMarketGoodId = null;
       this.marketTradeQty = 1;
       this.marketFeedback = null;
+      this.radarAnimAt = 0;
+      this.eventFilters = { severity: 'all', category: 'all', cycle: 'all' };
+      this.stopShipAnimationLoop();
+      this.visualShipPos = null;
       this.ui.closeToMap(this.state);
       this.viewport.reset();
       fx.setVfxEnabled(this.state.vfxEnabled);
       musicSynth.configure(this.state.musicEnabled, this.state.musicTrack, this.state.musicVolume);
       await this.refreshSlotSummaries();
-      this.renderAll();
-      this.showToast(`Loaded ${slotId.replace('slot-', 'Slot ')} (${this.state.sector.name}).`);
+      this.renderAll(switchNow);
+      const knownCount = this.state.sector.nodes.filter((n) => n.revealed).length;
+      const curNode = this.state.sector.nodes.find((n) => n.id === this.state.currentNodeId) || this.state.sector.nodes[0];
+      const locLabel = knownCount <= 1 && this.state.sector.depth === 1 ? curNode?.name || 'Helios Anchor' : this.state.sector.name;
+      this.showToast(`Loaded ${slotId.replace('slot-', 'Slot ')} (${locLabel}).`);
     } catch (err) {
       await this.refreshSlotSummaries();
       this.reportStorageError(`Could not switch to ${slotId.replace('slot-', 'Slot ')}`, err, true);
@@ -1503,9 +1551,23 @@ export class StarwardShell {
         fx.playTone('click', this.state.sfxEnabled);
         const key = trigger.dataset.detail ?? '';
         const activePopup = this.ui.getActivePopup();
-        if (activePopup && 'detailId' in activePopup) {
+        if (key && this.supportsDetailDrawer(activePopup)) {
           const nextDetail = activePopup.detailId === key ? undefined : key;
           this.ui.updateActivePopup({ ...activePopup, detailId: nextDetail });
+          this.renderOverlayLayer(now);
+          if (nextDetail) {
+            const drawerEl = this.overlayLayerEl?.querySelector?.('.detail-drawer') as HTMLElement | null;
+            drawerEl?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+          }
+        }
+        return;
+      }
+
+      case 'close-detail': {
+        fx.playTone('click', this.state.sfxEnabled);
+        const activePopup = this.ui.getActivePopup();
+        if (this.supportsDetailDrawer(activePopup) && activePopup.detailId) {
+          this.ui.updateActivePopup({ ...activePopup, detailId: undefined });
           this.renderOverlayLayer(now);
         }
         return;
@@ -1722,6 +1784,30 @@ export class StarwardShell {
           this.marketFeedback = {
             nodeId,
             poiId,
+            ok: outcome.sound !== 'warn',
+            message: outcome.toast,
+            at: now,
+          };
+        }
+        this.applyOutcomes([outcome]);
+        return;
+      }
+
+      case 'transfer-to-hold': {
+        if (this.state.shipTravel) {
+          this.showToast('Cargo transfers pause during warp transit.');
+          return;
+        }
+        const fromKey = trigger.dataset.from ?? '';
+        const goodId = trigger.dataset.good as GoodId;
+        const qty = Math.max(1, Number(trigger.dataset.qty ?? 1));
+        if (goodId) this.selectedMarketGoodId = goodId;
+        const outcome = transferCargoBetweenLocationsAction(this.state, fromKey, 'ship', goodId, qty, false, now);
+        const activePopup = this.ui.getActivePopup();
+        if (activePopup?.type === 'systemPoi' && outcome.toast) {
+          this.marketFeedback = {
+            nodeId: activePopup.nodeId,
+            poiId: activePopup.poiId,
             ok: outcome.sound !== 'warn',
             message: outcome.toast,
             at: now,
@@ -2077,9 +2163,28 @@ export class StarwardShell {
         this.renderOverlayLayer(now);
         return;
 
+      case 'set-text-size': {
+        const size = trigger.dataset.size ?? '';
+        if (isValidTextSize(size)) {
+          fx.playTone('click', this.state.sfxEnabled);
+          setTextSizePreference(size);
+          this.renderAll(now);
+          this.showToast(`Text size set to ${size === 'xlarge' ? 'Extra Large' : size.charAt(0).toUpperCase() + size.slice(1)}.`);
+        }
+        return;
+      }
+
       case 'save-now':
         void this.persistState(now, true);
         return;
+
+      case 'save-to-slot': {
+        const slot = trigger.dataset.slot as SaveSlotId;
+        if (slot === 'slot-1' || slot === 'slot-2' || slot === 'slot-3') {
+          void this.saveToSlot(slot, now);
+        }
+        return;
+      }
 
       case 'switch-slot': {
         const slot = trigger.dataset.slot as SaveSlotId;
