@@ -82,6 +82,8 @@ test('GitHub Actions Android APK workflow matches build, SDK, and artifact requi
   assert.match(workflow, /node-version:\s*'24'/);
   assert.match(workflow, /java-version:\s*'21'/);
   assert.match(workflow, /android-actions\/setup-android@v3/);
+  assert.match(workflow, /packages:\s*platform-tools\s*\r?\n/);
+  assert.doesNotMatch(workflow, /packages:[^\n]*(?:^|[\s'"])tools(?:[\s'"]|$)/);
   assert.match(workflow, /platforms;android-36/);
   assert.match(workflow, /build-tools;36\.0\.0/);
   assert.match(workflow, /run:\s*npm ci/);
