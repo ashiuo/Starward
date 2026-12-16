@@ -1,0 +1,83 @@
+remarks so far for v8
+
+BRIDGE
+stardust should start really slow, like 0.1 per second. Correct or balance price for buying reactor levels so it isn't to straining but the more ou buy, the more you must spend stardust. we should use a capping system for early starters too. so they dont overdo it and it encourages jumping after the cap has been reached. of course, they could ignore the cap and simply go do other activities too.
+
+crew recruitment should be reworked. later, we will make a list of available crew names, initial perks and unlockable perks as well. but i think the wait we recruit them should be reworked. i dont know how yet. overcharge looks great. we should definitely balance the number and add a 1h limit before reuse instead of the current one. and the more things we unlock, the more progress we make in missions, the more it charges, like a piggy bank. slow but rewarding.
+
+reactor modules should be reworked as wellbalanced and affecting more parts adding more bonuses. we'll work on that later on.
+
+the status paart on the bottom page showing crew missions should reflect all structures available and not overflow in the page (it isn't now) i see colonies but colony is not unlocked yet, should be able to show hubs, mining stations etc. we'll work on the interface later too.
+
+SYSTEM MAP
+i need a better system map. this one looks cool and all but when i press scan, it should generate new signatures, showing me routes to other sectors is good, but i need some better visuals, especially when i select one. work it out please.
+
+when pressed scan, there should be a 6h timer that allow the systems to properly recharge before it can scan again, so players dont spam it. meanwhile you can explore whaterver structure appeared. might be a sector related work, an asteroid belt nearby, a distress signal, a planet with a deposit, mix and match so there is always something. it must be relevant to the structure as well. when selected, the set destination should allow us to send crew there, like an expedition or mission in their respective frame. we are removing those from the crew tab and putting them in SYSTEM MAP INSTEAD.
+
+UNDER SYSTEM MAP - MISSION : We can select a mission type and send the crew to it. investigate a signal, distress call clean the ships engines, go outside for a space walk, repair a module etc. this types. they can run for up to 1h starting with 1mn, 5mn,10mn,20mn,30mn,1h. i dont know what reward they should give beside a balanced amount of stardust and ressources of course. allowing progression. (maybe a system of inventory can be thought of later)
+
+UNDER SYSTEM MAP - EXPEDITION : unlocked after the 5th jump, will appear after the 5th jump and allow to select up to 10 crew members in order to go on longer runs we setup earlier. for the new crew system. the results are of course calculated after we click result button when done.The rest you can deal with it how you see fit.
+
+
+
+CREW : crew tab will list the crew we recruited. i want them to feel like the pets in itrtg but more accessible for recruitment, without it bein too easy. whenever we recruit one, they should be listed on the crew tab. clicking on their cards should show perks, information, a back story etc, with what they provide along with their stats. of course, after jumping most will be reset except what we talked about. keep that in mind.an image would be great for characters, with diversity but dont push it.
+
+possibillity to upgrade their rank or abilities should be availble there as well. we manage the crew here, including firing, upgading or making them ascend. think of ways to make this work and fit our game. 
+
+PLANETS tab becomes ASSETS, we find planets there but also station, mining hubs, owned asteroids that we can claim for dark matter generation. an asteroid could have a lifetime before they are fully mined so if i discovered an asteroid with dark matter, mining them could slowly provide dark matter : 0.01 per minutes for example and that persist until the timer for the asteroid runs out. or the quantity of Dark matter in the asteroid could be calculateed after we randomly discover it, then a darkmaterr per second is calculated for the total and starts adding to our dark matter owned and it slowly depletes.
+
+we can use a filter later since we might have huge number of those later on. i think you got it right. go ahead and implement that to according to game, well balanced and all.
+
+i see you locked progression on different tabs, it's great but for now we wont add ancients in our requirements. the do this and / or do that works and gives players a choice, but we can't have them wait indefinitely to unlock ancients. let's keep ancients for late games for added super perks. we will work on the prerequisites later on. 
+
+ANCIENTS will be accessed later in the game and will unlock through the story of course. 
+
+
+JUMP - it is a little crowded and some writing are still not showing properly because of too blod background, you should check and lighten the text in white and add appropriate effect where needed for accents because it does that in other tabs as well. .
+
+i see you added a way to track dark matter generation, great. dark matter should be treated as GOD POWER, we get it by fighting ancients, by mining asteroids during expeditions, or exceptionnaly after a mission where a small amount usually up to 10 can be granted if crew has that perks or if an extra event shows up. for the upgrades so far
+
+dark matter station : should be better described. what does it do. it adds 0.1% more dark matter generated by all station, for example, keep it low, must give up to 10% max after upgrading progressively by 10.1% each time with Dark Matter cost just like we purchase upgrades using God power in itrtg.
+
+mining hub : same as above for whatever currency you will attach to this. not dark matter related btw.
+
+void shop : lifetime dark matter is calculated there yes but also, gives 0.001% earning on stardust. the "after spending it it quite confusing)
+
+crew quarters to hire more crew, yes. maximum crew should be set initially to 10 then we buy more slots for dark matter +2 crew slots per buy. maximum overwall crew for the game (after buying unlock) should be 100. 
+
+auto reactor looked cool but it's a little overuncumbering for now. what should we do about it.
+
+dungeon assignment : is now expedition unlocker. appropriate description needed
+
+expedition bays, how many expedition we can send after we have bunch of crews remaining. they use pods or specialized ships yeah ??
+
+squad berth : not really useful if we are reworking expedition. 
+
+colony license : for planets maybe or for the story later on ... keep it - but it does nothing for now, number of planets is now unlimited, in theory.
+
+fleet command : yes please
+
+auto dispatch : i have a commanding officer now :) he is the manager for operations and crews are doing great.
+
+long comm range : didn't really get that : +4hours of offline earning ?
+
+ascencion protocol : maybe to unlock or evolve eligible crew members when we finally settle on what the new crew system ?
+
+fleet ascension should be rank all in new crew tab. should be working accordingly.
+
+wider signal - should we rework the distress signal ?
+
+dark matter exchange, i dont know yet stardust looks cool btw.
+
+notes : card database should be moved to its own tab and better presented like real cards highlighted in color according to their rarity + a filtering button to show per rarity etc. i dont know. you'll get it.
+
+should i make stardust become like divinity in itrtg and make clones become  workers ? with the same mechanics as clones ?? tell me if it would fit or how we could implement it in game.
+
+save feature should go to a new tab SETTINGS, we can keep the seed like save version like in starward v2 for now. dont wanna touch that yet.also it is where i should find the reset all progress.
+
+i see some alerts on the bottom of the JUMP tab that says ling range scan refreshed. six signature remain in cahrt. i did click it earlier. why are notifitications showing up on the bottom ?? 
+
+
+the LOG tab remain unchanged.
+
+what else should I add ?
