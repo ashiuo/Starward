@@ -1,166 +1,154 @@
-# STARWARD — APPLY AND VERIFY ANDROID HARDENING PATCH
+# STARWARD — FINAL REPOSITORY CLEANUP AND ANDROID HARDENING COMPLETION
 
 Repository: `ashiuo/Starward`  
-Target branch: `main`  
-Patch file: `starward-hardening.patch` (repository root)
+Branch: `main`  
+Authoritative source: GitHub `main`
 
-## OBJECTIVE
+This is an execution task. Do not merely inspect, describe, or propose changes. Perform the requested changes, verify them, commit them, and push them to GitHub.
 
-Apply the exact Android hardening and cleanup patch prepared by Claude.
+Do not stop after writing a report.
 
-This is a controlled maintenance task. It is NOT a gameplay development task, architecture rewrite, or opportunity to redesign existing systems.
+## 1. Synchronize first
 
-GitHub `main` is the authoritative source of truth.
+- Pull the latest `origin/main`.
+- Confirm the current branch is `main`.
+- Inspect the working tree.
+- Preserve all existing gameplay and Android hardening changes.
+- Do not overwrite unrelated user work.
 
-## PHASE 1 — SYNCHRONIZE AND INSPECT
+## 2. Clean the Docs directory
 
-Before modifying anything:
+The repository currently uses `Docs/` with a capital D.
 
-1. Synchronize your workspace with the latest `origin/main`.
-2. Verify the current branch and commit SHA.
-3. Confirm that `starward-hardening.patch` exists in the repository root.
-4. Read the patch completely.
-5. Inspect the current Git working tree.
-6. Identify the patch's expected base revision.
-7. Compare that revision with the current repository history.
+I want the following final structure:
 
-Do not overwrite uncommitted user work.
+`Docs/`
+- `latest_prompt.md`
+- `latest_answer.md`
+- `OLD/` — every other existing document and subdirectory previously inside `Docs/`.
 
-If the patch is incompatible with the current source, STOP and report the exact conflict. Do not force-apply it or silently modify its contents.
+### Required actions
 
-## PHASE 2 — VALIDATE THE PATCH
+1. Create `Docs/OLD/` if it does not exist.
+2. Move every other file and directory currently inside `Docs/` into `Docs/OLD/`.
+3. Preserve original filenames and relative directory structure wherever possible.
+4. Do not overwrite files if a name collision exists. Resolve collisions safely while preserving both files.
+5. Keep exactly these two files directly inside `Docs/`:
+   - `latest_prompt.md`
+   - `latest_answer.md`
+6. Update any active references to documents that have moved, where necessary.
+7. Do not delete historical documentation. Archive it.
 
-Run:
+Do not rename `Docs/` to `docs/`.
 
-`git apply --check starward-hardening.patch`
+## 3. Remove the applied patch
 
-Only proceed if the patch applies cleanly.
+The patch has already been applied.
 
-Apply the patch using:
+- Delete `starward-hardening.patch` from the repository root.
+- Confirm it is no longer tracked or present in the final repository.
+- Do not revert its implementation.
 
-`git apply starward-hardening.patch`
+## 4. Remove generated Android assets from Git tracking
 
-Do not rewrite Claude's implementation or substitute your own implementation.
+The generated Capacitor assets are still tracked despite being listed in `android/.gitignore`.
 
-Inspect every changed file and report any unexpected changes.
+Correct this properly.
 
-## PHASE 3 — VERIFY THE IMPLEMENTATION
+Specifically:
 
-### A. Android background lifecycle
+- Remove generated web assets from Git's index using `git rm --cached` where appropriate.
+- Preserve the actual generated files in the working environment if required for the build.
+- Ensure `android/.gitignore` continues to exclude:
+  - `android/app/src/main/assets/public/`
+  - `android/app/src/main/assets/capacitor.config.json`
+  - Other generated Capacitor configuration files.
+- Do not remove Android source code, manifests, Gradle configuration, resources, or application assets that are not generated.
+- Confirm that `npx cap sync android` regenerates the necessary files successfully.
+- Confirm that a subsequent `git status` does not show regenerated web assets as untracked files.
 
-Verify that:
+The Android build workflow must always execute Capacitor synchronization before Gradle compilation.
 
-- The application detects when it enters the background.
-- An immediate save is triggered when the document becomes hidden.
-- Music playback is suspended.
-- Background animation is paused.
-- Music and animation resume appropriately when the application becomes visible again.
-- Repeated background/foreground transitions do not create duplicate audio contexts, animation loops, or event listeners.
-- Existing save behavior remains compatible.
+## 5. Verify Android hardening
 
-Check both the browser visibility lifecycle and the Android/Capacitor lifecycle integration where applicable.
+Preserve and verify the implementation already introduced by `starward-hardening.patch`.
 
-### B. Production bundle cleanup
+Confirm:
 
-Verify that:
+- Backgrounding the app triggers an immediate save.
+- Music playback is suspended while the app is in the background.
+- Music resumes appropriately when the app becomes active again.
+- Background animation pauses and resumes without duplicate animation loops.
+- No duplicate event listeners or audio contexts are created.
+- The shared HTML escaping utility is used by all intended call sites.
+- Historical builds and AI Studio handover notes are outside the production `public/` bundle.
+- The removed FileProvider has no remaining active references.
 
-- Historical builds and AI prompt notes are moved into `archive/`.
-- Archived content is not included in the production application bundle.
-- Actual gameplay assets and source files remain intact.
-- No required runtime resource was accidentally moved or removed.
+Do not redesign these implementations unless a concrete regression is discovered.
 
-Compare production bundle sizes before and after if the previous build output is available.
+## 6. Preserve gameplay and saves
 
-### C. Android generated files
+This is repository maintenance, not gameplay development.
 
-Verify that:
+Absolutely do not:
 
-- Generated Capacitor web assets are not unnecessarily tracked in Git.
-- `.gitignore` correctly excludes generated files.
-- The Android workflow runs `npx cap sync android` before Gradle compilation.
-- The Android project can be regenerated from the committed source.
-- No required Android configuration was accidentally removed.
+- Modify procedural universe generation.
+- Change system discovery or exploration.
+- Modify save schemas or IndexedDB versions.
+- Reset, migrate destructively, or delete save slots.
+- Modify economy, navigation, crew, cargo, missions, stations, or markets.
+- Change landscape orientation.
+- Change application ID or Android package identity.
+- Change Android signing configuration.
+- Introduce new gameplay features.
 
-### D. Android FileProvider
+The bug where new systems appear after saving and reloading remains unresolved. Do not attempt to fix it in this task.
 
-Search the entire repository for references to the removed FileProvider.
+## 7. Run actual verification
 
-Check Android manifests, native source, plugins, application code, and workflows.
-
-If any active functionality depends on it, STOP and report the dependency rather than removing functionality.
-
-Save export/import is planned for a future task, so do not introduce an alternative file-sharing implementation now.
-
-### E. Shared HTML escaping utility
-
-Verify that the consolidated `escapeHtml()` implementation preserves the behavior of the previous implementations.
-
-Check all call sites and ensure no unsafe HTML insertion was introduced.
-
-## PHASE 4 — REGRESSION TESTS
-
-Run the complete verification sequence:
+Execute:
 
 1. `npm ci`
-2. All automated tests.
-3. TypeScript type checking.
-4. Production Vite build.
-5. `npx cap sync android`.
-6. Android debug APK build using the repository's existing workflow configuration.
+2. `npm test`
+3. `npm run lint`
+4. `npm run build`
+5. `npx cap sync android`
+6. `git status`
+7. Verify the final contents of `Docs/`.
+8. Verify the patch file is gone.
+9. Verify generated Android assets are no longer tracked.
+10. Build the Android debug APK through the existing GitHub Actions workflow.
 
-Do not claim a test passed unless you actually ran it and observed its successful result.
+Do not report success for commands that were not executed.
 
-Check that the APK is generated successfully.
+## 8. Commit and push
 
-Do not change application versioning, package identity, signing configuration, or gameplay logic unless the patch specifically requires it.
+After all checks succeed:
 
-## PHASE 5 — SAVE AND GAMEPLAY PROTECTION
+- Review the complete Git diff.
+- Confirm no gameplay or save-system changes slipped in.
+- Commit all intended changes to `main` with:
 
-This patch must not:
+`chore: finalize repository and Android cleanup`
 
-- Change the game universe generation algorithm.
-- Change system or sector discovery.
-- Modify save schemas or IndexedDB database versions.
-- Change procedural generation seeds.
-- Modify game economy, missions, navigation, crew, cargo, markets, or exploration.
-- Delete or reset existing save slots.
-- Introduce new starting resources or Credits.
-- Change the landscape orientation.
+- Push to GitHub.
 
-The existing bug where new systems appear after saving and reloading is still OPEN. Do not attempt an unrelated fix during this task.
+If a check fails, investigate and fix the concrete issue. Do not silently skip it or claim completion.
 
-## PHASE 6 — COMMIT AND PUSH
+## 9. Final report
 
-If all patch application and verification steps succeed:
+Report:
 
-1. Review the final Git diff.
-2. Confirm that no unrelated files or gameplay changes are included.
-3. Remove the uploaded patch file from the committed application repository after successful application, unless there is a specific reason to retain it.
-4. Commit the implementation to `main` with:
-
-`Android hardening and cleanup`
-
-5. Push the commit to GitHub.
-
-Do not commit if any critical verification fails.
-
-## FINAL REPORT
-
-Provide:
-
-- Previous and new commit SHA.
-- Complete list of changed files.
-- Confirmation that the patch was applied without modification.
-- Test results, including actual counts.
+- New commit SHA.
+- Exact final `Docs/` directory structure.
+- Confirmation that the patch file is gone.
+- Confirmation that generated Android assets are no longer tracked.
+- Android hardening verification results.
+- Actual test count and results.
 - TypeScript check result.
 - Production build result.
 - Capacitor synchronization result.
-- Android APK build result.
-- FileProvider dependency check.
-- Any unresolved warnings or issues.
+- Android APK workflow result and artifact link.
+- Any remaining blockers.
 
-Clearly distinguish verified results from checks that could not be performed.
-
-Do not start save export/import development or any other new feature.
-
-**The objective is to safely integrate Claude's patch and establish a verified Android build baseline.**
+**Completion means the changes are committed and pushed to GitHub, not merely applied in the AI Studio workspace.**
