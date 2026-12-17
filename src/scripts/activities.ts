@@ -1,4 +1,4 @@
-import { STARWARD_CYCLE_MS, STARWARD_HOUR_MS, formatStarwardClock } from './calendar';
+import { STARWARD_HOUR_MS, formatStarwardClock } from './calendar';
 import { emitEvent } from './events';
 import type { GoodId } from './goods';
 import { getGoodDef } from './goods';

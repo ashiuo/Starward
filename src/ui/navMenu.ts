@@ -1,3 +1,4 @@
+import { escapeHtml } from './html';
 import { activeProbeCount } from '../scripts/engine';
 import { getUnacknowledgedCriticalEvents, getUnacknowledgedImportantEvents } from '../scripts/events';
 import { evaluatePowerNetwork } from '../scripts/power';
@@ -16,10 +17,6 @@ import {
   usedCargoWeight,
 } from '../scripts/state';
 import type { GameState } from '../scripts/types';
-
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] || ch));
-}
 
 export function renderNavMenuHtml(state: GameState, activeSystemNodeId: number | null): string {
   const powerSnap = evaluatePowerNetwork(state);

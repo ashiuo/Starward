@@ -1,3 +1,4 @@
+import { escapeHtml } from './html';
 import { formatStarwardClock } from '../scripts/calendar';
 import { getUnacknowledgedCriticalEvents, getUnacknowledgedImportantEvents } from '../scripts/events';
 import { evaluatePowerNetwork, isModulePowered } from '../scripts/power';
@@ -13,10 +14,6 @@ import {
 import type { GameState, SimSpeed } from '../scripts/types';
 import { areAllSectorTargetsMapped, areAllSystemPoisSwept, isShipStationedAt } from './panels';
 import type { PrimaryInterfaceState } from './uiState';
-
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] || ch));
-}
 
 export function renderHudBar(
   state: GameState,

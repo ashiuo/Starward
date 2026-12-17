@@ -1,4 +1,5 @@
-import { ACTIVITY_RECIPES, evaluateRecipeEligibility, getOutpostCapabilities } from '../scripts/activities';
+import { escapeHtml } from './html';
+import { ACTIVITY_RECIPES, getOutpostCapabilities } from '../scripts/activities';
 import { getShipSkillPools } from '../scripts/cards';
 import {
   FACTIONS_CATALOG,
@@ -6,7 +7,6 @@ import {
   getTradeFeeRate,
   quoteTrade,
   getPoiFaction,
-  getTotalHoardedQty,
   isMarketCornered,
 } from '../scripts/economy';
 import { activeProbeCount, isCrewBusy, isNodeBusy, isPoiBusy } from '../scripts/engine';
@@ -73,7 +73,6 @@ import type {
 import { type MarketAccessEvaluation } from '../scripts/state';
 import { getStoredTextSize, TEXT_SIZE_OPTIONS } from './displaySettings';
 import {
-  areAllSectorTargetsMapped,
   arrowBtn,
   getRemoteActionReason,
   getUnreservedGoodQty,
@@ -92,10 +91,6 @@ import {
   wrapWithDrawer,
   type EventFilterState,
 } from './panels';
-
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] || ch));
-}
 
 export interface MarketUiFeedback {
   nodeId: number;

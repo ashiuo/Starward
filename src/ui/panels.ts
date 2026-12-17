@@ -1,3 +1,4 @@
+import { escapeHtml } from './html';
 import { getStationCapabilities, ACTIVITY_RECIPES, CAPABILITY_LABELS, evaluateRecipeEligibility, getOutpostCapabilities, type ActivityRecipe } from '../scripts/activities';
 import {
   CYCLES_PER_PERIOD,
@@ -17,7 +18,6 @@ import {
 import { getGoodDef, goodIconSvg, GOODS_LIST, type GoodId } from '../scripts/goods';
 import { INITIAL_PRICES } from '../scripts/initialPrices';
 import {
-  decodeLocationKey,
   getAvailableQtyAtLocation,
   getLocationInventoryView,
   getReservedQtyAtLocation,
@@ -64,10 +64,6 @@ import type {
   StationSpecialty,
   SystemPoi,
 } from '../scripts/types';
-
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] || ch));
-}
 
 export interface EventFilterState {
   severity: EventSeverity | 'all';

@@ -254,6 +254,22 @@ class SpaceMusicSynth {
     }
   }
 
+  /** Silence audio while the app is in the background. */
+  suspend(): void {
+    this.stopLoop();
+    void this.ctx?.suspend().catch(() => undefined);
+  }
+
+  resume(): void {
+    if (!this.started || !this.ctx) return;
+    void this.ctx
+      .resume()
+      .then(() => {
+        if (this.enabled && !this.timerId) this.startLoop();
+      })
+      .catch(() => undefined);
+  }
+
   private scheduleVoice(
     freq: number,
     startTime: number,

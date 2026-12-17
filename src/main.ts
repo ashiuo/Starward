@@ -2,6 +2,7 @@ import './ui/styles.css';
 import { advanceSimulation, applyOfflineProgress } from './scripts/engine';
 import { getUnacknowledgedCriticalEvents } from './scripts/events';
 import { fx } from './scripts/fx';
+import { musicSynth } from './scripts/music';
 import { initAndLoadActiveState } from './scripts/storage';
 import { initTextSizePreference } from './ui/displaySettings';
 import { OrientationController } from './ui/orientation';
@@ -125,6 +126,19 @@ async function bootstrap(): Promise<void> {
 
     window.addEventListener('pagehide', () => {
       void shell.persistState();
+    });
+
+    // Android may kill a backgrounded app without firing pagehide: save as soon
+    // as it is hidden, and stop audio and animation to spare the battery.
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        void shell.persistState();
+        musicSynth.suspend();
+        fx.pause();
+      } else {
+        musicSynth.resume();
+        fx.startLoop();
+      }
     });
   }
 }

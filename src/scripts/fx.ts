@@ -67,6 +67,17 @@ class EffectsEngine {
       hue: Math.random() > 0.72 ? 174 : 214,
     }));
 
+    this.startLoop();
+  }
+
+  pause(): void {
+    if (this.rafId) window.cancelAnimationFrame(this.rafId);
+    this.rafId = 0;
+  }
+
+  startLoop(): void {
+    if (this.rafId || !this.spaceCanvas) return;
+    this.lastFrameAt = 0;
     const loop = (now: number) => {
       this.rafId = window.requestAnimationFrame(loop);
       if (now - this.lastFrameAt < FRAME_MS) return;

@@ -1,3 +1,4 @@
+import { escapeHtml } from './html';
 import { getNodeEconomyHeat } from '../scripts/economy';
 import { INITIAL_PRICES } from '../scripts/initialPrices';
 import { calculateDistanceLy } from '../scripts/procedural';
@@ -18,10 +19,6 @@ import {
   validateSystemCoordinates,
 } from '../scripts/state';
 import type { ContextSelection, FleetVessel, GameState, SectorNode, SystemPoi } from '../scripts/types';
-
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] || ch));
-}
 
 function shipSpriteSvg(kind: 'crew' | 'probe' | 'fleet', fleetColor = '#64f4df'): string {
   if (kind === 'probe') {
