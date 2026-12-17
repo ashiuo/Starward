@@ -1607,7 +1607,7 @@ export function renderPrototypeNotePopupHtml(backLabel?: string | null): { html:
           • <b>Crew Roster &amp; Fleet Ships:</b> Kept active &amp; scoped cleanly (Task 002) while blueprint states Station/Outpost crew should eventually focus on logistics automation &amp; specialized output.<br/>
           • <b>Dark Matter &amp; Incremental Bays:</b> Void Perks and legacy Ship Bay upgrades remain intact alongside new physical-material timed facility activities.<br/>
           • <b>Logistics Automation:</b> Automated shuttle drones/vehicles are surfaced as a Concept Preview and not yet simulated.<br/>
-          • See <code>Docs/PROTOTYPE_ASSUMPTIONS.md</code> for complete provisional values and open product questions.
+          • See <code>Docs/OLD/PROTOTYPE_ASSUMPTIONS.md</code> for complete provisional values and open product questions.
         </div>
       </div>
     `,

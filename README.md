@@ -24,7 +24,7 @@ npm run dev      # http://localhost:3000
 - `src/scripts/` — game logic: engine, economy, procedural generation, saves
 - `src/ui/` — rendering: shell, HUD, star map, popups, styles
 - `tests/` — Node test runner tests
-- `Docs/` — vision and systems blueprint
+- `Docs/` — `latest_prompt.md`, `latest_answer.md`, and archived docs in `Docs/OLD/`
 - `android/` — Capacitor 8 native Android project (`com.ashiuo.starward`)
 - `archive/` — older single-file builds and AI Studio notes (not shipped)
 
