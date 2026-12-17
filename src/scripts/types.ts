@@ -110,10 +110,199 @@ export type EventSeverity = 'critical' | 'important' | 'routine';
 
 export type EventCategory = 'ship' | 'power' | 'exploration' | 'economy' | 'research' | 'construction' | 'crew';
 
+export type EconomicEntityKind = 'player' | 'faction' | 'neutral_npc' | 'unclaimed';
+
+export interface EconomicEntityRef {
+  kind: EconomicEntityKind;
+  id: string;
+  label?: string;
+}
+
+export type FacilityType =
+  | 'mine'
+  | 'water_extractor'
+  | 'atmospheric_harvester'
+  | 'refinery'
+  | 'alloy_foundry'
+  | 'chemical_plant'
+  | 'electronics_factory'
+  | 'component_manufacturer'
+  | 'farm'
+  | 'pharmaceutical_facility'
+  | 'research_facility'
+  | 'storage_facility';
+
+export type DepositSurveyState = 'unscanned' | 'sensor_detected' | 'surveyed' | 'depleted';
+
+export interface NaturalDeposit {
+  id: string;
+  poiId: string;
+  resourceId: GoodId;
+  initialQuantity: number;
+  remainingQuantity: number;
+  quality: number;
+  difficulty: number;
+  baseRatePerCycle: number;
+  surveyState: DepositSurveyState;
+  depleted: boolean;
+  suitableFacilityTypes: FacilityType[];
+  requiredCapabilities: FacilityCapability[];
+}
+
+export interface DepositDelta {
+  remainingQuantity: number;
+  surveyState: DepositSurveyState;
+  depleted: boolean;
+}
+
+export type FacilityOperationalState =
+  | 'active'
+  | 'idle'
+  | 'underpowered'
+  | 'paused'
+  | 'stalled_input'
+  | 'stalled_output_full'
+  | 'stalled_deposit'
+  | 'damaged';
+
+export type ProductionJobStatus =
+  | 'running'
+  | 'stalled_input'
+  | 'stalled_power'
+  | 'stalled_output_full'
+  | 'stalled_deposit'
+  | 'paused'
+  | 'completed';
+
+export interface ProductionRecipe {
+  id: string;
+  title: string;
+  facilityType: FacilityType;
+  requiredCapabilities: FacilityCapability[];
+  inputs: Partial<Record<GoodId, number>>;
+  outputs: Partial<Record<GoodId, number>>;
+  usesDepositResource?: GoodId;
+  depositUnitsPerCycle?: number;
+  dataOutput?: number;
+  creditsFee?: number;
+  durationSimMs: number;
+  energyDemandMw: number;
+  isResearchAnalysis?: boolean;
+  description: string;
+}
+
+export interface ProductionJob {
+  id: string;
+  recipeId: string;
+  facilityId: string;
+  status: ProductionJobStatus;
+  progressSimMs: number;
+  durationSimMs: number;
+  lastUpdatedSimMs: number;
+  inputsConsumedAtStart: boolean;
+  depositDrawnAtStart: boolean;
+  outputCommitted: boolean;
+  cyclesCompleted: number;
+  blockerReason?: string;
+}
+
+export interface FacilityInstance {
+  id: string;
+  facilityType: FacilityType;
+  label: string;
+  locationPoiId: string;
+  level: number;
+  enabled: boolean;
+  operationalState: FacilityOperationalState;
+  owner: EconomicEntityRef;
+  operator: EconomicEntityRef;
+  providedCapabilities: FacilityCapability[];
+  requiredCapabilities: FacilityCapability[];
+  energyDemandMw: number;
+  energyAllocatedMw: number;
+  powerRatio: number;
+  assignedCrewId: string | null;
+  targetDepositId?: string | null;
+  activeRecipeId: string | null;
+  inputBuffer: Partial<Record<GoodId, number>>;
+  outputBuffer: Partial<Record<GoodId, number>>;
+  inputCapacityUnits: number;
+  outputCapacityUnits: number;
+  activeJob: ProductionJob | null;
+}
+
+export interface FacilityDelta {
+  facilityType?: FacilityType;
+  level?: number;
+  enabled?: boolean;
+  operationalState?: FacilityOperationalState;
+  owner?: EconomicEntityRef;
+  operator?: EconomicEntityRef;
+  assignedCrewId?: string | null;
+  targetDepositId?: string | null;
+  activeRecipeId?: string | null;
+  inputBuffer?: Partial<Record<GoodId, number>>;
+  outputBuffer?: Partial<Record<GoodId, number>>;
+  activeJob?: ProductionJob | null;
+}
+
+export interface LocationOwnership {
+  owner: EconomicEntityRef;
+  operator?: EconomicEntityRef;
+  claimable: boolean;
+}
+
+export type StorageRights = 'none' | 'leased_storage' | 'owned' | 'withdraw_only';
+
+export interface LocationAccessPolicy {
+  dockingAllowed: boolean;
+  tradeAllowed: boolean;
+  storageRights: StorageRights;
+  facilityControlAllowed: boolean;
+  serviceFeeMult: number;
+  reason?: string;
+}
+
+export interface LocationPowerState {
+  supplyMw: number;
+  demandMw: number;
+  allocatedMw: number;
+  powerRatio: number;
+  reserveMwSec: number;
+  reserveMaxMwSec: number;
+  deficitMw: number;
+  operational: boolean;
+}
+
+export type ResearchReportDiscoveryKind =
+  | 'system_chart'
+  | 'surface_survey'
+  | 'probe_recon'
+  | 'deep_anomaly'
+  | 'facility_analysis';
+
+export interface ResearchReportRecord {
+  id: string;
+  title: string;
+  discoveryKind: ResearchReportDiscoveryKind;
+  sectorDepth: number;
+  nodeId: number;
+  poiId?: string;
+  subjectName: string;
+  rarityScore: number;
+  creditValue: number;
+  createdAtSimMs: number;
+  soldToEntityId: string | null;
+  soldToLabel?: string;
+  soldAtSimMs?: number;
+  soldValueCr?: number;
+}
+
 export interface MarketState {
   produces: GoodId[];
   consumes: GoodId[];
   stock: Partial<Record<GoodId, number>>;
+  maxStockUnits?: number;
   creditReserve?: number;
   maxCreditReserve?: number;
   lastTickAt: number;
@@ -130,6 +319,8 @@ export interface StationMeta {
   reservedCargo?: Partial<Record<GoodId, number>>;
   storageCapacity?: number;
   capabilities?: FacilityCapability[];
+  ownership?: LocationOwnership;
+  accessPolicy?: LocationAccessPolicy;
   market: MarketState;
 }
 
@@ -145,6 +336,8 @@ export interface PlanetHubMeta {
   outpostReserved?: Partial<Record<GoodId, number>>;
   outpostCargoModules?: number;
   outpostCapabilities?: FacilityCapability[];
+  ownership?: LocationOwnership;
+  accessPolicy?: LocationAccessPolicy;
   market: MarketState;
 }
 
@@ -178,6 +371,11 @@ export interface SystemPoi {
   encounter?: SectorAnomaly | null;
   station?: StationMeta;
   hub?: PlanetHubMeta;
+  deposits?: NaturalDeposit[];
+  facilities?: FacilityInstance[];
+  ownership?: LocationOwnership;
+  accessPolicy?: LocationAccessPolicy;
+  locationPower?: LocationPowerState;
   beltSpanDeg?: number;
 }
 
@@ -234,6 +432,7 @@ export interface StarSector {
   nebulaTint: string;
   width?: number;
   height?: number;
+  lastSimulatedSimMs?: number;
   nodes: SectorNode[];
   edges: SectorEdge[];
   neighborMarkers?: NeighborSectorMarker[];
@@ -263,6 +462,11 @@ export interface PoiDelta {
   outpostStorage?: Partial<Record<GoodId, number>>;
   outpostReserved?: Partial<Record<GoodId, number>>;
   outpostCargoModules?: number;
+  depositDeltas?: Record<string, DepositDelta>;
+  facilityDeltas?: Record<string, FacilityDelta>;
+  ownership?: LocationOwnership;
+  accessPolicy?: LocationAccessPolicy;
+  locationPower?: LocationPowerState;
 }
 
 export interface NodeDelta {
@@ -281,6 +485,7 @@ export interface SectorDelta {
   depth: number;
   seed: number;
   marketDiscoveryModel?: number;
+  lastSimulatedSimMs?: number;
   nodeDeltas: Record<number, NodeDelta>;
   discoveredNeighborIds?: string[];
 }
@@ -616,6 +821,7 @@ export interface CompactSavePayload {
   fleet: FleetVessel[];
   missions: ActiveMission[];
   discoveries: DiscoveryEntry[];
+  researchReports?: ResearchReportRecord[];
   feed: Array<{ time: number; text: string }>;
   sfxEnabled: boolean;
   vfxEnabled: boolean;
@@ -684,6 +890,7 @@ export interface GameState {
   fleet: FleetVessel[];
   missions: ActiveMission[];
   discoveries: DiscoveryEntry[];
+  researchReports: ResearchReportRecord[];
   feed: Array<{ time: number; text: string }>;
   sfxEnabled: boolean;
   vfxEnabled: boolean;

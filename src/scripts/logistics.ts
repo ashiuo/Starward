@@ -1,12 +1,15 @@
-import { getGoodDef, GOODS_CATALOG, type GoodId } from './goods';
+import { getGoodDef, GOODS_CATALOG, isNonCargoResourceId, isValidPhysicalGoodId, type GoodId } from './goods';
+import { getBufferUsedUnits, getProductionRecipe, getRecipesForFacilityType } from './industry';
 import { INITIAL_PRICES } from './initialPrices';
 import { isDockedAt, isHeliosAnchorStation, isWithinApproachRange, maxCargoCapacity } from './state';
-import type { FleetVessel, GameState, SectorNode, SystemPoi } from './types';
+import type { FacilityInstance, FleetVessel, GameState, SectorNode, StorageRights, SystemPoi } from './types';
 
 export type InventoryLocationRef =
   | { kind: 'ship' }
   | { kind: 'station'; depth: number; nodeId: number; poiId: string }
   | { kind: 'outpost'; depth: number; nodeId: number; poiId: string }
+  | { kind: 'facility_in'; depth: number; nodeId: number; poiId: string; facilityId: string }
+  | { kind: 'facility_out'; depth: number; nodeId: number; poiId: string; facilityId: string }
   | { kind: 'fleet'; fleetId: string };
 
 export interface LocationInventoryView {
@@ -19,6 +22,9 @@ export interface LocationInventoryView {
   reserved: Partial<Record<GoodId, number>>;
   usedCapacity: number;
   maxCapacity: number;
+  storageRights?: StorageRights;
+  canDeposit: boolean;
+  canWithdraw: boolean;
   reachableForTransfer: boolean;
   unreachableReason?: string;
 }
@@ -31,6 +37,10 @@ export function encodeLocationKey(ref: InventoryLocationRef): string {
       return `station:${ref.depth}:${ref.nodeId}:${ref.poiId}`;
     case 'outpost':
       return `outpost:${ref.depth}:${ref.nodeId}:${ref.poiId}`;
+    case 'facility_in':
+      return `facin:${ref.depth}:${ref.nodeId}:${ref.poiId}:${ref.facilityId}`;
+    case 'facility_out':
+      return `facout:${ref.depth}:${ref.nodeId}:${ref.poiId}:${ref.facilityId}`;
     case 'fleet':
       return `fleet:${ref.fleetId}`;
   }
@@ -44,6 +54,24 @@ export function decodeLocationKey(key: string): InventoryLocationRef | null {
   }
   if (parts[0] === 'outpost' && parts.length === 4) {
     return { kind: 'outpost', depth: Number(parts[1]), nodeId: Number(parts[2]), poiId: parts[3] };
+  }
+  if (parts[0] === 'facin' && parts.length >= 5) {
+    return {
+      kind: 'facility_in',
+      depth: Number(parts[1]),
+      nodeId: Number(parts[2]),
+      poiId: parts[3],
+      facilityId: parts.slice(4).join(':'),
+    };
+  }
+  if (parts[0] === 'facout' && parts.length >= 5) {
+    return {
+      kind: 'facility_out',
+      depth: Number(parts[1]),
+      nodeId: Number(parts[2]),
+      poiId: parts[3],
+      facilityId: parts.slice(4).join(':'),
+    };
   }
   if (parts[0] === 'fleet' && parts.length === 2) {
     return { kind: 'fleet', fleetId: parts[1] };
@@ -91,6 +119,59 @@ function findPoiInCurrentSector(state: GameState, depth: number, nodeId: number,
   return { node, poi };
 }
 
+function getPoiPhysicalRangeCheck(
+  state: GameState,
+  node: SectorNode,
+  poi: SystemPoi,
+): { inRange: boolean; reason?: string } {
+  if (state.shipTravel) {
+    return { inRange: false, reason: 'Flagship is in sector warp transit — wait until arrival.' };
+  }
+  if (state.currentNodeId !== node.id) {
+    return {
+      inRange: false,
+      reason: `Location not in local range (${node.name}). Warp to ${node.name} first.`,
+    };
+  }
+  if (poi.kind === 'base') {
+    if (state.localFlight) {
+      return { inRange: false, reason: 'Complete local flight and dock at station first.' };
+    }
+    if (!isDockedAt(state, node.id, poi.id)) {
+      return { inRange: false, reason: `Approach and dock at ${poi.name} first.` };
+    }
+    return { inRange: true };
+  }
+  const dockedElsewhere = isDockedAt(state, node.id);
+  if (dockedElsewhere) {
+    return { inRange: false, reason: 'Undock from station first to haul planetary cargo.' };
+  }
+  if (state.localFlight) {
+    return { inRange: false, reason: 'Complete local flight into approach range first.' };
+  }
+  if (!isWithinApproachRange(state, node.id, poi.id)) {
+    return { inRange: false, reason: `Fly within approach range of ${poi.name} to transfer cargo.` };
+  }
+  return { inRange: true };
+}
+
+function isPlayerAuthorizedForFacility(poi: SystemPoi, fac: FacilityInstance): boolean {
+  return Boolean(
+    poi.accessPolicy?.facilityControlAllowed ||
+      fac.owner.kind === 'player' ||
+      fac.operator.kind === 'player',
+  );
+}
+
+function isGoodAcceptedByFacilityInput(fac: FacilityInstance, goodId: GoodId): boolean {
+  if (fac.activeRecipeId) {
+    const active = getProductionRecipe(fac.activeRecipeId);
+    if (active && (active.inputs[goodId] || 0) > 0) return true;
+  }
+  const recipes = getRecipesForFacilityType(fac.facilityType);
+  return recipes.some((r) => (r.inputs[goodId] || 0) > 0);
+}
+
 export function getLocationInventoryView(state: GameState, ref: InventoryLocationRef): LocationInventoryView | null {
   if (ref.kind === 'ship') {
     const held = state.cargo;
@@ -105,6 +186,9 @@ export function getLocationInventoryView(state: GameState, ref: InventoryLocatio
       reserved,
       usedCapacity: computeMapCapacityUnits(held),
       maxCapacity: maxCargoCapacity(state),
+      storageRights: 'owned',
+      canDeposit: true,
+      canWithdraw: true,
       reachableForTransfer: true,
     };
   }
@@ -116,8 +200,22 @@ export function getLocationInventoryView(state: GameState, ref: InventoryLocatio
     const dockedHere = !state.shipTravel && !state.localFlight && isDockedAt(state, node.id, poi.id);
     const claimed = Boolean(poi.station.claimed);
     const isAnchor = isHeliosAnchorStation(ref.depth, ref.nodeId, ref.poiId);
-    const canUseStorage = claimed || isAnchor;
-    const reachableForTransfer = dockedHere && canUseStorage;
+    const legacyHeldCount = computeMapCapacityUnits(poi.station.warehouse);
+
+    const policyRights: StorageRights =
+      poi.accessPolicy?.storageRights ??
+      (claimed
+        ? 'owned'
+        : isAnchor
+          ? 'leased_storage'
+          : legacyHeldCount > 0
+            ? 'withdraw_only'
+            : 'none');
+
+    const canDeposit = policyRights === 'owned' || policyRights === 'leased_storage';
+    const canWithdraw = policyRights === 'owned' || policyRights === 'leased_storage' || policyRights === 'withdraw_only';
+    const reachableForTransfer = dockedHere && canWithdraw;
+
     let unreachableReason: string | undefined;
     if (!reachableForTransfer) {
       if (state.shipTravel) unreachableReason = 'Flagship is in sector warp transit — dock after arrival.';
@@ -126,17 +224,31 @@ export function getLocationInventoryView(state: GameState, ref: InventoryLocatio
       } else if (state.localFlight) unreachableReason = 'Complete local flight and dock at station to access warehouse.';
       else if (!dockedHere) unreachableReason = `Approach and dock at ${poi.name} to access its warehouse.`;
       else unreachableReason = `Claim ${poi.name} first to unlock its station warehouse.`;
+    } else if (!canDeposit && policyRights === 'withdraw_only') {
+      unreachableReason = 'Unclaimed station warehouse allows withdrawing legacy cargo only until claimed.';
     }
+
+    const rightsLabel = claimed
+      ? ''
+      : isAnchor
+        ? ' (League · Leased Starter Storage)'
+        : policyRights === 'withdraw_only'
+          ? ' (Withdraw Only · Unclaimed)'
+          : ' (Unclaimed)';
+
     return {
       key: encodeLocationKey(ref),
       label: `${poi.name} Storage`,
-      sublabel: `${node.name} · ${poi.station.specialty} Station${claimed ? '' : isAnchor ? ' (League · Starter Storage)' : ' (Unclaimed)'}`,
+      sublabel: `${node.name} · ${poi.station.specialty} Station${rightsLabel}`,
       kind: 'station',
       ref,
       held: poi.station.warehouse,
       reserved: poi.station.reservedCargo,
       usedCapacity: computeMapCapacityUnits(poi.station.warehouse),
       maxCapacity: getStationStorageCapacity(poi),
+      storageRights: policyRights,
+      canDeposit,
+      canWithdraw,
       reachableForTransfer,
       unreachableReason,
     };
@@ -147,16 +259,7 @@ export function getLocationInventoryView(state: GameState, ref: InventoryLocatio
     if (!node || !poi?.hub?.outpostSettled) return null;
     if (!poi.hub.outpostStorage) poi.hub.outpostStorage = {};
     if (!poi.hub.outpostReserved) poi.hub.outpostReserved = {};
-    const dockedHere = isDockedAt(state, node.id);
-    const inApproach = !state.shipTravel && !state.localFlight && !dockedHere && isWithinApproachRange(state, node.id, poi.id);
-    let unreachableReason: string | undefined;
-    if (!inApproach) {
-      if (state.shipTravel) unreachableReason = 'Flagship is in sector warp transit — wait until arrival.';
-      else if (state.currentNodeId !== node.id) unreachableReason = `Outpost not in local range (${node.name}). Warp to ${node.name} & approach ${poi.name} to haul outpost stock.`;
-      else if (dockedHere) unreachableReason = 'Undock from station first to haul outpost cargo.';
-      else if (state.localFlight) unreachableReason = 'Complete local flight into approach range first.';
-      else unreachableReason = `Fly within approach range of ${poi.name} to transfer outpost cargo.`;
-    }
+    const range = getPoiPhysicalRangeCheck(state, node, poi);
     return {
       key: encodeLocationKey(ref),
       label: `${poi.name} Outpost`,
@@ -167,7 +270,44 @@ export function getLocationInventoryView(state: GameState, ref: InventoryLocatio
       reserved: poi.hub.outpostReserved,
       usedCapacity: computeMapCapacityUnits(poi.hub.outpostStorage),
       maxCapacity: getOutpostStorageCapacity(poi),
-      reachableForTransfer: inApproach,
+      storageRights: 'owned',
+      canDeposit: true,
+      canWithdraw: true,
+      reachableForTransfer: range.inRange,
+      unreachableReason: range.reason,
+    };
+  }
+
+  if (ref.kind === 'facility_in' || ref.kind === 'facility_out') {
+    const { node, poi } = findPoiInCurrentSector(state, ref.depth, ref.nodeId, ref.poiId);
+    const fac = poi?.facilities?.find((f) => f.id === ref.facilityId);
+    if (!node || !poi || !fac) return null;
+
+    const authorized = isPlayerAuthorizedForFacility(poi, fac);
+    const range = getPoiPhysicalRangeCheck(state, node, poi);
+    const isInput = ref.kind === 'facility_in';
+    const held = isInput ? fac.inputBuffer : fac.outputBuffer;
+    const cap = isInput ? fac.inputCapacityUnits : fac.outputCapacityUnits;
+
+    let unreachableReason = range.reason;
+    if (!authorized) {
+      unreachableReason = `${fac.label} belongs to ${fac.owner.label || fac.owner.id}; player control/transfer requires ownership or authorization.`;
+    }
+
+    return {
+      key: encodeLocationKey(ref),
+      label: `${fac.label} (${isInput ? 'Input' : 'Output'})`,
+      sublabel: `${node.name} · ${poi.name} · ${authorized ? 'Authorized' : 'Read-Only'}`,
+      kind: ref.kind,
+      ref,
+      held,
+      reserved: {},
+      usedCapacity: getBufferUsedUnits(held),
+      maxCapacity: cap,
+      storageRights: authorized ? 'owned' : 'none',
+      canDeposit: authorized && isInput,
+      canWithdraw: authorized,
+      reachableForTransfer: authorized && range.inRange,
       unreachableReason,
     };
   }
@@ -188,6 +328,9 @@ export function getLocationInventoryView(state: GameState, ref: InventoryLocatio
       reserved: vessel.cargoReserved,
       usedCapacity: computeMapCapacityUnits(vessel.cargo),
       maxCapacity: getFleetCargoCapacity(vessel),
+      storageRights: 'owned',
+      canDeposit: true,
+      canWithdraw: true,
       reachableForTransfer: nearby,
       unreachableReason: nearby
         ? undefined
@@ -216,6 +359,28 @@ export function listAllLocationInventories(state: GameState): LocationInventoryV
         const v = getLocationInventoryView(state, { kind: 'outpost', depth: state.sector.depth, nodeId: node.id, poiId: poi.id });
         if (v) list.push(v);
       }
+      if (poi.facilities) {
+        for (const fac of poi.facilities) {
+          if (isPlayerAuthorizedForFacility(poi, fac)) {
+            const vin = getLocationInventoryView(state, {
+              kind: 'facility_in',
+              depth: state.sector.depth,
+              nodeId: node.id,
+              poiId: poi.id,
+              facilityId: fac.id,
+            });
+            const vout = getLocationInventoryView(state, {
+              kind: 'facility_out',
+              depth: state.sector.depth,
+              nodeId: node.id,
+              poiId: poi.id,
+              facilityId: fac.id,
+            });
+            if (vin) list.push(vin);
+            if (vout) list.push(vout);
+          }
+        }
+      }
     }
   }
 
@@ -243,6 +408,9 @@ export function addGoodToLocation(
   goodId: GoodId,
   qty: number,
 ): { added: number; capacityLimited: boolean } {
+  if (isNonCargoResourceId(goodId as string) || !isValidPhysicalGoodId(goodId as string)) {
+    return { added: 0, capacityLimited: false };
+  }
   const view = getLocationInventoryView(state, ref);
   if (!view || qty <= 0) return { added: 0, capacityLimited: false };
   const def = getGoodDef(goodId);
@@ -260,9 +428,20 @@ export interface TransferResult {
   reason?: string;
 }
 
+function areCoLocatedPoiRefs(a: InventoryLocationRef, b: InventoryLocationRef): boolean {
+  if (a.kind === 'ship' || b.kind === 'ship') return true;
+  if (!('poiId' in a) || !('poiId' in b)) return false;
+  if (a.depth !== b.depth || a.nodeId !== b.nodeId || a.poiId !== b.poiId) return false;
+  // Allow co-located transfers between station/outpost storage and facility_in/facility_out at the same POI
+  const aIsFac = a.kind === 'facility_in' || a.kind === 'facility_out';
+  const bIsFac = b.kind === 'facility_in' || b.kind === 'facility_out';
+  return aIsFac || bIsFac;
+}
+
 /**
- * Physical, instantaneous zero-sim-time cargo transfer between Ship and a compatible target
- * (or two compatible locations where one is the Flagship).
+ * Physical, zero-sim-time cargo transfer between:
+ *  - Ship <-> reachable Station / Outpost / Fleet / Facility Input & Output buffers
+ *  - Co-located Station/Outpost Storage <-> authorized Facility Input / Output buffers at the same POI
  */
 export function transferGoodsBetweenLocations(
   state: GameState,
@@ -271,6 +450,13 @@ export function transferGoodsBetweenLocations(
   goodId: GoodId,
   requestedQty: number,
 ): TransferResult {
+  if (isNonCargoResourceId(goodId as string) || !isValidPhysicalGoodId(goodId as string)) {
+    return {
+      ok: false,
+      movedQty: 0,
+      reason: `Resource "${goodId}" is non-cargo or invalid and cannot be moved between cargo inventories.`,
+    };
+  }
   if (requestedQty <= 0 || !Number.isFinite(requestedQty)) {
     return { ok: false, movedQty: 0, reason: 'Specify a positive quantity to transfer.' };
   }
@@ -278,9 +464,8 @@ export function transferGoodsBetweenLocations(
     return { ok: false, movedQty: 0, reason: 'Source and destination cannot be the same.' };
   }
 
-  // Require direct ship involvement (Ship <-> Station/Outpost/Fleet) in this prototype
-  if (fromRef.kind !== 'ship' && toRef.kind !== 'ship') {
-    return { ok: false, movedQty: 0, reason: 'Transfers must route through your Flagship cargo hold.' };
+  if (!areCoLocatedPoiRefs(fromRef, toRef)) {
+    return { ok: false, movedQty: 0, reason: 'Transfers must route through your Flagship cargo hold or co-located local facility storage.' };
   }
 
   const src = getLocationInventoryView(state, fromRef);
@@ -293,6 +478,32 @@ export function transferGoodsBetweenLocations(
   }
   if (!dst.reachableForTransfer) {
     return { ok: false, movedQty: 0, reason: dst.unreachableReason || 'Destination storage out of transfer range.' };
+  }
+  if (!src.canWithdraw) {
+    return { ok: false, movedQty: 0, reason: `${src.label} does not allow cargo withdrawals.` };
+  }
+  if (!dst.canDeposit) {
+    return {
+      ok: false,
+      movedQty: 0,
+      reason: dst.kind === 'facility_out'
+        ? `${dst.label} is an output-only buffer and cannot accept manual deposits.`
+        : dst.storageRights === 'withdraw_only'
+          ? `${dst.label} is withdraw-only until ownership is claimed.`
+          : `${dst.label} does not accept deposits.`,
+    };
+  }
+
+  if (toRef.kind === 'facility_in') {
+    const { poi } = findPoiInCurrentSector(state, toRef.depth, toRef.nodeId, toRef.poiId);
+    const fac = poi?.facilities?.find((f) => f.id === toRef.facilityId);
+    if (!fac || !isGoodAcceptedByFacilityInput(fac, goodId)) {
+      return {
+        ok: false,
+        movedQty: 0,
+        reason: `${getGoodDef(goodId).name} is not a valid input for ${dst.label}.`,
+      };
+    }
   }
 
   const avail = getAvailableQtyAtLocation(src, goodId);
@@ -342,6 +553,7 @@ export function transferAllEligibleBetweenLocations(
   let skippedReason: string | undefined;
 
   for (const id of Object.keys(src.held) as GoodId[]) {
+    if (!isValidPhysicalGoodId(id)) continue;
     const avail = getAvailableQtyAtLocation(src, id);
     if (avail <= 0) continue;
     const res = transferGoodsBetweenLocations(state, fromRef, toRef, id, avail);
@@ -355,3 +567,4 @@ export function transferAllEligibleBetweenLocations(
 
   return { totalUnitsMoved, itemCount, skippedReason };
 }
+

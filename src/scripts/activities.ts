@@ -291,6 +291,15 @@ export function evaluateRecipeEligibility(
     }
   }
 
+  if (recipe.id === 'outpost_process_ore' && view) {
+    const inputWeight = (recipe.materials.stardust_ore || 0) * getGoodDef('stardust_ore').weight;
+    const outputWeight = getGoodDef('ferronium').weight;
+    const netAfter = view.usedCapacity - inputWeight + outputWeight;
+    if (netAfter > view.maxCapacity) {
+      missingReasons.push('Outpost storage lacks capacity for smelted Ferronium output.');
+    }
+  }
+
   const canScheduleFuture = missingReasons.length === 0;
 
   if (state.credits < recipe.creditsCost) {

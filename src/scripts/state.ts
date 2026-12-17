@@ -1,6 +1,13 @@
 import { createDefaultCalendarState } from './calendar';
 import { getShipSkillPools } from './cards';
-import { getGoodDef, GOODS_CATALOG, type GoodId } from './goods';
+import { getGoodDef, GOODS_CATALOG, sanitizePhysicalGoodsMap, type GoodId } from './goods';
+import {
+  applyPoiEconomicDeltas,
+  buildPoiDepositDeltas,
+  buildPoiFacilityDeltas,
+  ensurePoiEconomicStructures,
+  syncPoiOwnershipAndPolicies,
+} from './industry';
 import { INITIAL_PRICES } from './initialPrices';
 import { createDefaultPowerNetwork } from './power';
 import {
@@ -42,7 +49,7 @@ export const SYSTEM_ENTRY_X = 502;
 export const SYSTEM_ENTRY_Y = 232;
 
 export function isHeliosAnchorStation(depth: number, nodeId: number, poiId?: string): boolean {
-  return depth === 1 && nodeId === 0 && (!poiId || poiId === 'poi-base-0');
+  return depth === 1 && nodeId === 0 && (!poiId || poiId === 'poi-base-0' || poiId === 'poi-0-station');
 }
 
 export function countOfficers(state: GameState): number {
@@ -510,21 +517,8 @@ export function evaluateMarketAccess(state: GameState, nodeId: number, poiId: st
   };
 }
 
-export function passiveDataPerMin(state: GameState): number {
-  let perMin = 0;
-  for (const node of state.sector.nodes) {
-    for (const poi of node.system.pois) {
-      if (poi.station?.claimed && poi.station.specialty === 'Research') {
-        const crewBoost = poi.station.assignedCrewId ? 1.5 : 1;
-        perMin += 4 * poi.station.level * crewBoost;
-      }
-      if (poi.hub?.outpostSettled) {
-        const crewBoost = poi.hub.outpostCrewId ? 1.4 : 1;
-        perMin += INITIAL_PRICES.outpost.passiveDataPerMin * crewBoost;
-      }
-    }
-  }
-  return Number(perMin.toFixed(1));
+export function passiveDataPerMin(_state: GameState): number {
+  return 0;
 }
 
 export function radarCooldownSec(state: GameState): number {
@@ -664,8 +658,9 @@ export function createFreshState(slotId: SaveSlotId = 'slot-1', now = Date.now()
   const captain = generateStartingCaptain(seed);
   const crew: CrewMember[] = [captain];
   const sector = generateSector(1, seed);
-  const contracts = generateFactionContracts(1, seed);
   const calendar = createDefaultCalendarState();
+  sector.lastSimulatedSimMs = calendar.simTimeMs;
+  const contracts = generateFactionContracts(1, seed);
   const powerNetwork = createDefaultPowerNetwork();
 
   const anchorStation = sector.nodes[0] ? getStationInNode(sector.nodes[0]) : undefined;
@@ -748,6 +743,7 @@ export function createFreshState(slotId: SaveSlotId = 'slot-1', now = Date.now()
     recruitOffer: generateCrewCandidates(seed ^ 0x9e3779b9, [captain.name], undefined, 4),
     fleet: [],
     missions: [],
+    researchReports: [],
     discoveries: [
       {
         id: 'disc-anchor-1',
@@ -840,6 +836,33 @@ export function dehydrateSector(sector: StarSector): SectorDelta {
           Boolean(hubMarketDirty) ||
           Boolean(hubReserveDirty));
 
+      const depositDeltas = buildPoiDepositDeltas(poi);
+      const facilityDeltas = buildPoiFacilityDeltas(poi);
+      const hasFacActivity = Boolean(
+        poi.facilities?.some(
+          (f) =>
+            !f.enabled ||
+            f.level > 1 ||
+            Boolean(f.activeJob) ||
+            Object.keys(f.inputBuffer || {}).length > 0 ||
+            Object.keys(f.outputBuffer || {}).length > 0 ||
+            f.owner.kind === 'player',
+        ),
+      );
+      const powerDirty = Boolean(
+        poi.locationPower &&
+          (!poi.locationPower.operational ||
+            poi.locationPower.demandMw > 0 ||
+            poi.locationPower.reserveMwSec < poi.locationPower.reserveMaxMwSec),
+      );
+      const ownershipDirty = Boolean(
+        poi.ownership &&
+          basePoi?.ownership &&
+          (poi.ownership.owner.id !== basePoi.ownership.owner.id ||
+            poi.ownership.owner.kind !== basePoi.ownership.owner.kind ||
+            poi.accessPolicy?.storageRights !== basePoi.accessPolicy?.storageRights),
+      );
+
       const dirty =
         poi.consumed ||
         poi.lastHarvestedAt > 0 ||
@@ -850,7 +873,11 @@ export function dehydrateSector(sector: StarSector): SectorDelta {
         (poi.probeSurveyCount ?? 0) !== (basePoi?.probeSurveyCount ?? 0) ||
         poi.commercialFacilityDiscovered !== basePoi?.commercialFacilityDiscovered ||
         stationDirty ||
-        hubDirty;
+        hubDirty ||
+        Boolean(depositDeltas) ||
+        hasFacActivity ||
+        powerDirty ||
+        ownershipDirty;
 
       if (dirty) {
         const marketObj = poi.hub?.market || poi.station?.market;
@@ -885,6 +912,15 @@ export function dehydrateSector(sector: StarSector): SectorDelta {
           ...(poi.hub && (poi.hub.outpostCargoModules ?? 0) > 0
             ? { outpostCargoModules: poi.hub.outpostCargoModules }
             : {}),
+          ...(depositDeltas ? { depositDeltas } : {}),
+          ...(hasFacActivity && facilityDeltas ? { facilityDeltas } : {}),
+          ...((ownershipDirty || poi.station?.claimed || poi.hub?.outpostSettled) && poi.ownership
+            ? { ownership: poi.ownership }
+            : {}),
+          ...((ownershipDirty || poi.station?.claimed || poi.hub?.outpostSettled) && poi.accessPolicy
+            ? { accessPolicy: poi.accessPolicy }
+            : {}),
+          ...(powerDirty && poi.locationPower ? { locationPower: { ...poi.locationPower } } : {}),
         };
       }
     }
@@ -925,6 +961,7 @@ export function dehydrateSector(sector: StarSector): SectorDelta {
     depth: sector.depth,
     seed: sector.seed,
     marketDiscoveryModel: 2,
+    ...(sector.lastSimulatedSimMs !== undefined ? { lastSimulatedSimMs: sector.lastSimulatedSimMs } : {}),
     nodeDeltas,
     ...(discoveredNeighborIds.length > 0 ? { discoveredNeighborIds } : {}),
   };
@@ -932,6 +969,9 @@ export function dehydrateSector(sector: StarSector): SectorDelta {
 
 export function hydrateSector(delta: SectorDelta): StarSector {
   const sector = generateSector(delta.depth, delta.seed);
+  if (delta.lastSimulatedSimMs !== undefined) {
+    sector.lastSimulatedSimMs = delta.lastSimulatedSimMs;
+  }
   const isLegacyMarketSave = (delta.marketDiscoveryModel ?? 0) < 2;
 
   if (Array.isArray(delta.discoveredNeighborIds) && sector.neighborMarkers) {
@@ -983,21 +1023,21 @@ export function hydrateSector(delta: SectorDelta): StarSector {
           if (pd.stationLevel) poi.station.level = pd.stationLevel;
           if (pd.stationClaimed !== undefined) poi.station.claimed = pd.stationClaimed;
           if (pd.stationCrewId !== undefined) poi.station.assignedCrewId = pd.stationCrewId;
-          if (pd.stationWarehouse) poi.station.warehouse = { ...pd.stationWarehouse };
-          if (pd.stationReserved) poi.station.reservedCargo = { ...pd.stationReserved };
+          if (pd.stationWarehouse) poi.station.warehouse = sanitizePhysicalGoodsMap(pd.stationWarehouse);
+          if (pd.stationReserved) poi.station.reservedCargo = sanitizePhysicalGoodsMap(pd.stationReserved);
           if (pd.stationStorageCapacity) poi.station.storageCapacity = pd.stationStorageCapacity;
           if (pd.lastDockAt) poi.station.lastDockAt = pd.lastDockAt;
-          if (pd.marketStock) poi.station.market.stock = { ...pd.marketStock };
+          if (pd.marketStock) poi.station.market.stock = sanitizePhysicalGoodsMap(pd.marketStock, true);
           if (pd.marketCreditReserve !== undefined) poi.station.market.creditReserve = pd.marketCreditReserve;
         }
         if (poi.hub) {
           if (pd.outpostSettled) poi.hub.outpostSettled = true;
           if (pd.outpostLevel) poi.hub.outpostLevel = pd.outpostLevel;
           if (pd.outpostCrewId !== undefined) poi.hub.outpostCrewId = pd.outpostCrewId;
-          if (pd.outpostStorage) poi.hub.outpostStorage = { ...pd.outpostStorage };
-          if (pd.outpostReserved) poi.hub.outpostReserved = { ...pd.outpostReserved };
+          if (pd.outpostStorage) poi.hub.outpostStorage = sanitizePhysicalGoodsMap(pd.outpostStorage);
+          if (pd.outpostReserved) poi.hub.outpostReserved = sanitizePhysicalGoodsMap(pd.outpostReserved);
           if (pd.outpostCargoModules !== undefined) poi.hub.outpostCargoModules = pd.outpostCargoModules;
-          if (pd.marketStock) poi.hub.market.stock = { ...pd.marketStock };
+          if (pd.marketStock) poi.hub.market.stock = sanitizePhysicalGoodsMap(pd.marketStock, true);
           if (pd.marketCreditReserve !== undefined) poi.hub.market.creditReserve = pd.marketCreditReserve;
         }
       }
@@ -1025,11 +1065,21 @@ export function hydrateSector(delta: SectorDelta): StarSector {
           poi.hasCommercialInfrastructure = true;
         }
       }
+
+      // Re-ensure Phase C structures after station/hub migration flags are resolved, then overlay saved Phase C deltas
+      ensurePoiEconomicStructures(delta.seed, delta.depth, node, poi);
+      if (pd) {
+        applyPoiEconomicDeltas(poi, pd);
+      }
+      if (!pd?.ownership || isHeliosAnchorStation(delta.depth, node.id, poi.id)) {
+        syncPoiOwnershipAndPolicies(delta.depth, node.id, poi);
+      }
     }
 
     if (Array.isArray(nd.extraRandomPois)) {
       for (const extra of nd.extraRandomPois) {
         if (!node.system.pois.some((p) => p.id === extra.id)) {
+          ensurePoiEconomicStructures(delta.seed, delta.depth, node, extra);
           node.system.pois.push(extra);
         }
       }
@@ -1078,6 +1128,9 @@ export function dehydrateState(state: GameState, now = Date.now()): CompactSaveP
     recruitOffer: state.recruitOffer ? structuredClone(state.recruitOffer) : null,
     fleet: structuredClone(state.fleet),
     missions: structuredClone(state.missions),
+    ...(state.researchReports && state.researchReports.length > 0
+      ? { researchReports: structuredClone(state.researchReports) }
+      : {}),
     discoveries: structuredClone(state.discoveries.slice(0, 50)),
     feed: structuredClone(state.feed.slice(0, 35)),
     sfxEnabled: state.sfxEnabled,
@@ -1299,8 +1352,8 @@ export function hydrateState(raw: unknown, slotIdFallback: SaveSlotId = 'slot-1'
     warpCharge: Math.max(0, Math.min(100, Number(obj.warpCharge ?? 100))),
     lastScanTime: Math.max(0, Number(obj.lastScanTime) || 0),
     lastPayrollAt: Math.max(0, Number(obj.lastPayrollAt) || now),
-    cargo: obj.cargo && typeof obj.cargo === 'object' ? { ...obj.cargo } : {},
-    shipReservedCargo: obj.shipReservedCargo && typeof obj.shipReservedCargo === 'object' ? { ...obj.shipReservedCargo } : {},
+    cargo: sanitizePhysicalGoodsMap(obj.cargo),
+    shipReservedCargo: sanitizePhysicalGoodsMap(obj.shipReservedCargo),
     reputation: {
       league: Number(obj.reputation?.league ?? 10),
       guild: Number(obj.reputation?.guild ?? 5),
@@ -1352,8 +1405,15 @@ export function hydrateState(raw: unknown, slotIdFallback: SaveSlotId = 'slot-1'
     },
     crew: hydratedCrew,
     recruitOffer: Array.isArray(obj.recruitOffer) ? structuredClone(obj.recruitOffer) : fresh.recruitOffer,
-    fleet: Array.isArray(obj.fleet) ? structuredClone(obj.fleet) : [],
+    fleet: Array.isArray(obj.fleet)
+      ? structuredClone(obj.fleet).map((v) => ({
+          ...v,
+          ...(v.cargo ? { cargo: sanitizePhysicalGoodsMap(v.cargo) } : {}),
+          ...(v.cargoReserved ? { cargoReserved: sanitizePhysicalGoodsMap(v.cargoReserved) } : {}),
+        }))
+      : [],
     missions: Array.isArray(obj.missions) ? structuredClone(obj.missions) : [],
+    researchReports: Array.isArray(obj.researchReports) ? structuredClone(obj.researchReports) : [],
     discoveries: Array.isArray(obj.discoveries) ? structuredClone(obj.discoveries.slice(0, 50)) : fresh.discoveries,
     feed: Array.isArray(obj.feed) ? structuredClone(obj.feed.slice(0, 35)) : fresh.feed,
     sfxEnabled: obj.sfxEnabled !== false,

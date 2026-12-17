@@ -1,5 +1,6 @@
 import { createMarketForPoi, HUB_CHAINS, STATION_CHAINS } from './economy';
-import type { GoodId } from './goods';
+import { getGoodDef, type GoodId } from './goods';
+import { ensurePoiEconomicStructures } from './industry';
 import { INITIAL_PRICES } from './initialPrices';
 import { hashSeed, mulberry32, pick, randRange } from './rng';
 import { TRAIT_IDS } from './traits';
@@ -633,11 +634,17 @@ export function generateStarSystem(
 
 export function ensureNodeSystem(node: SectorNode, depth: number, seed: number): StarSystem {
   if (node.entered && node.system && node.system.stars.length > 0) {
+    for (const poi of node.system.pois) {
+      ensurePoiEconomicStructures(seed, depth, node, poi);
+    }
     return node.system;
   }
   const sys = generateStarSystem(depth, seed ^ (node.id === 0 ? 101 : node.id * 977), node.name, node.biome);
   node.system = sys;
   node.entered = true;
+  for (const poi of sys.pois) {
+    ensurePoiEconomicStructures(seed, depth, node, poi);
+  }
   return sys;
 }
 
@@ -745,7 +752,7 @@ export function generateSector(depth: number, seed: number): StarSector {
   const nodes: SectorNode[] = coords.map((pos, idx) => {
     if (idx === 0) {
       const anchorName = depth === 1 ? 'Helios Anchor' : `Anchor ${depth}`;
-      return {
+      const anchorNode: SectorNode = {
         id: 0,
         name: anchorName,
         biome: 'Anchor Beacon',
@@ -765,6 +772,10 @@ export function generateSector(depth: number, seed: number): StarSector {
         anomaly: null,
         system: generateStarSystem(depth, seed ^ 101, anchorName, 'Anchor Beacon'),
       };
+      for (const poi of anchorNode.system.pois) {
+        ensurePoiEconomicStructures(seed, depth, anchorNode, poi);
+      }
+      return anchorNode;
     }
 
     const rawName = pick(rng, NODE_NAMES);
@@ -857,72 +868,88 @@ export function generateSector(depth: number, seed: number): StarSector {
 
 export function generateFactionContracts(depth: number, seed: number): FactionContract[] {
   const rng = mulberry32(seed ^ hashSeed(`contracts-${depth}`));
-  const deliverGood: GoodId = pick(rng, ['rations', 'water', 'medicines', 'sparklight', 'rarium']);
-  const deliverQty = deliverGood === 'rarium' ? 2 : 3;
+  const leagueGood: GoodId = pick(rng, ['rations', 'water', 'medicines']);
+  const guildGood: GoodId = pick(rng, ['photonic_circuits', 'sparklight', 'industrial_chemicals']);
+  const syndicateGood: GoodId = pick(rng, ['ferronium', 'precision_alloys', 'rarium']);
+  const shipPartsGood: GoodId = 'ship_components';
 
-  return [
-    {
-      id: `ctr-data-${depth}-${hashSeed(`${seed}-1`)}`,
-      factionId: 'guild',
-      faction: 'Aethel Science Guild',
-      title: 'Telemetry Grant Contract',
-      description: 'Fund orbital sensor arrays with Credits to synthesize verified Research Data.',
-      kind: 'data_buy',
-      creditCost: 110 + depth * 45,
-      dataReward: 24 + depth * 8,
-      dmReward: 0,
-      creditReward: 0,
-      repReward: 10,
-      durationSec: 35,
-      status: 'available',
-    },
-    {
-      id: `ctr-dm-${depth}-${hashSeed(`${seed}-2`)}`,
-      factionId: 'syndicate',
-      faction: 'Iron Belt Syndicate',
-      title: 'Dark Matter Containment Order',
-      description: 'Commission a timed particle synthesis window for stabilized Dark Matter.',
-      kind: 'dm_buy',
-      creditCost: 260 + depth * 110,
-      dataReward: 8 + depth * 3,
-      dmReward: 2 + Math.floor(depth / 2),
-      creditReward: 0,
-      repReward: 12,
-      durationSec: 55,
-      status: 'available',
-    },
-    {
-      id: `ctr-freight-${depth}-${hashSeed(`${seed}-3`)}`,
-      factionId: 'league',
-      faction: 'Frontier League',
-      title: `Urgent Freight: ${deliverQty}x ${deliverGood.replace('_', ' ')}`,
-      description: 'Deliver colony supplies or refined ores from your Cargo Hold for a steep payout.',
+  const buildFreight = (
+    idx: number,
+    factionId: FactionId,
+    faction: string,
+    goodId: GoodId,
+    qty: number,
+    titlePrefix: string,
+    description: string,
+    durationSec: number,
+    repReward: number,
+  ): FactionContract => {
+    const def = getGoodDef(goodId);
+    const freightPayout = Math.round(def.baseCredits * qty * (1.28 + depth * 0.08));
+    return {
+      id: `ctr-freight-${depth}-${idx}-${hashSeed(`${seed}-${idx}`)}`,
+      factionId,
+      faction,
+      title: `${titlePrefix}: ${qty}x ${def.name}`,
+      description,
       kind: 'deliver_good',
       creditCost: 0,
-      goodId: deliverGood,
-      goodQty: deliverQty,
-      dataReward: 10 + depth * 3,
-      dmReward: deliverGood === 'rarium' ? 1 : 0,
-      creditReward: 240 + depth * 90,
-      repReward: 14,
-      durationSec: 20,
+      goodId,
+      goodQty: qty,
+      dataReward: 0,
+      dmReward: 0,
+      creditReward: freightPayout,
+      repReward,
+      durationSec,
       status: 'available',
-    },
-    {
-      id: `ctr-bounty-${depth}-${hashSeed(`${seed}-4`)}`,
-      factionId: 'syndicate',
-      faction: 'Iron Belt Syndicate',
-      title: 'Sector Raider Bounty Sweep',
-      description: 'Back a Syndicate-League patrol contract against outer belt claim jumpers.',
-      kind: 'bounty_hunt',
-      creditCost: 60 + depth * 20,
-      dataReward: 12 + depth * 4,
-      dmReward: depth >= 2 ? 1 : 0,
-      creditReward: 195 + depth * 75,
-      repReward: 15,
-      durationSec: 28,
-      status: 'available',
-    },
+    };
+  };
+
+  return [
+    buildFreight(
+      1,
+      'league',
+      'Frontier League',
+      leagueGood,
+      3,
+      'Colony Supply Delivery',
+      'Deliver life-support provisions to docked League quartermasters (paid from station treasury).',
+      20,
+      12,
+    ),
+    buildFreight(
+      2,
+      'guild',
+      'Aethel Science Guild',
+      guildGood,
+      guildGood === 'photonic_circuits' ? 1 : 2,
+      'Research Requisition',
+      'Deliver physical instrumentation or reagents to docked Guild procurement.',
+      28,
+      14,
+    ),
+    buildFreight(
+      3,
+      'syndicate',
+      'Iron Belt Syndicate',
+      syndicateGood,
+      syndicateGood === 'rarium' ? 2 : 3,
+      'Refined Hull & Alloy Order',
+      'Supply physical structural metals and alloys to docked Syndicate dockmasters.',
+      24,
+      13,
+    ),
+    buildFreight(
+      4,
+      'league',
+      'Frontier League',
+      shipPartsGood,
+      1,
+      'Drydock Assemblies Contract',
+      'Deliver precision Ship Components manufactured at an industrial facility.',
+      32,
+      16,
+    ),
   ];
 }
 

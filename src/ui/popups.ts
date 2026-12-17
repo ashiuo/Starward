@@ -10,7 +10,7 @@ import {
   isMarketCornered,
 } from '../scripts/economy';
 import { activeProbeCount, isCrewBusy, isNodeBusy, isPoiBusy } from '../scripts/engine';
-import { getGoodDef, goodIconSvg, GOODS_LIST, MINERALS_LIST, type GoodId } from '../scripts/goods';
+import { getGoodDef, goodIconSvg, GOODS_LIST, type GoodId } from '../scripts/goods';
 import { INITIAL_PRICES } from '../scripts/initialPrices';
 import {
   getAvailableQtyAtLocation,
@@ -46,7 +46,6 @@ import {
   maxCrewSlots,
   maxFleetSlots,
   maxOfficerSlots,
-  passiveDataPerMin,
   radarCooldownSec,
   sectorJumpDarkMatterPreview,
   shipBayCost,
@@ -85,9 +84,12 @@ import {
   renderGoodDetailDrawer,
   renderOfflineSummaryPopupHtml,
   renderOverlayControls,
+  renderPoiDepositsSectionHtml,
+  renderPoiFacilitiesSectionHtml,
   renderPowerSectionHtml,
   renderProductionRecipeCard,
   renderPrototypeNotePopupHtml,
+  renderResearchArchiveBuyerHtml,
   wrapWithDrawer,
   type EventFilterState,
 } from './panels';
@@ -976,15 +978,15 @@ function renderSystemPoiPopup(
 
       const outpostCard = hub.outpostSettled
         ? `<div class="stat-tile" style="margin:10px 0">
-             <span>Frontier Outpost Active</span>
-             <b>+${(INITIAL_PRICES.outpost.passiveDataPerMin * (hub.outpostCrewId ? 1.4 : 1)).toFixed(1)} Data/min</b>
-             <div class="dim" style="margin-top:4px">${hub.outpostCrewId ? 'Governor stationed (+40% Data yield)' : 'Unassigned — assign Crew in Crew Roster for +40% Data output'}</div>
+             <span>Frontier Outpost Active · Level ${hub.outpostLevel}</span>
+             <b>Physical Storage &amp; Industrial Facilities Online</b>
+             <div class="dim" style="margin-top:4px">${hub.outpostCrewId ? 'Governor stationed on outpost assignment' : 'Unassigned — assign Crew in Crew Roster to staff local facilities'}</div>
            </div>
            ${outpostOpsHtml}`
         : `<div class="row-item">
              <div>
                <b>Settle Permanent Outpost</b>
-               <div class="dim">Research Relay (+Data/min) · ${INITIAL_PRICES.outpost.settleCredits} CR, ${INITIAL_PRICES.outpost.settleRations} Rations, ${INITIAL_PRICES.outpost.settleWater} Water</div>
+               <div class="dim">Physical Storage &amp; Local Extraction Facilities · ${INITIAL_PRICES.outpost.settleCredits} CR, ${INITIAL_PRICES.outpost.settleRations} Rations, ${INITIAL_PRICES.outpost.settleWater} Water</div>
              </div>
              <button type="button" class="${canSettle ? 'primary' : ''}" data-action="settle-outpost" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${canSettle ? '' : 'disabled'}>Settle Outpost</button>
            </div>`;
@@ -999,7 +1001,7 @@ function renderSystemPoiPopup(
            </div>`
         : `<div class="stat-tile" style="margin-bottom:8px">
              <span>Surface Survey</span>
-             <b style="color:var(--accent)">Complete · Installations &amp; ${commercialKnown ? 'Commercial Hub' : 'Resources'} Cataloged</b>
+             <b style="color:var(--accent)">Complete · Installations &amp; ${commercialKnown ? 'Commercial Hub' : 'Deposits'} Cataloged</b>
            </div>`;
 
       const surveyRow = busy
@@ -1012,7 +1014,13 @@ function renderSystemPoiPopup(
              </div>`;
 
       const milestonesHtml = getExploreMilestonesHtml(poi, busy, true, commercialKnown);
-      inner = `${remoteBanner}${milestonesHtml}${surveySurfaceRow}${outpostCard}${surveyRow}`;
+      const depositsHtml = renderPoiDepositsSectionHtml(poi);
+      const facilitiesHtml = renderPoiFacilitiesSectionHtml(state, nodeId, poi, canOperateLocal);
+      const researchBuyerHtml =
+        commercialKnown && hub.archetype === 'Research'
+          ? renderResearchArchiveBuyerHtml(state, nodeId, poiId, canOperateLocal)
+          : '';
+      inner = `${remoteBanner}${milestonesHtml}${surveySurfaceRow}${depositsHtml}${outpostCard}${facilitiesHtml}${researchBuyerHtml}${surveyRow}`;
     }
 
     const kickerLabel = commercialKnown
@@ -1077,7 +1085,7 @@ function renderSystemPoiPopup(
       <div class="tab-strip">
         <button type="button" class="${tradeTab === 'overview' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="overview">Station Ops</button>
         <button type="button" class="${tradeTab === 'market' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="market">Station Market</button>
-        <button type="button" class="${tradeTab === 'trade' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="trade">Refinery &amp; Vault</button>
+        <button type="button" class="${tradeTab === 'trade' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="trade">Facilities &amp; Vault</button>
         <button type="button" class="${tradeTab === 'contracts' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="contracts">Contracts</button>
       </div>
     `;
@@ -1102,12 +1110,21 @@ function renderSystemPoiPopup(
         )}
       `;
     } else if (tradeTab === 'trade') {
-      const refBoost = st.specialty === 'Refinery' ? 1.35 : 1.1;
-      const rankBoost = 1 + (st.level - 1) * 0.14;
-      const vaultHtml = canUseVault
-        ? `
+      const stationStorageView = getLocationInventoryView(state, {
+        kind: 'station',
+        depth: state.sector.depth,
+        nodeId,
+        poiId,
+      });
+      const canDepositVault = Boolean(stationStorageView?.canDeposit);
+      const canWithdrawVault = Boolean(stationStorageView?.canWithdraw);
+      const legacyWithdrawOnly = stationStorageView?.storageRights === 'withdraw_only';
+
+      const vaultHtml =
+        canUseVault || legacyWithdrawOnly
+          ? `
           <div style="margin-top:14px">
-            <div class="popup-kicker" style="color:var(--warn)">${isAnchor ? 'League Starter Storage Vault' : 'Hoarding Warehouse'} (${tradeSliderQty}x Batch)</div>
+            <div class="popup-kicker" style="color:var(--warn)">${isAnchor ? 'League Starter Storage Vault (Leased)' : legacyWithdrawOnly ? 'Legacy Station Warehouse (Withdraw Only Until Claimed)' : 'Hoarding Warehouse'} (${tradeSliderQty}x Batch)</div>
             ${renderTradeSlider(tradeSliderQty, 'Vault Qty')}
             <div class="scroll-list-box">
               ${GOODS_LIST.map((g) => {
@@ -1123,8 +1140,8 @@ function renderSystemPoiPopup(
                       <div class="dim num" style="font-size:0.78rem">Ship Free: ${free}${held > free ? ` (${held} Hold)` : ''} · Station Vault: ${vaulted}</div>
                     </div>
                     <div style="display:flex;gap:5px;align-items:center">
-                      <button type="button" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="deposit-warehouse" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="${tradeSliderQty}" ${dockedHere && free > 0 ? '' : 'disabled'}>Store ${tradeSliderQty}</button>
-                      <button type="button" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="withdraw-warehouse" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="${tradeSliderQty}" ${dockedHere && vaulted > 0 ? '' : 'disabled'}>Load ${tradeSliderQty}</button>
+                      <button type="button" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="deposit-warehouse" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="${tradeSliderQty}" ${dockedHere && canDepositVault && free > 0 ? '' : 'disabled'}>Store ${tradeSliderQty}</button>
+                      <button type="button" style="min-height:32px;padding:3px 9px;font-size:0.78rem" data-action="withdraw-warehouse" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${g.id}" data-qty="${tradeSliderQty}" ${dockedHere && canWithdrawVault && vaulted > 0 ? '' : 'disabled'}>Load ${tradeSliderQty}</button>
                       ${arrowBtn(`good:${g.id}`, detailId, `Inspect ${g.name} details`)}
                     </div>
                   </div>
@@ -1133,44 +1150,15 @@ function renderSystemPoiPopup(
             </div>
           </div>
         `
-        : `<p class="dim">Claim Station Ownership on the <b>Station Ops</b> tab to unlock the Hoarding Warehouse Vault.</p>`;
+          : `<p class="dim" style="margin-top:14px">Claim Station Ownership on the <b>Station Ops</b> tab to unlock the Hoarding Warehouse Vault.</p>`;
+
+      const facilitiesSection = renderPoiFacilitiesSectionHtml(state, nodeId, poi, dockedHere);
+      const researchBuyerSection = renderResearchArchiveBuyerHtml(state, nodeId, poiId, dockedHere);
 
       inner = `
         ${remoteBanner}
-        <div class="popup-kicker">Ore Refinery</div>
-        <div class="prod-card-list">
-          ${MINERALS_LIST.map((m) => {
-            const have = state.cargo[m.id] || 0;
-            const free = getUnreservedGoodQty(state, m.id);
-            const crYield = Math.round(m.baseCredits * 1.28 * refBoost * rankBoost);
-            const dataYield = Math.max(1, Math.round(m.refineData * rankBoost));
-            const statusChip = !dockedHere
-              ? '<span class="state-chip crit">DOCK REQ</span>'
-              : free > 0
-                ? '<span class="state-chip on">READY</span>'
-                : '<span class="state-chip off">NO ORE</span>';
-            return `
-              <div class="prod-card">
-                <div class="prod-card-head">
-                  <div>
-                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                      <b style="display:inline-flex;align-items:center">${goodIconSvg(m.id, 16)}${escapeHtml(m.name)} Refinery</b>
-                      ${statusChip}
-                    </div>
-                    <div class="dim num" style="font-size:0.76rem;margin-top:2px">Output: +${formatNum(crYield)} CR, +${dataYield} Data${m.refineDm > 0 ? `, +${m.refineDm} DM` : ''}</div>
-                  </div>
-                  <div class="prod-card-actions">
-                    <button type="button" class="${dockedHere && free > 0 ? 'primary' : ''}" data-action="refine-mineral" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-good="${m.id}" ${dockedHere && free > 0 ? '' : 'disabled'}>Refine 1</button>
-                    ${arrowBtn(`good:${m.id}`, detailId, `Inspect ${m.name} details`)}
-                  </div>
-                </div>
-                <div class="prod-mats-row">
-                  <span class="prod-mat-chip ${free >= 1 ? 'ok' : 'missing'}">${goodIconSvg(m.id, 13)}<b class="num">${free}/1</b> Free in Ship Hold${have > free ? ` (${have} total)` : ''}</span>
-                </div>
-              </div>
-            `;
-          }).join('')}
-        </div>
+        ${facilitiesSection}
+        ${researchBuyerSection}
         ${vaultHtml}
       `;
     } else if (tradeTab === 'contracts') {
@@ -1258,14 +1246,14 @@ function renderSystemPoiPopup(
                </div>`
             : st.claimed
               ? `<div class="stat-tile" style="margin:8px 0">
-                   <span>Station Owned (${st.specialty}) · Warehouse Ready</span>
-                   <b>Warehouse &amp; Refinery Operational${st.specialty === 'Research' ? ` · +${4 * st.level} Data/min` : ''}</b>
+                   <span>Station Owned (${st.specialty}) · Warehouse &amp; Facilities Active</span>
+                   <b>Player-Controlled Warehouse &amp; Industrial Facilities</b>
                    <div class="dim">${st.assignedCrewId ? 'Commander stationed' : 'Unassigned — assign Crew in Crew Roster'}</div>
                  </div>`
               : `<div class="row-item">
                    <div>
                      <b>Claim Station Ownership</b>
-                     <div class="dim">Unlock Warehouse Vault &amp; +15% System Yield · ${INITIAL_PRICES.station.claimCredits} CR + ${INITIAL_PRICES.station.claimData} Data + ${INITIAL_PRICES.station.claimFerronium}x Ferronium</div>
+                     <div class="dim">Unlock Warehouse Vault &amp; Facility Control · ${INITIAL_PRICES.station.claimCredits} CR + ${INITIAL_PRICES.station.claimData} Data + ${INITIAL_PRICES.station.claimFerronium}x Ferronium</div>
                    </div>
                    <button type="button" class="${canClaim ? 'primary' : ''}" data-action="claim-station" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${canClaim ? '' : 'disabled'}>Claim</button>
                  </div>`
@@ -1273,7 +1261,7 @@ function renderSystemPoiPopup(
         <div class="row-item">
           <div>
             <b>Expand Station Modules (Mk.${st.level}/${INITIAL_PRICES.station.maxLevel})</b>
-            <div class="dim">+20% ${escapeHtml(node.name)} system yields &amp; stronger refining</div>
+            <div class="dim">+20% ${escapeHtml(node.name)} System yield, storage capacity &amp; facility throughput</div>
           </div>
           ${
             st.level >= INITIAL_PRICES.station.maxLevel
@@ -1312,19 +1300,22 @@ function renderSystemPoiPopup(
 
   // ASTEROID BELTS, UNINHABITED PLANETS, DEPOSITS & ENCOUNTERS
   let body = '';
+  const depositsSection = renderPoiDepositsSectionHtml(poi);
+
   if (poi.kind === 'asteroids') {
     body = `
       ${remoteBanner}
+      ${depositsSection}
       <div style="margin:10px 0 12px">
         <button type="button" class="${canOperateLocal ? 'primary' : ''}" style="width:100%" data-action="start-mining-cards" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${canOperateLocal ? '' : 'disabled'}>
-          Launch Rolling Mining Run (5-Card Belt Draw)
+          Launch Rolling Mining Run (Draws Finite Belt Deposits)
         </button>
       </div>
       ${
         busy
           ? `<div class="stat-tile"><span>Active Belt Probe/Crew</span><b>${escapeHtml(busy.label)} · ${formatDuration(Math.max(0, (busy.endTime - now) / 1000))}</b></div>`
           : `<div class="row-item">
-               <div><b>Send Automated Mining Probe</b><div class="dim">Passive mineral haul · ${freeProbes}/${maxActiveProbes(state)} probes ready</div></div>
+               <div><b>Send Automated Mining Probe</b><div class="dim">Extracts from finite belt deposits · ${freeProbes}/${maxActiveProbes(state)} probes ready</div></div>
                <button type="button" data-action="launch-sys-probe" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${isHere && freeProbes > 0 ? '' : 'disabled'}>Launch Probe</button>
              </div>`
       }
@@ -1344,18 +1335,19 @@ function renderSystemPoiPopup(
     `;
   } else if (busy) {
     const rem = Math.max(0, (busy.endTime - now) / 1000);
-    body = `${remoteBanner}${(poi.kind === 'planet' || poi.kind === 'moon') ? getExploreMilestonesHtml(poi, busy, false, false) : ''}<div class="stat-tile"><span>Survey Active</span><b>${escapeHtml(busy.label)} · ${formatDuration(rem)} remaining</b></div>`;
+    body = `${remoteBanner}${(poi.kind === 'planet' || poi.kind === 'moon') ? getExploreMilestonesHtml(poi, busy, false, false) : ''}${depositsSection}<div class="stat-tile"><span>Survey Active</span><b>${escapeHtml(busy.label)} · ${formatDuration(rem)} remaining</b></div>`;
   } else if (onCooldown) {
-    body = `${remoteBanner}${(poi.kind === 'planet' || poi.kind === 'moon') ? getExploreMilestonesHtml(poi, busy, false, false) : ''}<div class="stat-tile"><span>Surface Survey Cooling</span><b>Ready in ${formatDuration(cdSec)}</b></div>`;
+    body = `${remoteBanner}${(poi.kind === 'planet' || poi.kind === 'moon') ? getExploreMilestonesHtml(poi, busy, false, false) : ''}${depositsSection}<div class="stat-tile"><span>Surface Survey Cooling</span><b>Ready in ${formatDuration(cdSec)}</b></div>`;
   } else {
     const isCelestialBody = poi.kind === 'planet' || poi.kind === 'moon';
     body = `
       ${remoteBanner}
       ${isCelestialBody ? getExploreMilestonesHtml(poi, busy, false, false) : ''}
+      ${depositsSection}
       ${
         isCelestialBody && !poi.explored
           ? `<div class="row-item">
-               <div><b>Surface Geological Survey</b><div class="dim">One-time discovery &amp; installation scan (+${poi.dataBonus} Data, sample cargo)</div></div>
+               <div><b>Surface Geological Survey</b><div class="dim">One-time discovery &amp; installation scan (+${poi.dataBonus} Data, finite deposit sample)</div></div>
                <button type="button" class="${canOperateLocal ? 'primary' : ''}" data-action="explore-celestial" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${canOperateLocal ? '' : 'disabled'}>Survey Surface</button>
              </div>`
           : isCelestialBody
@@ -1365,7 +1357,7 @@ function renderSystemPoiPopup(
       ${
         poi.kind === 'deposit'
           ? `<div class="row-item">
-               <div><b>Tractor-Beam Harvest</b><div class="dim">Research Data &amp; Mineral Ore</div></div>
+               <div><b>Tractor-Beam Harvest</b><div class="dim">Draws finite ore from remaining deposit reserves</div></div>
                <button type="button" class="${canOperateLocal ? 'primary' : ''}" data-action="quick-collect-poi" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${canOperateLocal ? '' : 'disabled'}>Collect Now</button>
              </div>`
           : ''
@@ -2102,13 +2094,35 @@ function renderCodexPopup(
 ): { html: string; hasDrawer: boolean } {
   let inner = '';
   if (codexTab === 'discoveries') {
-    const dataPerMin = passiveDataPerMin(state);
+    const reports = state.researchReports || [];
+    const unsoldCount = reports.filter((r) => r.soldToEntityId === null).length;
+    const reportsHtml =
+      reports.length > 0
+        ? `<div class="popup-kicker" style="margin-top:10px">Unique Research Reports (${unsoldCount}/${reports.length} Unsold)</div>` +
+          reports
+            .slice(0, 12)
+            .map(
+              (r) => `
+                <div class="row-item">
+                  <div>
+                    <b>${escapeHtml(r.title)}</b> <span class="state-chip ${r.soldToEntityId ? 'off' : 'on'}">${r.soldToEntityId ? 'SOLD' : 'UNSOLD'}</span>
+                    <div class="dim">${escapeHtml(r.subjectName)} · Rarity x${r.rarityScore} · ${formatNum(r.creditValue)} CR${r.soldToEntityId ? ` · Buyer: ${escapeHtml(r.soldToLabel || r.soldToEntityId)}` : ' · Bring to Research Archive to sell'}</div>
+                  </div>
+                  <span class="dim num">S${r.sectorDepth}</span>
+                </div>
+              `,
+            )
+            .join('')
+        : '';
+
     inner =
       `<div class="stat-grid" style="margin-top:0">
          <div class="stat-tile"><span>Unlocked Frontier</span><b>Sector ${state.unlockedSectorDepth}</b></div>
-         <div class="stat-tile"><span>Passive Data</span><b>+${dataPerMin}/min</b></div>
+         <div class="stat-tile"><span>Research Reports</span><b>${unsoldCount} Unsold / ${reports.length}</b></div>
          <div class="stat-tile"><span>Lifetime Credits</span><b>${formatNum(state.lifetimeCredits)}</b></div>
        </div>` +
+      reportsHtml +
+      `<div class="popup-kicker" style="margin-top:10px">Discovery Log (${state.discoveries.length})</div>` +
       (state.discoveries.length
         ? state.discoveries
             .slice(0, 18)

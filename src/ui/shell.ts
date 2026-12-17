@@ -35,14 +35,17 @@ import {
   resolveCardTactic,
   runRadarScan,
   sellHubGood,
+  sellResearchReportAction,
   setOfflineBehaviorAction,
   setPowerProfileAction,
   setSimSpeedAction,
   settlePlanetOutpost,
   startCardRun,
   startFacilityActivityAction,
+  startFacilityProductionJobAction,
   supplyCrewGood,
   toggleActivityNotificationPrefAction,
+  toggleFacilityAction,
   transferCargoBetweenLocationsAction,
   undockFromStation,
   upgradeShipBay,
@@ -1873,6 +1876,31 @@ export class StarwardShell {
         const poiId = trigger.dataset.poi ?? '';
         const goodId = trigger.dataset.good as GoodId;
         this.applyOutcomes([refineMineralAtStation(this.state, nodeId, poiId, goodId, now)]);
+        return;
+      }
+
+      case 'start-facility-job': {
+        const nodeId = Number(trigger.dataset.node ?? -1);
+        const poiId = trigger.dataset.poi ?? '';
+        const facilityId = trigger.dataset.facility ?? '';
+        const recipeId = trigger.dataset.recipe ?? '';
+        this.applyOutcomes([startFacilityProductionJobAction(this.state, nodeId, poiId, facilityId, recipeId, now)]);
+        return;
+      }
+
+      case 'toggle-facility': {
+        const nodeId = Number(trigger.dataset.node ?? -1);
+        const poiId = trigger.dataset.poi ?? '';
+        const facilityId = trigger.dataset.facility ?? '';
+        this.applyOutcomes([toggleFacilityAction(this.state, nodeId, poiId, facilityId, undefined, now)]);
+        return;
+      }
+
+      case 'sell-research-report': {
+        const reportId = trigger.dataset.report ?? '';
+        const nodeId = Number(trigger.dataset.node ?? -1);
+        const poiId = trigger.dataset.poi ?? '';
+        this.applyOutcomes([sellResearchReportAction(this.state, reportId, nodeId, poiId, now)]);
         return;
       }
 

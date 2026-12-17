@@ -1,5 +1,13 @@
 export type GoodCategory = 'good' | 'mineral';
 
+export type EconomicClass =
+  | 'raw_resource'
+  | 'intermediate_material'
+  | 'finished_good'
+  | 'consumable'
+  | 'component_equipment'
+  | 'special_non_cargo';
+
 export type GoodRarity = 'Common' | 'Uncommon' | 'Rare' | 'Epic' | 'Legendary';
 
 export type GoodId =
@@ -9,16 +17,56 @@ export type GoodId =
   | 'vitamins'
   | 'medicines'
   | 'stardust_ore'
+  | 'volatile_gas'
   | 'sparklight'
   | 'ferronium'
   | 'rarium'
   | 'aetherium'
-  | 'voidium';
+  | 'voidium'
+  | 'industrial_chemicals'
+  | 'precision_alloys'
+  | 'photonic_circuits'
+  | 'ship_components';
+
+export type NonCargoResourceId = 'credits' | 'data' | 'darkMatter';
+
+export interface NonCargoResourceDef {
+  id: NonCargoResourceId;
+  name: string;
+  economicClass: 'special_non_cargo';
+  unitLabel: string;
+  description: string;
+}
+
+export const NON_CARGO_RESOURCES_CATALOG: Record<NonCargoResourceId, NonCargoResourceDef> = {
+  credits: {
+    id: 'credits',
+    name: 'Credits',
+    economicClass: 'special_non_cargo',
+    unitLabel: 'CR',
+    description: 'Frontier legal tender currency. Non-physical account ledger balance; cannot occupy cargo holds or warehouses.',
+  },
+  data: {
+    id: 'data',
+    name: 'Research Data',
+    economicClass: 'special_non_cargo',
+    unitLabel: 'Data',
+    description: 'Telemetry, astrometric, and laboratory dataset. Non-cargo resource spent on upgrades, claims, and scientific fabrication.',
+  },
+  darkMatter: {
+    id: 'darkMatter',
+    name: 'Dark Matter',
+    economicClass: 'special_non_cargo',
+    unitLabel: 'DM',
+    description: 'Exotic containment reserve harvested from rifts, Voidium refining, and sector jumps. Non-cargo strategic reserve.',
+  },
+};
 
 export interface GoodDef {
   id: GoodId;
   name: string;
   category: GoodCategory;
+  economicClass: Exclude<EconomicClass, 'special_non_cargo'>;
   rarity: GoodRarity;
   classification: string;
   origin: string;
@@ -37,10 +85,11 @@ export const GOODS_CATALOG: Record<GoodId, GoodDef> = {
     id: 'rations',
     name: 'Frontier Rations',
     category: 'good',
+    economicClass: 'consumable',
     rarity: 'Common',
     classification: 'Physical Consumable Cargo',
-    origin: 'Agrarian & Frontier Colony Hubs, Orbital Supply Stations',
-    productionMethod: 'Synthesized & vacuum-sealed nutrient packs fabricated from hydroponic harvests',
+    origin: 'Agrarian & Frontier Colony Hubs, Farms & Orbital Stations',
+    productionMethod: 'Farm processing from Hydro-Plants and Purified Water (2× Plants + 1× Water → 3× Rations)',
     baseCredits: 18,
     weight: 1,
     color: '#e6b87d',
@@ -53,15 +102,16 @@ export const GOODS_CATALOG: Record<GoodId, GoodDef> = {
     id: 'water',
     name: 'Purified Water',
     category: 'good',
+    economicClass: 'raw_resource',
     rarity: 'Common',
-    classification: 'Physical Consumable Cargo',
-    origin: 'Agrarian, Medical & Frontier Hubs, Orbital Stations',
-    productionMethod: 'Cryo-melt glacial harvesting & closed-loop de-ionized filtration',
+    classification: 'Physical Raw Resource Cargo',
+    origin: 'Planetary Cryo-Deposits, Water Extractors & Orbital Stations',
+    productionMethod: 'Glacial/subsurface water extraction & closed-loop de-ionized filtration',
     baseCredits: 16,
     weight: 1,
     color: '#6ec7f8',
-    description: 'De-ionized cryo-melt essential for life support and hydroponic domes.',
-    usage: 'Resupplies crew hydration (+Morale), establishes outposts, and sells high at dry colonies.',
+    description: 'De-ionized cryo-melt essential for life support, chemical synthesis, and hydroponic domes.',
+    usage: 'Supplies Farms, Chemical Plants, crew hydration (+Morale), and colony outposts.',
     refineData: 0,
     refineDm: 0,
   },
@@ -69,15 +119,16 @@ export const GOODS_CATALOG: Record<GoodId, GoodDef> = {
     id: 'plants',
     name: 'Hydro-Plants',
     category: 'good',
+    economicClass: 'intermediate_material',
     rarity: 'Uncommon',
-    classification: 'Physical Bio-Cargo',
-    origin: 'Agrarian & Medical Colony Bio-Domes',
-    productionMethod: 'Zero-G aeroponic & misted-bed orbital cultivation',
+    classification: 'Physical Bio-Feedstock Cargo',
+    origin: 'Agrarian & Medical Colony Bio-Domes & Farms',
+    productionMethod: 'Aeroponic & misted cultivation (2× Water + 1× Volatile Gas → 3× Hydro-Plants)',
     baseCredits: 32,
     weight: 1,
     color: '#5eead4',
-    description: 'Bio-engineered oxygenating flora that keep deep-space crews sharp.',
-    usage: 'Boosts Crew XP & Morale in transit; prized by barren industrial colonies.',
+    description: 'Bio-engineered oxygenating flora that feed Ration & Pharmaceutical manufacturing.',
+    usage: 'Input for Frontier Rations and Med-Kits, plus boosts Crew XP & Morale in transit.',
     refineData: 2,
     refineDm: 0,
   },
@@ -85,8 +136,9 @@ export const GOODS_CATALOG: Record<GoodId, GoodDef> = {
     id: 'vitamins',
     name: 'Bio-Vitamins',
     category: 'good',
+    economicClass: 'consumable',
     rarity: 'Uncommon',
-    classification: 'Physical Medical Cargo',
+    classification: 'Physical Medical Consumable Cargo',
     origin: 'Medical & Research Hubs, Orbital & Research Stations',
     productionMethod: 'Biochemical extraction & zero-G micro-encapsulation labs',
     baseCredits: 38,
@@ -101,15 +153,16 @@ export const GOODS_CATALOG: Record<GoodId, GoodDef> = {
     id: 'medicines',
     name: 'Med-Kits & Pharms',
     category: 'good',
+    economicClass: 'consumable',
     rarity: 'Rare',
-    classification: 'Physical Medical Cargo',
-    origin: 'Medical Colony Trauma Labs',
-    productionMethod: 'Automated sterile synthesis of cryo-stabilizers & trauma kits',
+    classification: 'Physical Medical Consumable Cargo',
+    origin: 'Medical Colony Trauma Labs & Pharmaceutical Facilities',
+    productionMethod: 'Sterile pharmaceutical synthesis (2× Plants + 1× Industrial Chemicals + 1× Water → 2× Medicines)',
     baseCredits: 64,
     weight: 1,
     color: '#f472b6',
     description: 'Field trauma packs, cryo-stabilizers, and anti-spore pharmaceuticals.',
-    usage: 'Fully heals injured crew (+45 HP), settles Medical Outposts, and yields top trade margins.',
+    usage: 'Fully heals injured crew (+45 HP), provisions hazardous colonies, and yields top trade margins.',
     refineData: 4,
     refineDm: 0,
   },
@@ -117,15 +170,33 @@ export const GOODS_CATALOG: Record<GoodId, GoodDef> = {
     id: 'stardust_ore',
     name: 'Stardust Ore',
     category: 'mineral',
+    economicClass: 'raw_resource',
     rarity: 'Common',
-    classification: 'Physical Raw Mineral',
-    origin: 'Orbital Asteroid Belts, Industrial/Frontier Hubs, Mining Stations',
-    productionMethod: 'Belt cutter-beam extraction, probe sweeps & mineral deposits',
+    classification: 'Physical Raw Mineral Resource',
+    origin: 'Natural Asteroid Belts, Planetary Deposits & Mining Facilities',
+    productionMethod: 'Cutter-beam extraction & surface Mining rigs from finite mineral deposits',
     baseCredits: 24,
     weight: 1,
     color: '#ffd166',
-    description: 'Luminous silicate gravel mined from inner asteroid debris belts.',
-    usage: 'Refines cleanly into Credits at Refinery Stations, smelts into Ferronium at Outposts, or trades in bulk.',
+    description: 'Luminous silicate ore mined from asteroid belts and rocky crusts.',
+    usage: 'Smelts into Ferronium inside Refineries (2× Stardust Ore → 1× Ferronium) or sells to industrial buyers.',
+    refineData: 1,
+    refineDm: 0,
+  },
+  volatile_gas: {
+    id: 'volatile_gas',
+    name: 'Volatile Gas',
+    category: 'good',
+    economicClass: 'raw_resource',
+    rarity: 'Common',
+    classification: 'Physical Raw Atmospheric Resource',
+    origin: 'Gas Giants, Cryo-Moons, Atmospheric Harvesters & Nebula Drifts',
+    productionMethod: 'Upper-atmosphere condensation skimming and pressurized cryo-bottling',
+    baseCredits: 22,
+    weight: 1,
+    color: '#7dd3fc',
+    description: 'Pressurized nitrogen, ammonia, and noble-gas feedstock harvested from gas envelopes.',
+    usage: 'Essential industrial feedstock for Chemical Plants (Industrial Chemicals) and Hydro-Plant bio-domes.',
     refineData: 1,
     refineDm: 0,
   },
@@ -133,15 +204,16 @@ export const GOODS_CATALOG: Record<GoodId, GoodDef> = {
     id: 'sparklight',
     name: 'Sparklight',
     category: 'mineral',
+    economicClass: 'raw_resource',
     rarity: 'Uncommon',
-    classification: 'Physical Crystalline Mineral',
-    origin: 'Asteroid Belts, Research Hubs, Mining/Refinery/Research Stations',
-    productionMethod: 'Resonance harvesting from photonic crystal asteroid veins',
+    classification: 'Physical Crystalline Raw Resource',
+    origin: 'Asteroid Belts, Crystalline Veins & Mining Stations',
+    productionMethod: 'Resonance harvesting from photonic crystal asteroid and lunar veins',
     baseCredits: 46,
     weight: 1,
     color: '#64f4df',
-    description: 'Photonic crystal filaments that pulse inside warp-lens optics.',
-    usage: 'Refines for Credits + Research Data, upgrades Advanced Reactor Coils & Scanners, or trades high.',
+    description: 'Photonic crystal filaments that pulse inside warp-lens optics and photonic wafers.',
+    usage: 'Feeds Photonic Circuit fabs, upgrades Scanners & Reactor Coils, or sells to Electronics buyers.',
     refineData: 4,
     refineDm: 0,
   },
@@ -149,15 +221,16 @@ export const GOODS_CATALOG: Record<GoodId, GoodDef> = {
     id: 'ferronium',
     name: 'Ferronium',
     category: 'mineral',
+    economicClass: 'intermediate_material',
     rarity: 'Uncommon',
-    classification: 'Physical Structural Alloy Ore',
-    origin: 'Asteroid Belts, Industrial Hubs, Mining Stations, Outpost Smelters',
-    productionMethod: 'Deep-core asteroid mining or Outpost smelting (2x Stardust Ore → 1x Ferronium)',
+    classification: 'Physical Refined Structural Alloy',
+    origin: 'Station Refineries, Outpost Smelters & Industrial Hubs',
+    productionMethod: 'High-heat smelting (2× Stardust Ore → 1× Ferronium) inside Refineries',
     baseCredits: 52,
     weight: 2,
     color: '#94b8e8',
-    description: 'High-tensile starship alloy ore forged inside shattered planet cores.',
-    usage: 'Used to claim Stations, patch Hull damage in flight, and build Ship Hull & Module upgrades.',
+    description: 'High-tensile structural alloy smelted from raw Stardust Ore.',
+    usage: 'Feeds Precision Alloys & Photonic Circuits, claims Stations, patches Hulls, and expands Outposts.',
     refineData: 2,
     refineDm: 0,
   },
@@ -165,15 +238,16 @@ export const GOODS_CATALOG: Record<GoodId, GoodDef> = {
     id: 'rarium',
     name: 'Rarium',
     category: 'mineral',
+    economicClass: 'raw_resource',
     rarity: 'Rare',
-    classification: 'Physical Rare-Earth Mineral',
-    origin: 'Industrial Hubs, Refinery Stations, Deep Asteroid Veins',
-    productionMethod: 'High-heat isotopic separation inside Station Refineries & deep belts',
+    classification: 'Physical Rare-Earth Raw Resource',
+    origin: 'Deep Asteroid Veins, High-Density Moons & Heavy Mining Stations',
+    productionMethod: 'Deep-crust isotope extraction from high-tier geological deposits',
     baseCredits: 98,
     weight: 2,
     color: '#ffb469',
-    description: 'Dense rare-earth metal sought by Core Citadels and Dockyards alike.',
-    usage: 'High-credit trade cargo and premium material sought by Research & Citadel markets.',
+    description: 'Dense rare-earth ore prized by Alloy Foundries and Research Citadels.',
+    usage: 'Alloyed with Ferronium in Alloy Foundries (2× Ferronium + 1× Rarium → 2× Precision Alloys).',
     refineData: 6,
     refineDm: 0,
   },
@@ -181,15 +255,16 @@ export const GOODS_CATALOG: Record<GoodId, GoodDef> = {
     id: 'aetherium',
     name: 'Aetherium',
     category: 'mineral',
+    economicClass: 'raw_resource',
     rarity: 'Epic',
-    classification: 'Physical Sub-Space Mineral',
-    origin: 'Research Hubs, Refinery & Research Stations, Outer Belts',
-    productionMethod: 'Phase-stabilized resonance extraction in deep sectors & Research facilities',
+    classification: 'Physical Sub-Space Raw Resource',
+    origin: 'Outer-Sector Veins, Anomaly Belts & Deep Research Outposts',
+    productionMethod: 'Phase-stabilized extraction inside deep-sector anomalies and outer mineral belts',
     baseCredits: 168,
     weight: 2,
     color: '#b78cff',
     description: 'Phase-resonant mineral lattice humming with sub-space harmonics.',
-    usage: 'Refines into heavy Credits + Research Data or trades for steep Citadel payouts.',
+    usage: 'Key deep-space material for high-margin trade, high-tier research analysis, and warp research.',
     refineData: 12,
     refineDm: 0,
   },
@@ -197,23 +272,123 @@ export const GOODS_CATALOG: Record<GoodId, GoodDef> = {
     id: 'voidium',
     name: 'Voidium',
     category: 'mineral',
+    economicClass: 'raw_resource',
     rarity: 'Legendary',
-    classification: 'Physical Singularity Isotope',
-    origin: 'Deep-Sector Belts, Void Rifts & High-Hazard Anomalies',
-    productionMethod: 'Containment harvesting inside deep-sector anomalies and outer belts',
+    classification: 'Physical Singularity Raw Resource',
+    origin: 'Deep-Sector Belts, Void Rifts & High-Hazard Deposits',
+    productionMethod: 'Containment harvesting inside deep-sector anomalies and outer Void Rifts',
     baseCredits: 295,
     weight: 3,
     color: '#ff7a7a',
     description: 'Ultra-rare singularity isotope harvested from deep-sector belts and rifts.',
-    usage: 'Commands the highest Credit price in the frontier and refines directly into Dark Matter.',
+    usage: 'Commands premier Citadel trade prices and supports Dark Matter / high-energy research.',
     refineData: 16,
     refineDm: 1,
+  },
+  industrial_chemicals: {
+    id: 'industrial_chemicals',
+    name: 'Industrial Chemicals',
+    category: 'good',
+    economicClass: 'intermediate_material',
+    rarity: 'Uncommon',
+    classification: 'Physical Intermediate Material',
+    origin: 'Chemical Plants, Refinery Complexes & Industrial Hubs',
+    productionMethod: 'Catalytic synthesis (2× Water + 1× Volatile Gas → 2× Industrial Chemicals)',
+    baseCredits: 48,
+    weight: 1,
+    color: '#38bdf8',
+    description: 'Stabilized etching solvents, electrolytes, and medical synthesis reagents.',
+    usage: 'Core intermediate input for Photonic Circuits and Med-Kits & Pharmaceuticals.',
+    refineData: 2,
+    refineDm: 0,
+  },
+  precision_alloys: {
+    id: 'precision_alloys',
+    name: 'Precision Alloys',
+    category: 'good',
+    economicClass: 'intermediate_material',
+    rarity: 'Rare',
+    classification: 'Physical Intermediate Material',
+    origin: 'Alloy Foundries & Advanced Orbital Yards',
+    productionMethod: 'Vacuum-forging (2× Ferronium + 1× Rarium → 2× Precision Alloys)',
+    baseCredits: 118,
+    weight: 2,
+    color: '#cbd5e1',
+    description: 'Micro-laminated zero-G structural plates engineered to survive extreme torsion.',
+    usage: 'Required by Component Manufacturers (2× Precision Alloys + 1× Photonic Circuits → 1× Ship Components).',
+    refineData: 3,
+    refineDm: 0,
+  },
+  photonic_circuits: {
+    id: 'photonic_circuits',
+    name: 'Photonic Circuits',
+    category: 'good',
+    economicClass: 'finished_good',
+    rarity: 'Rare',
+    classification: 'Physical Finished Electronics',
+    origin: 'Electronics Factories & Orbital Research Complexes',
+    productionMethod: 'Cleanroom fabrication (1× Sparklight + 1× Ferronium + 1× Industrial Chemicals → 2× Photonic Circuits)',
+    baseCredits: 96,
+    weight: 1,
+    color: '#22d3ee',
+    description: 'Optical logic boards routing warp telemetry and industrial automation buses.',
+    usage: 'Finished electronic goods traded at hubs and assembled into Ship Components.',
+    refineData: 4,
+    refineDm: 0,
+  },
+  ship_components: {
+    id: 'ship_components',
+    name: 'Ship Components',
+    category: 'good',
+    economicClass: 'component_equipment',
+    rarity: 'Epic',
+    classification: 'Physical Component & Equipment',
+    origin: 'Component Manufacturers & Dockyard Industrial Stations',
+    productionMethod: 'Precision assembly (2× Precision Alloys + 1× Photonic Circuits → 1× Ship Components)',
+    baseCredits: 365,
+    weight: 3,
+    color: '#fb923c',
+    description: 'Pre-calibrated thruster gimbals, bus regulators, and bulkhead assemblies.',
+    usage: 'High-value industrial equipment for dockyard contracts, facility outfitting, and flagship bays.',
+    refineData: 6,
+    refineDm: 0,
   },
 };
 
 export const GOODS_LIST: GoodDef[] = Object.values(GOODS_CATALOG);
 export const COLONY_GOODS: GoodDef[] = GOODS_LIST.filter((g) => g.category === 'good');
 export const MINERALS_LIST: GoodDef[] = GOODS_LIST.filter((g) => g.category === 'mineral');
+
+export function isValidPhysicalGoodId(id: string): id is GoodId {
+  return Object.prototype.hasOwnProperty.call(GOODS_CATALOG, id);
+}
+
+export function isNonCargoResourceId(id: string): id is NonCargoResourceId {
+  return Object.prototype.hasOwnProperty.call(NON_CARGO_RESOURCES_CATALOG, id);
+}
+
+export function assertValidPhysicalGood(id: string): GoodId {
+  if (isNonCargoResourceId(id)) {
+    throw new Error(`Non-cargo resource "${id}" cannot be stored in physical cargo or market stock.`);
+  }
+  if (!isValidPhysicalGoodId(id)) {
+    throw new Error(`Unknown physical good "${id}".`);
+  }
+  return id;
+}
+
+export function sanitizePhysicalGoodsMap(raw: unknown, allowFractional = false): Partial<Record<GoodId, number>> {
+  const out: Partial<Record<GoodId, number>> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!isValidPhysicalGoodId(key)) continue;
+    const qty = Number(val);
+    if (Number.isFinite(qty) && qty > 0) {
+      out[key] = allowFractional ? Number(qty.toFixed(4)) : Math.floor(qty);
+    }
+  }
+  return out;
+}
 
 export function getGoodDef(id: GoodId): GoodDef {
   return GOODS_CATALOG[id];
@@ -235,6 +410,12 @@ export function goodIconSvg(id: GoodId, size = 16): string {
       shape = `
         <path d="M12 3.5C12 3.5 6 10.6 6 14.5C6 18.1 8.7 20.5 12 20.5C15.3 20.5 18 18.1 18 14.5C18 10.6 12 3.5 12 3.5Z" fill="${c}" fill-opacity="0.24" stroke="${c}" stroke-width="1.8" stroke-linejoin="round"/>
         <path d="M9.6 14.2C9.6 15.8 10.6 17 12 17.3" stroke="#e6f7ff" stroke-width="1.4" stroke-linecap="round"/>
+      `;
+      break;
+    case 'volatile_gas':
+      shape = `
+        <rect x="7" y="5" width="10" height="15" rx="4" fill="${c}" fill-opacity="0.22" stroke="${c}" stroke-width="1.8"/>
+        <path d="M10 3.5H14M9 11C10.5 9.8 13.5 12.2 15 11" stroke="${c}" stroke-width="1.6" stroke-linecap="round"/>
       `;
       break;
     case 'plants':
@@ -299,6 +480,32 @@ export function goodIconSvg(id: GoodId, size = 16): string {
         <circle cx="12" cy="12" r="2.1" fill="${c}"/>
       `;
       break;
+    case 'industrial_chemicals':
+      shape = `
+        <path d="M9.5 4H14.5M10.5 4V8.5L6.5 17.5C6.1 18.5 6.8 19.5 7.9 19.5H16.1C17.2 19.5 17.9 18.5 17.5 17.5L13.5 8.5V4" fill="${c}" fill-opacity="0.22" stroke="${c}" stroke-width="1.7" stroke-linejoin="round"/>
+        <line x1="8.2" y1="15" x2="15.8" y2="15" stroke="${c}" stroke-width="1.5"/>
+      `;
+      break;
+    case 'precision_alloys':
+      shape = `
+        <polygon points="6,6 18,6 16,11 4,11" fill="${c}" fill-opacity="0.24" stroke="${c}" stroke-width="1.6" stroke-linejoin="round"/>
+        <polygon points="8,13 20,13 18,18 6,18" fill="${c}" fill-opacity="0.24" stroke="${c}" stroke-width="1.6" stroke-linejoin="round"/>
+      `;
+      break;
+    case 'photonic_circuits':
+      shape = `
+        <rect x="6" y="6" width="12" height="12" rx="2" fill="${c}" fill-opacity="0.2" stroke="${c}" stroke-width="1.7"/>
+        <rect x="9.5" y="9.5" width="5" height="5" fill="${c}" fill-opacity="0.45"/>
+        <path d="M9 3.5V6M15 3.5V6M9 18V20.5M15 18V20.5M3.5 9H6M3.5 15H6M18 9H20.5M18 15H20.5" stroke="${c}" stroke-width="1.4" stroke-linecap="round"/>
+      `;
+      break;
+    case 'ship_components':
+      shape = `
+        <circle cx="12" cy="12" r="4.5" fill="${c}" fill-opacity="0.22" stroke="${c}" stroke-width="1.8"/>
+        <path d="M12 3.5V6.5M12 17.5V20.5M3.5 12H6.5M17.5 12H20.5M6 6L8.2 8.2M15.8 15.8L18 18M18 6L15.8 8.2M8.2 15.8L6 18" stroke="${c}" stroke-width="1.8" stroke-linecap="round"/>
+      `;
+      break;
   }
   return `<svg class="good-icon" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" data-good-icon="${id}">${shape}</svg>`;
 }
+

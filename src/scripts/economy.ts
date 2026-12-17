@@ -51,23 +51,23 @@ export const FACTIONS_CATALOG: Record<FactionId, FactionMeta> = {
 export const HUB_CHAINS: Record<HubArchetype, { produces: GoodId[]; consumes: GoodId[] }> = {
   Agrarian: {
     produces: ['rations', 'water', 'plants'],
-    consumes: ['vitamins', 'stardust_ore', 'sparklight'],
+    consumes: ['vitamins', 'stardust_ore', 'volatile_gas'],
   },
   Industrial: {
-    produces: ['ferronium', 'stardust_ore', 'rarium'],
-    consumes: ['rations', 'water', 'medicines'],
+    produces: ['ferronium', 'precision_alloys', 'rarium'],
+    consumes: ['rations', 'water', 'stardust_ore'],
   },
   Medical: {
     produces: ['vitamins', 'medicines', 'plants'],
-    consumes: ['water', 'sparklight', 'aetherium'],
+    consumes: ['water', 'industrial_chemicals', 'aetherium'],
   },
   Frontier: {
-    produces: ['water', 'rations', 'stardust_ore'],
+    produces: ['water', 'rations', 'volatile_gas'],
     consumes: ['medicines', 'ferronium', 'sparklight'],
   },
   Research: {
-    produces: ['sparklight', 'vitamins', 'aetherium'],
-    consumes: ['plants', 'rarium', 'voidium'],
+    produces: ['photonic_circuits', 'vitamins', 'aetherium'],
+    consumes: ['sparklight', 'industrial_chemicals', 'voidium'],
   },
 };
 
@@ -77,16 +77,16 @@ export const STATION_CHAINS: Record<StationSpecialty, { produces: GoodId[]; cons
     consumes: ['rations', 'water', 'medicines'],
   },
   Refinery: {
-    produces: ['rarium', 'sparklight', 'aetherium'],
-    consumes: ['stardust_ore', 'ferronium', 'water'],
+    produces: ['industrial_chemicals', 'precision_alloys', 'rarium'],
+    consumes: ['stardust_ore', 'volatile_gas', 'water'],
   },
   Orbital: {
-    produces: ['rations', 'water', 'vitamins'],
-    consumes: ['ferronium', 'sparklight', 'medicines'],
+    produces: ['rations', 'water', 'ship_components'],
+    consumes: ['precision_alloys', 'photonic_circuits', 'medicines'],
   },
   Research: {
-    produces: ['aetherium', 'vitamins', 'sparklight'],
-    consumes: ['plants', 'rarium', 'water'],
+    produces: ['photonic_circuits', 'aetherium', 'vitamins'],
+    consumes: ['plants', 'rarium', 'industrial_chemicals'],
   },
 };
 
@@ -97,13 +97,14 @@ export function createMarketForPoi(
   kind: 'hub' | 'station' = 'hub',
 ): MarketState {
   const stock: Partial<Record<GoodId, number>> = {};
+  const maxStockUnits = 18 + depth * 2;
   for (const g of GOODS_LIST) {
     if (produces.includes(g.id)) {
-      stock[g.id] = 10 + depth * 2;
+      stock[g.id] = Math.min(maxStockUnits, 10 + depth * 2);
     } else if (consumes.includes(g.id)) {
       stock[g.id] = 3 + Math.min(3, depth);
     } else {
-      stock[g.id] = 5 + Math.floor(depth / 2);
+      stock[g.id] = Math.min(maxStockUnits, 4 + Math.floor(depth / 2));
     }
   }
   const baseReserve = kind === 'station' ? 1200 + depth * 600 : 900 + depth * 450;
@@ -111,6 +112,7 @@ export function createMarketForPoi(
     produces: [...produces],
     consumes: [...consumes],
     stock,
+    maxStockUnits,
     creditReserve: baseReserve,
     maxCreditReserve: baseReserve * 3,
     lastTickAt: 0,
@@ -166,33 +168,62 @@ export function tickSectorMarkets(state: GameState, elapsedSec: number, now = Da
       const market = poi.hub?.market || poi.station?.market;
       if (!market) continue;
 
+      const cap = market.maxStockUnits ?? (18 + state.sector.depth * 2);
+      const locationPowered = poi.locationPower ? poi.locationPower.operational : true;
+
       let starvedInputs = 0;
+      let consumedUnits = 0;
       for (const req of market.consumes) {
         const cur = market.stock[req] ?? 0;
         if (cur < 1) {
           starvedInputs++;
-        } else {
-          market.stock[req] = Math.max(0, Number((cur - 0.18 * cycleProgress).toFixed(2)));
+        } else if (locationPowered) {
+          const delta = Math.min(cur, 0.18 * cycleProgress);
+          market.stock[req] = Math.max(0, Number((cur - delta).toFixed(2)));
+          consumedUnits += delta;
         }
       }
 
-      const healthRatio =
-        market.consumes.length > 0 ? Math.max(0.25, 1 - starvedInputs / market.consumes.length) : 1;
+      // Grounded production: 0 synthetic output if all required inputs are starved or location is unpowered
+      const hasExtractionFacility = Boolean(
+        poi.facilities?.some(
+          (f) =>
+            f.enabled &&
+            (f.facilityType === 'mine' || f.facilityType === 'water_extractor' || f.facilityType === 'atmospheric_harvester'),
+        ),
+      );
+      const inputHealth =
+        market.consumes.length > 0
+          ? Math.max(0, 1 - starvedInputs / market.consumes.length)
+          : 1;
+      const healthRatio = !locationPowered
+        ? 0
+        : inputHealth > 0
+          ? inputHealth
+          : hasExtractionFacility
+            ? 0.2
+            : 0;
 
-      for (const prod of market.produces) {
-        const cur = market.stock[prod] ?? 0;
-        const cap = 18 + state.sector.depth * 2;
-        if (cur < cap) {
-          const boost = poi.station?.claimed ? 1.25 : 1;
-          market.stock[prod] = Math.min(cap, Number((cur + 0.36 * healthRatio * boost * cycleProgress).toFixed(2)));
+      let producedUnits = 0;
+      if (healthRatio > 0) {
+        for (const prod of market.produces) {
+          const cur = market.stock[prod] ?? 0;
+          if (cur < cap) {
+            const boost = poi.station?.claimed ? 1.25 : 1;
+            const next = Math.min(cap, Number((cur + 0.36 * healthRatio * boost * cycleProgress).toFixed(2)));
+            producedUnits += Math.max(0, next - cur);
+            market.stock[prod] = next;
+          }
         }
       }
 
+      // Liquidity recovers only via genuine commercial turnover (consumption + production), capped strictly at maxCreditReserve
       const defaultMax = poi.station ? (1200 + state.sector.depth * 600) * 3 : (900 + state.sector.depth * 450) * 3;
       const maxRes = market.maxCreditReserve ?? defaultMax;
       const curRes = market.creditReserve ?? Math.round(maxRes / 3);
-      if (curRes < maxRes) {
-        const regen = Math.max(0, (maxRes - curRes) * 0.08 * healthRatio * cycleProgress);
+      if (curRes < maxRes && locationPowered && (consumedUnits > 0 || producedUnits > 0)) {
+        const turnoverFactor = Math.min(1, (consumedUnits + producedUnits) * 0.5);
+        const regen = Math.max(0, (maxRes - curRes) * 0.08 * Math.max(healthRatio, turnoverFactor) * cycleProgress);
         market.creditReserve = Math.min(maxRes, Math.round(curRes + regen));
       }
 

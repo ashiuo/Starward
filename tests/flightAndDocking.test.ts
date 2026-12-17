@@ -328,8 +328,10 @@ test('Approach-range & docked-state validation across every POI and Station serv
   assert.match(dockDuringCooldown.toast || '', /cooling/i);
   assert.equal(isDockedAt(state, 0, station.id), true);
 
-  // Docked unlocks station warehouse, refinery, market, and contracts
-  assert.equal(refineMineralAtStation(state, 0, station.id, 'ferronium', arrivedAt + 60).sound, 'success');
+  // Docked unlocks station warehouse, facilities, market, and contracts (while instant cash-out refinery is safely retired)
+  const dockedRefine = refineMineralAtStation(state, 0, station.id, 'ferronium', arrivedAt + 60);
+  assert.equal(dockedRefine.sound, 'warn');
+  assert.match(dockedRefine.toast || '', /retired/i);
   assert.equal(depositWarehouseGood(state, 0, station.id, 'rations', 1, arrivedAt + 70).sound, 'click');
   assert.equal(withdrawWarehouseGood(state, 0, station.id, 'rations', 1, arrivedAt + 80).sound, 'click');
   assert.equal(refreshFactionContracts(state, arrivedAt + 90).sound, 'scan');

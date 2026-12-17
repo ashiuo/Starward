@@ -1,31 +1,24 @@
-Starward's repository cleanup and Android hardening verification have been completed on disk in `/app/applet`.
+Starward **Phase C — Economic Core and Persistence** has been completed, verified against `npm test`, `npm run lint`, and `npm run build`, and documented in `Docs/Phase_C.md`.
 
-### 1. Final `Docs/` Structure & Updated References
-- `Docs/` now contains only:
-  - `Docs/latest_prompt.md`
-  - `Docs/latest_answer.md`
-  - `Docs/OLD/` containing all 19 historical documents (`GOOGLE_AI_STUDIO_FULL_GAME_PROTOTYPE_PROMPT.md`, `Old_STARWARD_VISION_AND_SYSTEMS_BLUEPRINT.md`, `PROTOTYPE_ASSUMPTIONS.md`, `STARWARD_VISION_AND_SYSTEMS_BLUEPRINT(1).md`, `Starward_Experience_Recovery_Plan.md`, `Starward_Stage_1_Implementation_Spec.md`, `here.md`, `phase-a-economy-audit.md`, `phase-b-economic-data-model.md`, `phase-b-existing-to-proposed-mapping.md`, `phase-b-save-migration-plan.md`, `phase-c-implementation-report.md`, `post-playtest-stabilization-report.md`, `recovery 01.md`, `recovery-task-01-flight-and-docking-report.md`, `recovery-task-02-finalization-report.md`, `recovery-task-02-navigation-and-exploration-report.md`, `stage-0-baseline-audit.md`, `stage-1-implementation-report.md`) with zero overwrites or deletions.
-- Updated active path references:
-  - `src/ui/panels.ts` (`Docs/PROTOTYPE_ASSUMPTIONS.md` → `Docs/OLD/PROTOTYPE_ASSUMPTIONS.md`)
-  - `src/scripts/initialPrices.ts` (`Docs/PROTOTYPE_ASSUMPTIONS.md` → `Docs/OLD/PROTOTYPE_ASSUMPTIONS.md`)
-  - `README.md` (`Docs/` layout description updated to reference `latest_prompt.md`, `latest_answer.md`, and `Docs/OLD/`)
+### 1. Key Phase C Deliverables Implemented & Verified
+- **16 Physical Goods + 3 Non-Cargo Resources (`src/scripts/goods.ts`, `src/scripts/types.ts`):** Authoritative `GOODS_CATALOG` across 5 physical `EconomicClass` values (`raw_resource`, `intermediate_material`, `finished_good`, `consumable`, `component_equipment`) plus `NON_CARGO_RESOURCES_CATALOG` (`credits`, `data`, `darkMatter`), guarded by `assertValidPhysicalGood` and `sanitizePhysicalGoodsMap`.
+- **Deterministic Finite Deposits (`src/scripts/industry.ts`, `src/scripts/procedural.ts`, `src/scripts/engine.ts`):** Seeded per-POI planetary, lunar, and belt `NaturalDeposit` definitions with survey masking, zero repeat-survey farming, and permanent clamped depletion via `consumeDepositUnits` across mining runs and saves.
+- **Facilities, Location Power & 14 Production Recipes (`src/scripts/industry.ts`):** 12 `FacilityType` definitions, discrete per-POI `facilities[]` with `inputBuffer` and `outputBuffer`, `LocationPowerState` demand/brownout throttling (`< 0.25` stalls), all 8 exact §4.5 baseline manufacturing recipes + 5 extractors + powered mineral assay, synchronized to `calendar.simTimeMs` with save/reload idempotency.
+- **Seven Disjoint Inventory Containers (`src/scripts/logistics.ts`, `src/scripts/economy.ts`):** Enforced separation of `ship`, `station` (`owned | leased_storage | withdraw_only | none`), `outpost`, `facility_in`, `facility_out` (`output-only`), `fleet`, and commercial `market.stock` (excluded from private storage); `sellHubGood` warns clearly when goods remain in local storage rather than Ship Cargo Hold.
+- **Unique Research Report Commerce & NPC Solvency (`src/scripts/industry.ts`, `src/scripts/economy.ts`, `src/scripts/engine.ts`):** Global single-sale `ResearchReportRecord`s bought by powered Research/Orbital buyers within finite `creditReserve`; removed zero-input `0.25` market output floor, unbacked `data_buy`/`dm_buy`/`bounty_hunt` contracts, passive Data/Credit generators (`0`), `refineMineralAtStation` instant cash-out, and zero-reserve `resolveFleetCycle` credit printing.
+- **Schema v3 Save Compatibility & Catch-Up (`src/scripts/state.ts`, `src/scripts/engine.ts`):** Preserved `SCHEMA_VERSION = 3` and `starward-frontier-db` (`DB_VERSION = 1`), persisted custom `facilityType` deltas, `depositDeltas`, `researchReports`, and `lastSimulatedSimMs` sector watermarks (`OFFLINE_CAP_REAL_MS` bounded catch-up, zero double-ticking), normalized Helios Anchor to `league` + `leased_storage`, and guarded legacy unclaimed station cargo as `withdraw_only`.
+- **Player-Facing UI (`src/ui/panels.ts`, `src/ui/popups.ts`, `src/ui/shell.ts`):** Added deposit inspectors, interactive facility/power/job cards (`start-facility-job`, `toggle-facility`), Archive Buyer (`sell-research-report`), container permission badges, and Codex report tracking without redesigning navigation or mobile landscape layout.
 
-### 2. Patch Removal & Android Hardening Verification
-- **Patch removed:** Confirmed `starward-hardening.patch` does not exist in the repository root (`test ! -e starward-hardening.patch` passed).
-- **Android generated files:** `android/.gitignore` excludes `app/src/main/assets/public`, `app/src/main/assets/capacitor.config.json`, `app/src/main/assets/capacitor.plugins.json`, `app/src/main/res/xml/config.xml`, and `capacitor-cordova-android-plugins`; `.github/workflows/android-apk.yml` executes `npx cap sync android` before `./gradlew assembleDebug`.
-- **Android hardening confirmed:**
-  - `src/main.ts` registers a single `visibilitychange` listener (`intervalsStarted` guard) that calls `shell.persistState()`, `musicSynth.suspend()`, and `fx.pause()` when hidden, and calls `musicSynth.resume()` and `fx.startLoop()` when visible without creating duplicate timers, audio contexts, or `requestAnimationFrame` loops.
-  - `src/ui/html.ts` exports `escapeHtml()` and is imported across `hud.ts`, `navMenu.ts`, `panels.ts`, `popups.ts`, and `starMap.ts`.
-  - Historical single-file builds and AI Studio handover notes remain moved out of `public/` into `archive/` (`dist/` and synced `android/app/src/main/assets/public/` are **471K**).
-  - Zero active references to `FileProvider`, `fileprovider`, `file_paths`, or `<input type="file">` remain in the repository.
+### 2. Documentation State
+- Created **`Docs/Phase_C.md`** with all 20 required §10.2 sections and the §2.2 source verification matrix.
+- Preserved **`Docs/latest_prompt.md`** and all 19 historical documents in **`Docs/OLD/`** untouched.
 
-### 3. Verification Results
-- `npm ci`: **Passed**.
-- `npm test`: **84/84 tests passed, 0 failed**.
-- `npm run lint` (`tsc --noEmit`): **Passed (0 errors)**.
-- `npm run build` (`vite build`): **Passed (33 modules built into `dist/`)**.
-- `npx cap sync android`: **Passed (`0.071s`)**.
+### 3. Verification Results (Final Run)
+- **`npm test` (`tsx --test tests/*.test.ts`)**: **89 / 89 tests passed, 0 failed** (including 9 new integration tests in `tests/phaseC.test.ts` plus all 80 pre-existing regression tests across `coreCorrections`, `crewScoping`, `flightAndDocking`, `navigationAndExploration`, `postPlaytestStabilization`, `prototypeSystems`, `storage`, `tradeEconomy`, `uiNavigation`, and `androidPackaging`).
+- **`npm run lint` (`tsc --noEmit`)**: **Passed (0 errors)**.
+- **`npm run build` (`vite build`)**: **Passed (`34 modules transformed`, `dist/` built cleanly)**.
+- **Android Packaging Identity:** Preserved `com.ashiuo.starward`, `sensorLandscape`, and `.github/workflows/android-apk.yml` unchanged.
 
-### 4. Remaining Blockers (Not Executable in Container)
-- **Git index cleanup, commit, and push (`ashiuo/Starward` `main`):** `git status` returns `fatal: not a git repository (or any of the parent directories): .git` and this container has no GitHub credentials. Consequently, `git pull`, `git rm --cached` on any previously tracked files under `android/app/src/main/assets/`, committing `chore: finalize repository and Android cleanup`, and pushing to `main` cannot be performed from inside this environment.
-- **GitHub Actions APK workflow run:** Java (`JAVA_HOME`) and Android SDK (`ANDROID_HOME`) are not installed locally, and no push could be made from this sandbox, so the live GitHub Actions APK build and artifact link remain pending external sync/push to `main`.
+### 4. Remaining Blocker (Container VCS & Scope Boundary)
+- **GitHub Commit & Push (`ashiuo/Starward` `main`):** `git status` reports `fatal: not a git repository (or any of the parent directories): .git` and no GitHub credentials exist in this container sandbox; committing (`feat(economy): implement phase C economic core and persistence`), pushing to `main`, and running the GitHub Actions Android APK workflow must be executed from a synced Git checkout.
+- **Deferred Phases:** Phases D (expanded extraction), E (full market/trade AI), and F (player industrial empire) remain strictly out of scope and unimplemented by design.

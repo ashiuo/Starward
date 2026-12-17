@@ -296,15 +296,16 @@ test('Zero-Resource Starting Economy: strictly 0 CR/resources/cargo and legitima
   assert.equal(state.credits, 0);
   assert.equal(state.pendingOfflineSummary?.creditsEarned, 0);
 
-  // Legitimate economic transactions (refining ore when docked or selling goods within approach range of a Hub market) earn credits cleanly from 0 CR
+  // Prototype instant refinery cash-out is retired in Phase C (grants 0 thin-air CR); legitimate market sales earn credits from 0 CR
   flyToSystemPoi(state, 0, stationPoi.id, cursor + 100);
   cursor += 6_100;
   advanceSimulation(state, cursor);
   dockAtStation(state, 0, stationPoi.id, cursor + 100);
   state.cargo.ferronium = 2;
-  refineMineralAtStation(state, 0, stationPoi.id, 'ferronium', cursor + 200);
-  const creditsAfterRefine = state.credits;
-  assert.ok(creditsAfterRefine > 0, 'Station refining produces legitimate credits');
+  const refineRes = refineMineralAtStation(state, 0, stationPoi.id, 'ferronium', cursor + 200);
+  assert.equal(refineRes.sound, 'warn');
+  assert.equal(state.credits, 0, 'Retired instant refinery cash-out never mints credits');
+  assert.equal(state.cargo.ferronium, 2, 'Retired refinery does not consume cargo');
 
   undockFromStation(state, cursor + 300);
   const hubPoi = state.sector.nodes[0].system.pois.find((p) => p.kind === 'planet' && p.hub)!;
@@ -314,7 +315,7 @@ test('Zero-Resource Starting Economy: strictly 0 CR/resources/cargo and legitima
   exploreCelestialBody(state, 0, hubPoi.id, cursor + 50);
   state.cargo.rations = 2;
   sellHubGood(state, 0, hubPoi.id, 'rations', 1, cursor + 100);
-  assert.ok(state.credits > creditsAfterRefine, 'Hub market sale earns legitimate credits');
+  assert.ok(state.credits > 0, 'Hub market sale earns legitimate credits');
 });
 
 test('Safe Game Reset: requires confirmation, clears progression/balances to 0, preserves audio/VFX prefs, saves & loads cleanly', async () => {
