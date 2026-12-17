@@ -1,183 +1,166 @@
-# STARWARD — ANDROID APK BUILD PIPELINE
-
-## Objective
-
-Prepare the existing Starward project for Android installation and automated APK builds through GitHub Actions.
+# STARWARD — APPLY AND VERIFY ANDROID HARDENING PATCH
 
 Repository: `ashiuo/Starward`  
 Target branch: `main`  
-Current source baseline: `9497b9017bd7f853f12bf66883a3fb6c3e900312`
+Patch file: `starward-hardening.patch` (repository root)
 
-This is a packaging and build-infrastructure task. Do not implement gameplay features, redesign interfaces, refactor game systems, or change the save architecture.
+## OBJECTIVE
 
-## 1. Preserve the existing application
+Apply the exact Android hardening and cleanup patch prepared by Claude.
 
-Starward is an existing TypeScript + Vite + DOM/SVG game.
+This is a controlled maintenance task. It is NOT a gameplay development task, architecture rewrite, or opportunity to redesign existing systems.
 
-- Keep the current application architecture.
-- Do not migrate to React or another framework.
-- Preserve the existing IndexedDB save implementation.
-- Preserve the existing game initialization and simulation.
-- Do not modify gameplay mechanics.
-- Do not remove or rename existing files unnecessarily.
+GitHub `main` is the authoritative source of truth.
 
-The Android application must package the actual production build of Starward, not a placeholder screen or a separate prototype.
+## PHASE 1 — SYNCHRONIZE AND INSPECT
 
-## 2. Add Capacitor
+Before modifying anything:
 
-Use the stable Capacitor 8.7.1 packages, pinned consistently:
+1. Synchronize your workspace with the latest `origin/main`.
+2. Verify the current branch and commit SHA.
+3. Confirm that `starward-hardening.patch` exists in the repository root.
+4. Read the patch completely.
+5. Inspect the current Git working tree.
+6. Identify the patch's expected base revision.
+7. Compare that revision with the current repository history.
 
-- `@capacitor/core`
-- `@capacitor/android`
-- `@capacitor/cli`
+Do not overwrite uncommitted user work.
 
-Add the runtime packages to dependencies and the CLI to development dependencies.
+If the patch is incompatible with the current source, STOP and report the exact conflict. Do not force-apply it or silently modify its contents.
 
-Update `package.json` version to `0.1.0`.
+## PHASE 2 — VALIDATE THE PATCH
 
-Generate and commit the updated `package-lock.json`. Do not leave package.json and package-lock.json inconsistent.
+Run:
 
-Create `capacitor.config.ts` with:
+`git apply --check starward-hardening.patch`
 
-- App name: `Starward`
-- App ID: `com.ashiuo.starward`
-- Web directory: `dist`
-- Appropriate Android configuration.
-- No remote development server URL.
+Only proceed if the patch applies cleanly.
 
-The APK must run its bundled application locally.
+Apply the patch using:
 
-## 3. Generate the Android project
+`git apply starward-hardening.patch`
 
-Use the official Capacitor Android platform:
+Do not rewrite Claude's implementation or substitute your own implementation.
 
-`npx cap add android`
+Inspect every changed file and report any unexpected changes.
 
-Generate the native Android project and commit its required source files into the repository.
+## PHASE 3 — VERIFY THE IMPLEMENTATION
 
-Do not commit build outputs, caches, local SDK paths, signing credentials, or generated temporary files.
-
-Configure:
-
-- Application name: Starward.
-- Package ID: `com.ashiuo.starward`.
-- Default orientation: landscape.
-- Android back-button behavior must not accidentally destroy or reset game saves.
-- Preserve the existing orientation handling in the game.
-- Keep the app's content correctly fitted to the device viewport.
-
-Do not force fullscreen or hide system bars unless this can be implemented without breaking the existing viewport and safe-area behavior.
-
-Use a sensible Android minimum SDK supported by Capacitor 8.
-
-## 4. Preserve save behavior
-
-The application must retain IndexedDB persistence inside Android WebView.
+### A. Android background lifecycle
 
 Verify that:
 
-- Save slots initialize correctly.
-- Creating a save works.
-- Saving and reloading works.
-- Switching save slots remains isolated.
-- Restarting the application does not erase saved data.
+- The application detects when it enters the background.
+- An immediate save is triggered when the document becomes hidden.
+- Music playback is suspended.
+- Background animation is paused.
+- Music and animation resume appropriately when the application becomes visible again.
+- Repeated background/foreground transitions do not create duplicate audio contexts, animation loops, or event listeners.
+- Existing save behavior remains compatible.
 
-Important: Android WebView storage is separate from browser storage. Do not claim that existing browser saves automatically transfer to Android.
+Check both the browser visibility lifecycle and the Android/Capacitor lifecycle integration where applicable.
 
-Do not introduce a new save schema or migration merely for APK packaging.
+### B. Production bundle cleanup
 
-## 5. Configure Android versioning
+Verify that:
 
-Set the initial application version to `0.1.0`.
+- Historical builds and AI prompt notes are moved into `archive/`.
+- Archived content is not included in the production application bundle.
+- Actual gameplay assets and source files remain intact.
+- No required runtime resource was accidentally moved or removed.
 
-Configure Android versionCode to increase automatically with each GitHub Actions build, using the workflow run number.
+Compare production bundle sizes before and after if the previous build output is available.
 
-The build must also set a readable versionName containing the application version and build number.
+### C. Android generated files
 
-This is important because subsequent APKs must be installable as updates over earlier test APKs, rather than requiring a fresh installation every time.
+Verify that:
 
-Keep the application ID unchanged between builds.
+- Generated Capacitor web assets are not unnecessarily tracked in Git.
+- `.gitignore` correctly excludes generated files.
+- The Android workflow runs `npx cap sync android` before Gradle compilation.
+- The Android project can be regenerated from the committed source.
+- No required Android configuration was accidentally removed.
 
-## 6. Create GitHub Actions workflow
+### D. Android FileProvider
 
-Create:
+Search the entire repository for references to the removed FileProvider.
 
-`.github/workflows/android-apk.yml`
+Check Android manifests, native source, plugins, application code, and workflows.
 
-Trigger on:
+If any active functionality depends on it, STOP and report the dependency rather than removing functionality.
 
-- Push to `main`.
-- Manual `workflow_dispatch`.
+Save export/import is planned for a future task, so do not introduce an alternative file-sharing implementation now.
 
-The workflow must:
+### E. Shared HTML escaping utility
 
-1. Check out the repository.
-2. Set up Node.js 24.
-3. Set up Java 21.
-4. Configure the Android SDK.
-5. Install npm dependencies reproducibly using `npm ci`.
-6. Run `npm test`.
-7. Run `npm run lint`.
-8. Run `npm run build`.
-9. Run `npx cap sync android`.
-10. Build the debug APK using Gradle.
-11. Upload the APK as a downloadable GitHub Actions artifact.
+Verify that the consolidated `escapeHtml()` implementation preserves the behavior of the previous implementations.
 
-Use maintained GitHub Actions versions.
+Check all call sites and ensure no unsafe HTML insertion was introduced.
 
-Install the Android SDK platform/build tools required by the generated Capacitor project. Do not assume an arbitrary SDK version without checking the project's Gradle configuration.
+## PHASE 4 — REGRESSION TESTS
 
-Build command should produce:
+Run the complete verification sequence:
 
-`android/app/build/outputs/apk/debug/app-debug.apk`
+1. `npm ci`
+2. All automated tests.
+3. TypeScript type checking.
+4. Production Vite build.
+5. `npx cap sync android`.
+6. Android debug APK build using the repository's existing workflow configuration.
 
-Upload the resulting APK with an artifact name such as:
+Do not claim a test passed unless you actually ran it and observed its successful result.
 
-`Starward-Android-0.1.0`
+Check that the APK is generated successfully.
 
-Retain the artifact for a reasonable period, such as 14 days.
+Do not change application versioning, package identity, signing configuration, or gameplay logic unless the patch specifically requires it.
 
-The workflow must fail if tests, type checking, web build, Capacitor synchronization, or Android compilation fail.
+## PHASE 5 — SAVE AND GAMEPLAY PROTECTION
 
-## 7. Documentation
+This patch must not:
 
-Update README.md with a concise Android section explaining:
+- Change the game universe generation algorithm.
+- Change system or sector discovery.
+- Modify save schemas or IndexedDB database versions.
+- Change procedural generation seeds.
+- Modify game economy, missions, navigation, crew, cargo, markets, or exploration.
+- Delete or reset existing save slots.
+- Introduce new starting resources or Credits.
+- Change the landscape orientation.
 
-- Capacitor packaging.
-- How to build locally.
-- Where GitHub Actions publishes the APK.
-- How to download and install the debug APK.
-- The fact that Android and browser save storage are separate.
+The existing bug where new systems appear after saving and reloading is still OPEN. Do not attempt an unrelated fix during this task.
 
-## 8. Verification and delivery
+## PHASE 6 — COMMIT AND PUSH
 
-Before committing:
+If all patch application and verification steps succeed:
 
-- Verify the npm lockfile is synchronized.
-- Run the existing tests.
-- Run TypeScript checking.
-- Run the Vite production build.
-- Verify the Android project configuration.
-- Verify the GitHub Actions YAML.
-- Build the Android debug APK if the environment supports the Android SDK.
+1. Review the final Git diff.
+2. Confirm that no unrelated files or gameplay changes are included.
+3. Remove the uploaded patch file from the committed application repository after successful application, unless there is a specific reason to retain it.
+4. Commit the implementation to `main` with:
 
-Commit all required changes to `main` in one coherent commit:
+`Android hardening and cleanup`
 
-`build(android): add Capacitor Android APK pipeline`
+5. Push the commit to GitHub.
 
-After pushing:
+Do not commit if any critical verification fails.
 
-- Confirm the GitHub Actions workflow actually starts.
-- Inspect the workflow result.
-- If it fails, diagnose and fix the actual error.
-- Do not claim an APK exists until the Android build succeeds and the artifact is uploaded.
+## FINAL REPORT
 
-## Strict exclusions
+Provide:
 
-Do not change game mechanics, economy, exploration, procedural generation, UI behavior, IndexedDB schema, or save compatibility.
+- Previous and new commit SHA.
+- Complete list of changed files.
+- Confirmation that the patch was applied without modification.
+- Test results, including actual counts.
+- TypeScript check result.
+- Production build result.
+- Capacitor synchronization result.
+- Android APK build result.
+- FileProvider dependency check.
+- Any unresolved warnings or issues.
 
-Do not implement Phase C as part of this task.
+Clearly distinguish verified results from checks that could not be performed.
 
-Do not introduce Firebase, cloud saves, authentication, analytics, advertising, or unnecessary plugins.
+Do not start save export/import development or any other new feature.
 
-The final result must be the existing Starward game packaged as a landscape Android application, with a repeatable GitHub Actions APK build.
+**The objective is to safely integrate Claude's patch and establish a verified Android build baseline.**
