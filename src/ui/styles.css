@@ -872,6 +872,42 @@ button:disabled {
   border-bottom: 1px solid rgba(112, 168, 232, 0.16);
 }
 
+.nav-disclosure {
+  border: 1px solid rgba(112, 168, 232, 0.2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-inset);
+}
+
+.nav-disclosure > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 0;
+  cursor: pointer;
+  color: #c4d4e8;
+  list-style: none;
+}
+
+.nav-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.nav-disclosure > summary::after {
+  content: '+';
+  font-size: 1.15rem;
+  color: var(--accent);
+}
+
+.nav-disclosure[open] > summary::after {
+  content: '−';
+}
+
+.nav-disclosure > .nav-tile-grid {
+  padding: 0 8px 8px;
+}
+
 .nav-tile-grid {
   display: flex;
   flex-direction: column;

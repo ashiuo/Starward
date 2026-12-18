@@ -783,6 +783,11 @@ export class StarwardShell {
     }
 
     if (active.kind === 'navMenu') {
+      const expandedSections = new Set(
+        Array.from(this.overlayLayerEl.querySelectorAll<HTMLDetailsElement>('[data-nav-section][open]'))
+          .map((section) => section.dataset.navSection),
+      );
+      const menuScrollTop = this.overlayLayerEl.querySelector<HTMLElement>('.nav-menu-panel')?.scrollTop ?? 0;
       this.overlayLayerEl.hidden = false;
       this.overlayLayerEl.setAttribute('role', 'dialog');
       this.overlayLayerEl.setAttribute('aria-modal', 'true');
@@ -793,6 +798,11 @@ export class StarwardShell {
           </section>
         </div>
       `;
+      this.overlayLayerEl.querySelectorAll<HTMLDetailsElement>('[data-nav-section]').forEach((section) => {
+        section.open = expandedSections.has(section.dataset.navSection);
+      });
+      const menuPanel = this.overlayLayerEl.querySelector<HTMLElement>('.nav-menu-panel');
+      if (menuPanel) menuPanel.scrollTop = menuScrollTop;
       return;
     }
 

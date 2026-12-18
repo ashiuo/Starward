@@ -52,8 +52,8 @@ export function renderNavMenuHtml(state: GameState, activeSystemNodeId: number |
   return `
     <div class="popup-head">
       <div>
-        <div class="popup-kicker">Command &amp; Intent Navigation</div>
-        <h2>Ship &amp; Universe Operations</h2>
+        <div class="popup-kicker">Command</div>
+        <h2>Operations</h2>
       </div>
       <button type="button" class="popup-close" data-action="close-overlay">Map</button>
     </div>
@@ -125,7 +125,8 @@ export function renderNavMenuHtml(state: GameState, activeSystemNodeId: number |
       </section>
 
       <section class="nav-group">
-        <div class="nav-group-title">Crew, Operations &amp; Standing</div>
+        <details class="nav-disclosure" data-nav-section="crew">
+        <summary class="nav-group-title">Crew, Operations &amp; Standing</summary>
         <div class="nav-tile-grid">
           ${menuItem(
             'Crew &amp; Assignments',
@@ -144,15 +145,17 @@ export function renderNavMenuHtml(state: GameState, activeSystemNodeId: number |
             'data-action="open-popup" data-popup="factions"',
           )}
           ${menuItem(
-            'Fleet Hangar (Stage 5 Lock)',
+            'Fleet Hangar',
             state.fleet.length > 0 ? `${state.fleet.length}/${fleetCap} Inspectable` : 'Gated until Stage 5 economy',
             'data-action="open-popup" data-popup="fleet"',
           )}
         </div>
+        </details>
       </section>
 
       <section class="nav-group">
-        <div class="nav-group-title">Records &amp; Settings</div>
+        <details class="nav-disclosure" data-nav-section="records">
+        <summary class="nav-group-title">Records &amp; Settings</summary>
         <div class="nav-tile-grid">
           ${menuItem(
             'Alerts &amp; Telemetry Log',
@@ -176,6 +179,7 @@ export function renderNavMenuHtml(state: GameState, activeSystemNodeId: number |
             'data-action="open-popup" data-popup="codex" data-codex-tab="settings"',
           )}
         </div>
+        </details>
       </section>
     </div>
   `;

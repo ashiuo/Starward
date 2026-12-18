@@ -692,6 +692,17 @@ test('Stage 1: Intent-organized NavMenu preserves exact single ship shortcut and
   assert.equal(shipBtnMatches.length, 1);
 });
 
+test('Navigation keeps secondary sections collapsed with their actions available', () => {
+  const state = createFreshState('slot-1', NOW);
+  const menu = renderNavMenuHtml(state, null);
+  for (const section of ['crew', 'records']) {
+    assert.match(menu, new RegExp(`<details class="nav-disclosure" data-nav-section="${section}">\\s*<summary`));
+  }
+  for (const popup of ['ship', 'cargo', 'crew', 'calendar', 'factions', 'fleet', 'events', 'codex']) {
+    assert.ok(menu.includes(`data-popup="${popup}"`), `${popup} remains available`);
+  }
+});
+
 test('Stage 1: Removes Stage 0 re-survey, mine-again, and free-fleet exploits while gating remote/transit actions and reserved cargo', () => {
   const state = createFreshState('slot-1', NOW);
   const homeNode = state.sector.nodes[0];
