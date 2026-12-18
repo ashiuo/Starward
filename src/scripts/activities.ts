@@ -155,7 +155,7 @@ export const ACTIVITY_RECIPES: ActivityRecipe[] = [
     kind: 'upgrade',
     locationKind: 'ship',
     title: 'Deep-Basin Scanner Overhaul',
-    description: '+3.5 LY Scanner Range and +35 Scanner Power (faster passive scan & multi-system sweeps).',
+    description: 'Improves survey data yield with the ship survey array.',
     requiredCapabilities: ['research_lab'],
     materials: { sparklight: 1 },
     creditsCost: 135,

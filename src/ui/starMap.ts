@@ -1,5 +1,7 @@
 import { escapeHtml } from './html';
-import { getNodeEconomyHeat } from '../scripts/economy';
+import { flightTrailStart } from './flightVisuals';
+import { getFactionTrafficRoutes, getTrafficPosition } from '../scripts/factionTraffic';
+import { getSystemPositions } from '../scripts/orbits';
 import { INITIAL_PRICES } from '../scripts/initialPrices';
 import { calculateDistanceLy } from '../scripts/procedural';
 import { mulberry32 } from '../scripts/rng';
@@ -10,7 +12,6 @@ import {
   getFlagshipSectorPosition,
   getPoiApproachRangePx,
   getPoiDockingRangePx,
-  getScannerRangeLy,
   getWarpDriveSpecs,
   isDockedAt,
   isHeliosAnchorStation,
@@ -127,59 +128,39 @@ function renderCentralConfigSvg(node: SectorNode, cx: number, cy: number): strin
       </g>
     `;
   }
-  if (sys.centralConfig === 'ternary' && sys.stars.length >= 3) {
-    const [a, b, c] = sys.stars;
-    return `
-      <g pointer-events="none">
-        <g class="binary-pivot">
-          <circle cx="${cx - 20}" cy="${cy - 8}" r="${a.radius + 9}" fill="${a.color}" opacity="0.17"/>
-          <circle cx="${cx - 20}" cy="${cy - 8}" r="${a.radius}" fill="${a.color}" stroke="#ffffff" stroke-opacity="0.78" stroke-width="1.2"/>
-          <circle cx="${cx + 18}" cy="${cy - 10}" r="${b.radius + 7}" fill="${b.color}" opacity="0.16"/>
-          <circle cx="${cx + 18}" cy="${cy - 10}" r="${b.radius}" fill="${b.color}" stroke="#ffffff" stroke-opacity="0.72" stroke-width="1"/>
-          <circle cx="${cx + 4}" cy="${cy + 20}" r="${c.radius + 6}" fill="${c.color}" opacity="0.16"/>
-          <circle cx="${cx + 4}" cy="${cy + 20}" r="${c.radius}" fill="${c.color}" stroke="#ffffff" stroke-opacity="0.7" stroke-width="1"/>
-        </g>
-        <text class="node-sublabel" x="${cx}" y="${cy + 44}" text-anchor="middle">${escapeHtml(sys.classification)}</text>
-      </g>
-    `;
-  }
-  if (sys.isBinary && sys.stars.length >= 2) {
-    return `
-      <g pointer-events="none">
-        <g class="binary-pivot">
-          ${sys.stars
-            .slice(0, 2)
-            .map((star, idx) => {
-              const sx = idx === 0 ? cx - 22 : cx + 22;
-              const sy = cy;
-              return `
-                <circle cx="${sx}" cy="${sy}" r="${star.radius + 11}" fill="${star.color}" opacity="0.18"/>
-                <circle cx="${sx}" cy="${sy}" r="${star.radius}" fill="${star.color}" stroke="#ffffff" stroke-opacity="0.75" stroke-width="1.2"/>
-              `;
-            })
-            .join('')}
-        </g>
-        <text class="node-sublabel" x="${cx}" y="${cy + 39}" text-anchor="middle">${escapeHtml(sys.classification)}</text>
-      </g>
-    `;
-  }
-  const s0 = sys.stars[0] || { name: node.name, color: node.color, radius: 21 };
-  return `
-    <g pointer-events="none">
-      <circle cx="${cx}" cy="${cy}" r="${s0.radius + 18}" fill="${s0.color}" opacity="0.15"/>
-      <circle cx="${cx}" cy="${cy}" r="${s0.radius + 7}" fill="${s0.color}" opacity="0.28"/>
-      <circle cx="${cx}" cy="${cy}" r="${s0.radius}" fill="${s0.color}" stroke="#ffffff" stroke-opacity="0.8" stroke-width="1.4"/>
-      <text class="node-sublabel" x="${cx}" y="${cy + s0.radius + 20}" text-anchor="middle">${escapeHtml(s0.name)}</text>
-    </g>
-  `;
+  const count = sys.centralConfig === 'ternary' ? 3 : sys.isBinary ? 2 : 1;
+  const stars: Array<{ name: string; color: string; radius: number }> = sys.stars.slice(0, count);
+  if (!stars.length) stars.push({ name: node.name, color: node.color, radius: 21 });
+  const positions = stars.length === 3 ? [[-20,-8],[18,-10],[4,20]] : stars.length === 2 ? [[-22,0],[22,0]] : [[0,0]];
+  const bodies = stars.map((star, i) => {
+    const x = cx + positions[i][0], y = cy + positions[i][1];
+    const id = `system-star-${node.id}-${i}`;
+    return `<defs>
+      <radialGradient id="${id}-glow">
+        <stop offset="0%" stop-color="${star.color}" stop-opacity="0.9"/>
+        <stop offset="28%" stop-color="${star.color}" stop-opacity="0.45"/>
+        <stop offset="58%" stop-color="${star.color}" stop-opacity="0.13"/>
+        <stop offset="100%" stop-color="${star.color}" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="${id}-core" cx="35%" cy="30%" r="75%">
+        <stop offset="0%" stop-color="#ffffff"/>
+        <stop offset="48%" stop-color="${star.color}"/>
+        <stop offset="100%" stop-color="${star.color}" stop-opacity="0.85"/>
+      </radialGradient>
+    </defs>
+    <circle cx="${x}" cy="${y}" r="${star.radius * 3.8}" fill="url(#${id}-glow)"/>
+    <circle cx="${x}" cy="${y}" r="${star.radius}" fill="url(#${id}-core)" stroke="#ffffff" stroke-opacity="0.75" stroke-width="1.2"/>`;
+  }).join('');
+  return `<g pointer-events="none">${bodies}
+    <text class="node-sublabel" x="${cx}" y="${cy + (stars.length > 1 ? 55 : stars[0].radius + 23)}" text-anchor="middle">${escapeHtml(stars.length > 1 ? sys.classification : stars[0].name)}</text>
+  </g>`;
+
 }
 
 function renderSystemMap(
   state: GameState,
   node: SectorNode,
   now: number,
-  radarAnimAt: number,
-  heatOverlay: boolean,
   selection: ContextSelection,
 ): string {
   const sys = node.system;
@@ -187,7 +168,7 @@ function renderSystemMap(
   const cy = 260;
 
   const starsSvg = renderCentralConfigSvg(node, cx, cy);
-  const activePois = sys.pois.filter((p) => !p.consumed);
+  const activePois = getSystemPositions(node, state.calendar.simTimeMs).filter((p) => !p.consumed);
   // Render planets/bases before moons so moons always win pointer hits near parent planets
   const orderedPois = [
     ...activePois.filter((p) => p.kind !== 'moon'),
@@ -247,15 +228,6 @@ function renderSystemMap(
         `;
       }
 
-      let heatRing = '';
-      const marketForHeat = poi.station?.market || (poi.commercialFacilityDiscovered ? poi.hub?.market : undefined);
-      if (heatOverlay && marketForHeat) {
-        const lowCount = marketForHeat.consumes.filter((g) => (marketForHeat.stock[g] ?? 0) <= 2).length;
-        const highCount = marketForHeat.produces.filter((g) => (marketForHeat.stock[g] ?? 0) >= 10).length;
-        const hCol = lowCount > highCount ? '#ffb469' : highCount > 0 ? '#64f4df' : '#7cc4ff';
-        heatRing = `<circle cx="${poi.x}" cy="${poi.y}" r="${poi.size + 15}" fill="none" stroke="${hCol}" stroke-width="2" stroke-dasharray="4 3" opacity="0.9"/>`;
-      }
-
       const rangeRingRadius = poi.kind === 'base' ? getPoiDockingRangePx(poi) : getPoiApproachRangePx(poi);
       const approachRingSvg =
         isSelected && flagshipHere
@@ -298,12 +270,11 @@ function renderSystemMap(
             : Math.max(13, poi.size + 5);
 
       return `
-        <g class="map-node ${isSelected ? 'selected' : ''}" tabindex="0" role="button" aria-label="${escapeHtml(poi.name)}" data-action="select-poi" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}">
+        <g class="map-node orbiting-poi ${isSelected ? 'selected' : ''}" data-orbit-x="${poi.x}" data-orbit-y="${poi.y}" tabindex="0" role="button" aria-label="${escapeHtml(poi.name)}" data-action="select-poi" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}">
           <circle class="poi-hit-target" cx="${poi.x}" cy="${poi.y}" r="${hitRadius}" fill="transparent"/>
           ${approachRingSvg}
           ${dockedRingSvg}
           ${isSelected ? `<circle pointer-events="none" cx="${poi.x}" cy="${poi.y}" r="${poi.size + 9}" fill="none" stroke="#64f4df" stroke-width="1.8"/>` : ''}
-          ${heatRing}
           ${mission ? `<circle class="node-busy-ring" cx="${poi.x}" cy="${poi.y}" r="${poi.size + 12}"/>` : ''}
           ${shapeSvg}
           <text class="node-label" x="${poi.x}" y="${labelY}" text-anchor="middle">${escapeHtml(poi.name)}</text>
@@ -356,10 +327,11 @@ function renderSystemMap(
   }
 
   const lf = flagshipHere && state.localFlight?.nodeId === node.id ? state.localFlight : null;
+  const localTrailStart = lf ? flightTrailStart({ x: lf.fromX, y: lf.fromY }, shipLocal) : null;
   const localFlightSvg = lf
     ? `<g class="local-flight-group" aria-hidden="true">
          <line class="local-flight-vector" x1="${lf.fromX.toFixed(1)}" y1="${lf.fromY.toFixed(1)}" x2="${lf.toX.toFixed(1)}" y2="${lf.toY.toFixed(1)}" stroke="rgba(100,244,223,0.35)" stroke-width="1.4" stroke-dasharray="4 4"/>
-         <line class="craft-trail local-flight-trail" x1="${lf.fromX.toFixed(1)}" y1="${lf.fromY.toFixed(1)}" x2="${shipLocal.x.toFixed(1)}" y2="${shipLocal.y.toFixed(1)}" stroke="#64f4df" stroke-opacity="0.78"/>
+         <line class="craft-trail local-flight-trail" data-origin-x="${lf.fromX}" data-origin-y="${lf.fromY}" x1="${localTrailStart!.x.toFixed(1)}" y1="${localTrailStart!.y.toFixed(1)}" x2="${shipLocal.x.toFixed(1)}" y2="${shipLocal.y.toFixed(1)}" stroke="#64f4df" stroke-opacity="0.78"/>
          ${
            lf.targetPoiId === null
              ? `<circle cx="${lf.toX.toFixed(1)}" cy="${lf.toY.toFixed(1)}" r="7" fill="none" stroke="#64f4df" stroke-width="1.3" stroke-dasharray="3 2"/>
@@ -382,9 +354,10 @@ function renderSystemMap(
       const y = ay + (target.y - ay) * progress;
       const angle = (Math.atan2(target.y - ay, target.x - ax) * 180) / Math.PI;
       const color = m.kind === 'crew' ? '#64f4df' : '#ffb469';
+      const trailStart = flightTrailStart({ x: ax, y: ay }, { x, y }, 20);
       return `
         <g class="live-craft" data-mission-id="${escapeHtml(m.id)}" data-ax="${ax}" data-ay="${ay}" data-tx="${target.x}" data-ty="${target.y}" data-start="${m.startTime}" data-end="${m.endTime}">
-          <line class="craft-trail" x1="${ax}" y1="${ay}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${color}" stroke-opacity="0.45"/>
+          <line class="craft-trail" x1="${trailStart.x}" y1="${trailStart.y}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${color}" stroke-opacity="0.45"/>
           <g transform="translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${angle.toFixed(1)})">
             ${shipSpriteSvg(m.kind)}
           </g>
@@ -394,6 +367,22 @@ function renderSystemMap(
     .join('');
 
   const isFlagshipSelected = selection?.kind === 'flagship';
+  const factionTrafficSvg = getFactionTrafficRoutes(node, state.calendar.simTimeMs).map(route => {
+    const pos = getTrafficPosition(route, state, now);
+    const color = route.faction === 'league' ? '#55dcca' : '#9ec5ff';
+    const factionName = route.faction === 'league' ? 'Frontier Trade League' : 'Aethel Science Guild';
+    return `<g class="faction-traffic" data-traffic-id="${route.id}" data-node="${node.id}"
+      data-action="open-popup" data-popup="factions" data-faction="${route.faction}" data-push-back="true"
+      tabindex="0" role="button" aria-label="${factionName} ${route.role}">
+      <title>${factionName} · ${route.role} · ${escapeHtml(route.originLabel)} → ${escapeHtml(route.destinationLabel)}</title>
+      <g transform="translate(${pos.x.toFixed(1)},${pos.y.toFixed(1)}) rotate(${pos.angle.toFixed(1)})">
+        <circle r="14" fill="transparent"/>
+        <circle r="9" fill="${color}" fill-opacity=".1" stroke="${color}" stroke-opacity=".65" stroke-width="1"/>
+        <path d="M-8 0 L-3 -3 L4 -3 L8 0 L4 3 L-3 3 Z" fill="${color}" stroke="#eaf6ff" stroke-width=".8"/>
+        ${route.faction === 'guild' ? '<circle r="1.6" fill="#233657"/>' : '<path d="M-3 -3 V3 M1 -3 V3" stroke="#164b49" stroke-width="1"/>'}
+      </g>
+    </g>`;
+  }).join('');
   const flagshipSysSvg = flagshipHere
     ? `<g class="flagship-sprite map-node ${isFlagshipSelected ? 'selected' : ''}" tabindex="0" role="button" data-action="select-flagship" data-flagship="system" data-x="${shipLocal.x.toFixed(1)}" data-y="${shipLocal.y.toFixed(1)}" data-heading="${shipLocal.headingDeg.toFixed(1)}" data-in-transit="${shipLocal.inFlight ? 'true' : 'false'}" data-docked="${dockedAnyHere ? 'true' : 'false'}" transform="translate(${shipLocal.x.toFixed(1)},${shipLocal.y.toFixed(1)}) rotate(${shipLocal.headingDeg.toFixed(1)})" aria-label="Flagship">
          <circle cx="0" cy="0" r="18" fill="transparent"/>
@@ -401,9 +390,6 @@ function renderSystemMap(
          ${shipSpriteSvg('crew')}
        </g>`
     : '';
-
-  const radarPulseSvg =
-    now - radarAnimAt < 1850 ? `<circle class="map-radar-pulse" cx="${cx}" cy="${cy}" r="14"/>` : '';
 
   return `
     <svg class="map-svg" viewBox="0 0 900 520" data-base-w="900" data-base-h="520" preserveAspectRatio="xMidYMid meet" aria-label="Star System Map">
@@ -416,11 +402,11 @@ function renderSystemMap(
       </defs>
       <rect width="900" height="520" fill="url(#sys-glow)"/>
       ${starsSvg}
-      ${radarPulseSvg}
       ${localFlightSvg}
       ${navVectorLocalSvg}
       ${poisSvg}
       ${craftsSvg}
+      ${factionTrafficSvg}
       ${flagshipSysSvg}
     </svg>
   `;
@@ -430,15 +416,13 @@ export function renderStarMap(
   state: GameState,
   activeSystemNodeId: number | null,
   now = Date.now(),
-  radarAnimAt = 0,
   _zoom = 1,
-  heatOverlay = false,
   selection: ContextSelection = null,
 ): string {
   if (activeSystemNodeId !== null) {
     const sysNode = state.sector.nodes.find((n) => n.id === activeSystemNodeId);
     if (sysNode?.system) {
-      return renderSystemMap(state, sysNode, now, radarAnimAt, heatOverlay, selection);
+      return renderSystemMap(state, sysNode, now, selection);
     }
   }
 
@@ -450,8 +434,6 @@ export function renderStarMap(
   const revealedNodes = sector.nodes.filter((n) => n.revealed);
 
   const pxPerLy = INITIAL_PRICES.prototype.pxPerLy;
-  const scanRangeLy = getScannerRangeLy(state);
-  const scanRadiusPx = Math.round(scanRangeLy * pxPerLy);
   const warpSpecs = getWarpDriveSpecs(state);
   const warpRadiusPx = Math.round(warpSpecs.maxRangeLy * pxPerLy);
 
@@ -459,13 +441,9 @@ export function renderStarMap(
     [0.25, 0.5, 0.75].map((f) => `<line class="map-grid-line" x1="0" y1="${Math.round(h * f)}" x2="${w}" y2="${Math.round(h * f)}"/>`).join('') +
     [0.25, 0.5, 0.75].map((f) => `<line class="map-grid-line" x1="${Math.round(w * f)}" y1="0" x2="${Math.round(w * f)}" y2="${h}"/>`).join('');
 
-  // Fog illumination discs behind revealed stars (unrevealed systems stay completely hidden)
-  const fogClearingsSvg = revealedNodes
-    .map(
-      (n) =>
-        `<circle cx="${n.x}" cy="${n.y}" r="${n.entered ? 95 : 70}" fill="${n.color}" opacity="${n.entered ? '0.075' : '0.045'}"/>`,
-    )
-    .join('');
+  const starGlowDefs = revealedNodes.map((n) => `<radialGradient id="star-glow-${n.id}"><stop offset="0%" stop-color="${n.color}" stop-opacity="0.8"/><stop offset="20%" stop-color="${n.color}" stop-opacity="0.36"/><stop offset="50%" stop-color="${n.color}" stop-opacity="0.12"/><stop offset="100%" stop-color="${n.color}" stop-opacity="0"/></radialGradient>`).join('');
+  const starCoreDefs = revealedNodes.map((n) => `<radialGradient id="star-core-${n.id}" cx="35%" cy="30%" r="70%"><stop offset="0%" stop-color="#ffffff"/><stop offset="40%" stop-color="${n.color}"/><stop offset="100%" stop-color="${n.color}" stop-opacity="0.8"/></radialGradient>`).join('');
+  const fogClearingsSvg = revealedNodes.map((n) => `<circle cx="${n.x}" cy="${n.y}" r="${n.size * 5}" fill="url(#star-glow-${n.id})" pointer-events="none"/>`).join('');
 
   // Only connect edges between already revealed systems so fog never leaks unknown nodes
   const edgesSvg = sector.edges
@@ -512,10 +490,11 @@ export function renderStarMap(
 
   const shipPos = getFlagshipSectorPosition(state);
   const travel = state.shipTravel;
+  const sectorTrailStart = travel ? flightTrailStart({ x: travel.fromX, y: travel.fromY }, shipPos) : null;
   const travelTrajectorySvg = travel
     ? `<g class="ship-flight-group" aria-hidden="true">
          <line class="ship-flight-vector" x1="${travel.fromX.toFixed(1)}" y1="${travel.fromY.toFixed(1)}" x2="${travel.toX.toFixed(1)}" y2="${travel.toY.toFixed(1)}" stroke="rgba(100,244,223,0.35)" stroke-width="1.5" stroke-dasharray="5 5"/>
-         <line class="craft-trail ship-flight-trail" x1="${travel.fromX.toFixed(1)}" y1="${travel.fromY.toFixed(1)}" x2="${shipPos.x.toFixed(1)}" y2="${shipPos.y.toFixed(1)}" stroke="#64f4df" stroke-opacity="0.72"/>
+         <line class="craft-trail ship-flight-trail" data-origin-x="${travel.fromX}" data-origin-y="${travel.fromY}" x1="${sectorTrailStart!.x.toFixed(1)}" y1="${sectorTrailStart!.y.toFixed(1)}" x2="${shipPos.x.toFixed(1)}" y2="${shipPos.y.toFixed(1)}" stroke="#64f4df" stroke-opacity="0.72"/>
        </g>`
     : '';
 
@@ -548,14 +527,7 @@ export function renderStarMap(
             ? `<circle cx="${node.x - node.size - 5}" cy="${node.y - node.size + 1}" r="3" fill="#ffd984" stroke="#ffffff" stroke-width="0.6"/>`
             : '';
 
-      const heat = heatOverlay ? getNodeEconomyHeat(node) : null;
-      const heatRingSvg = heat
-        ? `<circle cx="${node.x}" cy="${node.y}" r="${node.size + 17}" fill="none" stroke="${heat.status === 'shortage' ? '#ffb469' : heat.status === 'surplus' ? '#64f4df' : '#7cc4ff'}" stroke-width="2" stroke-dasharray="4 3"/>`
-        : '';
-
-      const statusLabel = heat
-        ? heat.hotSummary
-        : isFlagshipHere
+      const statusLabel = isFlagshipHere
           ? 'FLAGSHIP HERE'
           : isInboundTarget
             ? 'EN ROUTE'
@@ -571,11 +543,10 @@ export function renderStarMap(
         <g class="map-node ${isSelected ? 'selected' : ''}" tabindex="0" role="button" aria-label="${escapeHtml(node.name)}" data-action="select-node" data-node="${node.id}">
           <circle cx="${node.x}" cy="${node.y}" r="${node.size + 16}" fill="transparent"/>
           <circle class="node-ring" cx="${node.x}" cy="${node.y}" r="${node.size + 10}" ${isSelected ? 'style="stroke:#64f4df;stroke-width:2;stroke-dasharray:none"' : ''}/>
-          ${heatRingSvg}
           ${mission ? `<circle class="node-busy-ring" cx="${node.x}" cy="${node.y}" r="${node.size + 14}"/>` : ''}
           ${hasAnomaly ? `<circle class="node-anom-ring" cx="${node.x}" cy="${node.y}" r="${node.size + 15}"/>` : ''}
           ${ringSvg}
-          <circle class="node-core" cx="${node.x}" cy="${node.y}" r="${node.size}" fill="${node.color}" stroke="${node.entered ? '#ffffff' : 'rgba(255,255,255,0.52)'}" stroke-width="${node.entered ? 1.8 : 1.1}" style="color:${node.color}"/>
+          <circle class="node-core" cx="${node.x}" cy="${node.y}" r="${node.size}" fill="url(#star-core-${node.id})" stroke="${node.entered ? '#ffffff' : 'rgba(255,255,255,0.52)'}" stroke-width="${node.entered ? 1.8 : 1.1}" style="color:${node.color}"/>
           ${configBadge}
           <text class="node-label" x="${node.x}" y="${node.y + node.size + 17}" text-anchor="middle">${escapeHtml(node.name)}</text>
           <text class="node-sublabel" x="${node.x}" y="${node.y + node.size + 28}" text-anchor="middle">${escapeHtml(statusLabel)}</text>
@@ -614,9 +585,10 @@ export function renderStarMap(
       const y = ay + (target.y - ay) * progress;
       const angle = (Math.atan2(target.y - ay, target.x - ax) * 180) / Math.PI;
       const color = m.kind === 'crew' ? '#64f4df' : '#ffb469';
+      const trailStart = flightTrailStart({ x: ax, y: ay }, { x, y }, 20);
       return `
         <g class="live-craft" data-mission-id="${escapeHtml(m.id)}" data-ax="${ax}" data-ay="${ay}" data-tx="${target.x}" data-ty="${target.y}" data-start="${m.startTime}" data-end="${m.endTime}">
-          <line class="craft-trail" x1="${ax}" y1="${ay}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${color}" stroke-opacity="0.45"/>
+          <line class="craft-trail" x1="${trailStart.x}" y1="${trailStart.y}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${color}" stroke-opacity="0.45"/>
           <g transform="translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${angle.toFixed(1)})">
             ${shipSpriteSvg(m.kind)}
           </g>
@@ -637,9 +609,10 @@ export function renderStarMap(
       const y = a.y + (b.y - a.y) * progress;
       const angle = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
       const col = f.order === 'bounty' ? '#ff7a7a' : f.order === 'explore' ? '#7cc4ff' : '#64f4df';
+      const trailStart = flightTrailStart(a, { x, y }, 20);
       return `
         <g class="live-craft fleet-craft" data-mission-id="${escapeHtml(f.id)}" data-ax="${a.x}" data-ay="${a.y}" data-tx="${b.x}" data-ty="${b.y}" data-start="${f.cycleStart}" data-end="${f.cycleEnd}">
-          <line class="craft-trail" x1="${a.x}" y1="${a.y}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${col}" stroke-opacity="0.5"/>
+          <line class="craft-trail" x1="${trailStart.x}" y1="${trailStart.y}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${col}" stroke-opacity="0.5"/>
           <g transform="translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${angle.toFixed(1)})">
             ${shipSpriteSvg('fleet', col)}
           </g>
@@ -648,14 +621,29 @@ export function renderStarMap(
     })
     .join('');
 
-  const radarPulseSvg =
-    now - radarAnimAt < 1850 ? `<circle class="map-radar-pulse" cx="${curNode.x}" cy="${curNode.y}" r="14"/>` : '';
+  // At sector scale these markers indicate local traffic, rather than individual positions.
+  const trafficMarkers = revealedNodes.filter(n => n.entered).slice(0, 12).flatMap(n =>
+    getFactionTrafficRoutes(n).map((route, index) => {
+      const color = route.faction === 'league' ? '#55dcca' : '#9ec5ff';
+      const x = n.x + (index === 0 ? -1 : 1) * (n.size + 15);
+      const y = n.y - n.size - 9;
+      const name = route.faction === 'league' ? 'Frontier Trade League' : 'Aethel Science Guild';
+      return `<g class="faction-marker" tabindex="0" role="button" aria-label="${name} local traffic"
+        data-action="open-popup" data-popup="factions" data-faction="${route.faction}" data-push-back="true">
+        <title>${name} · Local traffic</title>
+        <circle cx="${x}" cy="${y}" r="9" fill="transparent"/>
+        <path d="M ${x - 5} ${y + 3} L ${x} ${y - 5} L ${x + 5} ${y + 3} Z" fill="${color}" stroke="#eaf6ff" stroke-width=".8"/>
+      </g>`;
+    })
+  ).join('');
 
   return `
     <svg class="map-svg" viewBox="0 0 ${w} ${h}" data-base-w="${w}" data-base-h="${h}" preserveAspectRatio="xMidYMid meet" aria-label="Procedural Star Sector Map">
       <defs>
+        ${starGlowDefs}
+        ${starCoreDefs}
         <radialGradient id="nebula-bg" cx="50%" cy="48%" r="64%">
-          <stop offset="0%" stop-color="${sector.nebulaTint}" stop-opacity="0.18"/>
+          <stop offset="0%" stop-color="${sector.nebulaTint}" stop-opacity="0.28"/>
           <stop offset="68%" stop-color="#061224" stop-opacity="0.06"/>
           <stop offset="100%" stop-color="#020612" stop-opacity="0"/>
         </radialGradient>
@@ -663,16 +651,15 @@ export function renderStarMap(
       <rect width="${w}" height="${h}" fill="url(#nebula-bg)"/>
       ${gridLines}
       ${fogClearingsSvg}
-      <circle cx="${curNode.x}" cy="${curNode.y}" r="${scanRadiusPx}" fill="none" stroke="rgba(100,244,223,0.22)" stroke-width="1.1" stroke-dasharray="4 6"/>
       <circle cx="${curNode.x}" cy="${curNode.y}" r="${warpRadiusPx}" fill="none" stroke="rgba(183,140,255,0.28)" stroke-width="1.1" stroke-dasharray="7 5"/>
       ${edgesSvg}
       ${travelTrajectorySvg}
       ${navVectorSvg}
-      ${radarPulseSvg}
       ${nodesSvg}
       ${neighborsSvg}
       ${craftsSvg}
       ${fleetSvg}
+      ${trafficMarkers}
       ${flagshipSectorSvg}
     </svg>
   `;

@@ -1,4 +1,6 @@
 import { escapeHtml } from './html';
+import { EXPLORATION_FOCUS } from './explorationFocus';
+import { getOrbitalPoi } from '../scripts/orbits';
 import { getStationCapabilities, ACTIVITY_RECIPES, CAPABILITY_LABELS, evaluateRecipeEligibility, getOutpostCapabilities, type ActivityRecipe } from '../scripts/activities';
 import {
   CYCLES_PER_PERIOD,
@@ -15,7 +17,7 @@ import {
   filterEvents,
   getUnacknowledgedCriticalEvents,
 } from '../scripts/events';
-import { getGoodDef, goodIconSvg, GOODS_LIST, type GoodId } from '../scripts/goods';
+import { getGoodDef, goodIconSvg, goodIllustrationSvg, GOODS_LIST, type GoodId } from '../scripts/goods';
 import {
   FACILITY_TYPE_CATALOG,
   getBufferUsedUnits,
@@ -48,8 +50,6 @@ import {
   getFlagshipSectorPosition,
   getPoiApproachRangePx,
   getPoiDockingRangePx,
-  getScannerPower,
-  getScannerRangeLy,
   getWarpDriveSpecs,
   isDockedAt,
   isHeliosAnchorStation,
@@ -362,8 +362,7 @@ export function renderContextDrawerHtml(
   if (!selection) return '';
   const curNode = state.sector.nodes.find((n) => n.id === state.currentNodeId) || state.sector.nodes[0];
   const warpSpecs = getWarpDriveSpecs(state);
-  const scanRangeLy = getScannerRangeLy(state);
-  const warpPowered = evaluatePowerNetwork(state).activeModules.includes('warpDrive');
+  const warpPowered = true;
 
   const shipPos = getFlagshipSectorPosition(state);
 
@@ -390,12 +389,8 @@ export function renderContextDrawerHtml(
     const localPct = activeLocalFlight
       ? Math.min(100, Math.round((activeLocalFlight.elapsedMs / Math.max(1, activeLocalFlight.durationMs)) * 100))
       : 0;
-    const powerSnap = evaluatePowerNetwork(state);
     const cargoUsed = usedCargoWeight(state);
     const cargoMax = maxCargoCapacity(state);
-    const activeOps =
-      state.activities.filter((a) => a.status === 'active' || a.status === 'scheduled').length +
-      state.missions.length;
 
     const locationLabel = state.shipTravel
       ? `In Warp Transit (${travelPct}%)`
@@ -414,7 +409,7 @@ export function renderContextDrawerHtml(
         : localTargetCoord
           ? `Sublight course plotted to local coordinates <b class="num">${escapeHtml(localTargetCoord)}</b> inside <b>${escapeHtml(curNode.name)}</b>.`
           : dockedPoi
-            ? `Moored at <b>${escapeHtml(dockedPoi.name)}</b> in <b>${escapeHtml(curNode.name)}</b>. Station markets, warehouse storage, and engineering bays are accessible. Undock to maneuver or warp.`
+            ? `Moored at <b>${escapeHtml(dockedPoi.name)}</b> in <b>${escapeHtml(curNode.name)}</b>. Station markets and warehouse storage are accessible. Undock to maneuver or warp.`
             : `Holding local position (<span class="num">${Math.round(localPos.x)}, ${Math.round(localPos.y)}</span>) in <b>${escapeHtml(curNode.name)}</b> (${escapeHtml(state.sector.name)}).`;
 
     return `
@@ -427,9 +422,7 @@ export function renderContextDrawerHtml(
       </div>
       <div class="stat-grid" style="grid-template-columns:1fr 1fr">
         <div class="stat-tile"><span>Location Status</span><b>${locationLabel}</b></div>
-        <div class="stat-tile"><span>${state.shipTravel ? 'Destination' : 'Hull · Warp'}</span><b class="num">${state.shipTravel ? escapeHtml(destNode?.name || 'System') : `${Math.round(state.ship.hullHp)}/${state.ship.hullMax} · ${Math.floor(state.warpCharge)}%`}</b></div>
         <div class="stat-tile"><span>Cargo Hold</span><b class="num">${cargoUsed}/${cargoMax}t</b></div>
-        <div class="stat-tile"><span>Power · Ops</span><b class="num">${powerSnap.deliveredMw}/${powerSnap.reactorEffectiveMw} MW · ${activeOps}</b></div>
       </div>
       <p class="dim" style="font-size:0.82rem">${summaryLine}</p>
       <div class="drawer-actions">
@@ -443,7 +436,6 @@ export function renderContextDrawerHtml(
             ? `<button type="button" class="warn-btn" data-action="cancel-local-flight">Cancel Course (All Stop)</button>`
             : ''
         }
-        <button type="button" class="${dockedPoi ? '' : 'primary'}" data-action="open-popup" data-popup="ship" data-tab="power" data-push-back="true">Ship Systems &amp; Power</button>
         <button type="button" data-action="open-popup" data-popup="cargo" data-push-back="true">Cargo Hold &amp; Transfers</button>
         <button type="button" data-action="open-popup" data-popup="crew" data-push-back="true">Crew Roster</button>
         ${
@@ -464,7 +456,7 @@ export function renderContextDrawerHtml(
       const coordCheck = validateSystemCoordinates(selection.worldX, selection.worldY);
       const isHere = !state.shipTravel && state.currentNodeId === sysNode.id;
       const dockedHere = isHere && isDockedAt(state, sysNode.id);
-      const enginesPowered = evaluatePowerNetwork(state).activeModules.includes('engines');
+      const enginesPowered = true;
       const localPos = getFlagshipLocalPosition(state);
       const distPx = isHere ? Math.round(Math.hypot(selection.worldX - localPos.x, selection.worldY - localPos.y)) : null;
       const activeFlight = isHere && state.localFlight?.nodeId === sysNode.id ? state.localFlight : null;
@@ -512,8 +504,6 @@ export function renderContextDrawerHtml(
     }
 
     const distLy = calculateDistanceLy(shipPos.x, shipPos.y, selection.worldX, selection.worldY);
-    const sectorMapped = areAllSectorTargetsMapped(state);
-    const scannerPowered = evaluatePowerNetwork(state).activeModules.includes('scanner');
 
     return `
       <div class="drawer-head">
@@ -526,11 +516,9 @@ export function renderContextDrawerHtml(
       <div class="stat-grid" style="grid-template-columns:1fr 1fr">
         <div class="stat-tile"><span>Sector Grid</span><b class="num">${Math.round(selection.worldX)}, ${Math.round(selection.worldY)}</b></div>
         <div class="stat-tile"><span>From Flagship</span><b class="num">${distLy} LY</b></div>
-        <div class="stat-tile"><span>Radar Reach</span><b class="num" style="color:${distLy <= scanRangeLy ? 'var(--accent)' : 'var(--dim)'}">${distLy <= scanRangeLy ? 'Within Scan' : `${scanRangeLy} LY Max`}</b></div>
         <div class="stat-tile"><span>Warp Reach</span><b class="num" style="color:${distLy <= warpSpecs.maxRangeLy ? 'var(--accent)' : 'var(--warn)'}">${distLy <= warpSpecs.maxRangeLy ? 'In Warp Range' : `${warpSpecs.maxRangeLy} LY Max`}</b></div>
       </div>
       <p class="dim" style="font-size:0.82rem">Open interstellar space in <b>${escapeHtml(state.sector.name)}</b>. Warp Drive locks onto revealed star beacons; enter a star system map to plot free sublight coordinates.</p>
-      ${sectorMapped ? '<div class="dim" style="font-size:0.78rem">All star systems and neighbor beacons in this sector are already revealed.</div>' : ''}
       <div class="drawer-actions">
         ${
           !state.shipTravel && curNode.entered
@@ -538,9 +526,6 @@ export function renderContextDrawerHtml(
             : ''
         }
         <button type="button" data-action="select-flagship">Inspect Flagship</button>
-        <button type="button" data-action="radar-scan" ${sectorMapped || !scannerPowered ? 'disabled' : ''}>
-          ${sectorMapped ? 'Sector Fully Mapped' : !scannerPowered ? 'Radar Offline (Check Power)' : `Run Radar Scan (${scanRangeLy} LY)`}
-        </button>
       </div>
     `;
   }
@@ -670,16 +655,13 @@ export function renderContextDrawerHtml(
         }
         <button type="button" data-action="inspect-node" data-node="${node.id}" data-push-back="true">Full Ops &amp; Probes</button>
       </div>
-      <div class="dim" style="font-size:0.75rem;margin-top:8px">
-        Scanner range: <b class="num">${scanRangeLy} LY</b> · Power: <b class="num">${getScannerPower(state)}</b>
-      </div>
     `;
   }
 
   // System POI selected
   if (selection.kind === 'poi') {
     const node = state.sector.nodes.find((n) => n.id === selection.nodeId);
-    const poi = node?.system?.pois.find((p) => p.id === selection.poiId);
+    const poi = node && getOrbitalPoi(node, selection.poiId, state.calendar.simTimeMs);
     if (!node || !poi) return '';
     const isHere = isShipStationedAt(state, node.id);
     const remoteReason = getRemoteActionReason(state, node.name);
@@ -692,7 +674,7 @@ export function renderContextDrawerHtml(
     const distPx = getDistanceToPoi(state, node.id, poi.id);
     const rangeLimit = poi.kind === 'base' ? getPoiDockingRangePx(poi) : getPoiApproachRangePx(poi);
     const withinOpRange = poi.kind === 'base' ? inDockRange : inApproach;
-    const enginesPowered = evaluatePowerNetwork(state).activeModules.includes('engines');
+    const enginesPowered = true;
     const flyPct =
       flyingHere && state.localFlight
         ? Math.min(100, Math.round((state.localFlight.elapsedMs / Math.max(1, state.localFlight.durationMs)) * 100))
@@ -796,7 +778,7 @@ export function renderContextDrawerHtml(
       const facList = poi.facilities || [];
       const activeJobs = facList.filter((f) => f.activeJob && f.activeJob.status !== 'completed').length;
       const facSummaryHtml =
-        facList.length > 0
+        !EXPLORATION_FOCUS && facList.length > 0
           ? `<div class="dim" style="font-size:0.76rem;margin-bottom:6px">
                <b>Infrastructure:</b> ${facList.length} Facility module(s)${poi.locationPower ? ` · Power ${poi.locationPower.allocatedMw}/${poi.locationPower.supplyMw} MW` : ''}${activeJobs > 0 ? ` · <b style="color:var(--accent)">${activeJobs} Job(s) Active</b>` : ''}
              </div>`
@@ -834,14 +816,14 @@ export function renderContextDrawerHtml(
             ${commercialKnown ? 'Open Hub Market &amp; Reconnaissance' : 'Open Surface Intel &amp; Probe Dispatch'}
           </button>
           ${
-            hub && !hub.outpostSettled
+            !EXPLORATION_FOCUS && hub && !hub.outpostSettled
               ? `<button type="button" class="${canSettle ? 'primary' : ''}" data-action="settle-outpost" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" ${canSettle ? '' : 'disabled'}>
                    Settle Outpost (${INITIAL_PRICES.outpost.settleCredits} CR, 2 Rat, 2 Wat)
                  </button>`
               : ''
           }
           ${
-            outpostView
+            !EXPLORATION_FOCUS && outpostView
               ? `<button type="button" data-action="open-popup" data-popup="cargo" data-target="${escapeHtml(outpostView.key)}" data-push-back="true" ${canOperateLocal ? '' : 'disabled'}>
                    Outpost Storage (${outpostView.usedCapacity}/${outpostView.maxCapacity}u)
                  </button>`
@@ -849,7 +831,7 @@ export function renderContextDrawerHtml(
           }
         </div>
         ${
-          outpostRecipes.length > 0
+          !EXPLORATION_FOCUS && outpostRecipes.length > 0
             ? `<div class="popup-kicker" style="margin-top:8px">Outpost Operations</div>` +
               outpostRecipes
                 .map((r) => {
@@ -877,7 +859,7 @@ export function renderContextDrawerHtml(
       const stView = getLocationInventoryView(state, { kind: 'station', depth: state.sector.depth, nodeId: node.id, poiId: poi.id });
       const dockCdSec = Math.max(8, INITIAL_PRICES.station.dockCooldownSec - (st.level - 1) * 2);
       const dockRem = st.lastDockAt > 0 ? Math.max(0, Math.ceil((st.lastDockAt + dockCdSec * 1000 - now) / 1000)) : 0;
-      const stRecipes = ACTIVITY_RECIPES.filter((r) => r.locationKind === 'ship' || r.locationKind === 'station');
+      const stRecipes = ACTIVITY_RECIPES.filter((r) => r.locationKind === 'station');
       const canDockBtn = isHere && !dockedElsewhere && !flyingHere && !flyingOther && inDockRange;
 
       const stFacilities = poi.facilities || [];
@@ -923,10 +905,10 @@ export function renderContextDrawerHtml(
             Transfer Ship ↔ Station Storage
           </button>
           <button type="button" data-action="inspect-poi" data-node="${node.id}" data-poi="${escapeHtml(poi.id)}" data-push-back="true">
-            Full Station Console (Refinery &amp; Contracts)
+            Full Station Console (${EXPLORATION_FOCUS ? 'Market &amp; Contracts' : 'Refinery &amp; Contracts'})
           </button>
         </div>
-        <details class="disclosure-panel" style="margin-top:8px">
+        ${EXPLORATION_FOCUS ? '' : `<details class="disclosure-panel" style="margin-top:8px">
           <summary>Facility Operations (${stRecipes.length} Recipes)</summary>
           <div class="disclosure-body">
             ${stRecipes
@@ -944,27 +926,12 @@ export function renderContextDrawerHtml(
               })
               .join('')}
           </div>
-        </details>
+        </details>`}
       `;
     }
 
     // Asteroid belt / Deposit / Encounter
-    const fieldDeposits = poi.deposits || [];
-    const fieldDepositsHtml =
-      fieldDeposits.length > 0
-        ? `<div class="stat-tile" style="margin:6px 0">
-             <span>Finite Resource Deposits</span>
-             ${fieldDeposits
-               .map((d) => {
-                 const name = d.surveyState === 'unscanned' ? 'Unscanned Vein' : getGoodDef(d.resourceId).name;
-                 const qtyStr = d.depleted
-                   ? '<span class="state-chip crit">DEPLETED</span>'
-                   : `<span class="num">${d.remainingQuantity}/${d.initialQuantity}u</span>`;
-                 return `<div class="dim" style="font-size:0.76rem;display:flex;justify-content:space-between;gap:6px"><span>• ${escapeHtml(name)}</span>${qtyStr}</div>`;
-               })
-               .join('')}
-           </div>`
-        : '';
+    const fieldDepositsHtml = renderPoiDepositsSectionHtml(poi);
 
     return `
       <div class="drawer-head">
@@ -1116,238 +1083,77 @@ export function renderPowerSectionHtml(state: GameState): string {
 
 export function renderCargoTransfersPopupHtml(
   state: GameState,
-  targetKeyParam: string | undefined,
+  _targetKeyParam: string | undefined,
   qty: number,
   backLabel?: string | null,
   detailId?: string,
 ): { html: string; narrow: boolean; hasDrawer: boolean } {
-  const allViews = listAllLocationInventories(state);
-  const shipView = allViews.find((v) => v.kind === 'ship')!;
-  const otherViews = allViews.filter((v) => v.kind !== 'ship');
-  const inTransit = Boolean(state.shipTravel);
-
-  const accessibleViews = otherViews.filter((v) => !inTransit && v.reachableForTransfer);
-  const remoteViews = otherViews.filter((v) => inTransit || !v.reachableForTransfer);
-
-  const chosenOther =
-    otherViews.find((v) => v.key === targetKeyParam) ||
-    accessibleViews[0] ||
-    remoteViews[0] ||
-    null;
-
-  const cargoPct = Math.round((usedCargoWeight(state) / Math.max(1, maxCargoCapacity(state))) * 100);
-  const transferReady = Boolean(chosenOther && !inTransit && chosenOther.reachableForTransfer);
-
+  const views = listAllLocationInventories(state);
+  const ship = views.find((v) => v.kind === 'ship')!;
+  const dock = isDockedAt(state)
+    ? views.find((v) => v.ref.kind === 'station' && v.ref.nodeId === state.currentNodeId &&
+        v.ref.poiId === state.dockedStation?.poiId && v.reachableForTransfer)
+    : undefined;
+  const pct = Math.min(100, Math.round(ship.usedCapacity / Math.max(1, ship.maxCapacity) * 100));
   let drawerHtml: string | null = null;
   if (detailId?.startsWith('good:')) {
-    const gid = detailId.slice(5) as GoodId;
-    if (getGoodDef(gid)) {
-      drawerHtml = renderGoodDetailDrawer(state, gid);
-    }
-  }
-
-  const renderInvColumn = (
-    roleTitle: string,
-    view: typeof shipView | null,
-    counterpart: typeof shipView | null,
-    dirToCounterpart: 'ship->other' | 'other->ship',
-  ) => {
-    if (!view) {
-      return `
-        <div class="entity-card cargo-inv-card">
-          <div>
-            <div class="popup-kicker">${escapeHtml(roleTitle)}</div>
-            <b>No Physical Storage Selected</b>
-            <p class="dim" style="margin-top:6px">Dock at Helios Anchor Starter Storage, claim a docked Station, or settle a Planetary Outpost to transfer physical cargo.</p>
+    const id = detailId.slice(5) as GoodId;
+    const good = getGoodDef(id);
+    if (good) {
+      const available = getAvailableQtyAtLocation(ship, id);
+      const held = Math.floor(ship.held[id] || 0);
+      const dockStock = dock ? getAvailableQtyAtLocation(dock, id) : 0;
+      const storeMax = dock?.canDeposit ? Math.min(available, Math.floor((dock.maxCapacity - dock.usedCapacity) / good.weight)) : 0;
+      const loadMax = dock?.canWithdraw ? Math.min(dockStock, Math.floor((ship.maxCapacity - ship.usedCapacity) / good.weight)) : 0;
+      const max = Math.min(15, Math.max(available, storeMax, loadMax));
+      const amount = Math.max(1, Math.min(qty, max));
+      drawerHtml = `
+        ${renderDetailCloseHeader('Resource details')}
+        <div class="cargo-detail-art" style="--resource-color:${good.color}">${goodIllustrationSvg(id, 96)}</div>
+        <h3>${escapeHtml(good.name)}</h3>
+        <div class="cargo-detail-meta">${good.rarity} · ${good.weight} t per unit</div>
+        <p>${escapeHtml(good.description)}</p>
+        <div class="cargo-detail-section"><b>Uses</b><p>${escapeHtml(good.usage)}</p></div>
+        <div class="cargo-detail-section"><b>Found or produced</b><p>${escapeHtml(good.origin)}</p></div>
+        ${held > available ? `<p class="dim">Reserved: ${held - available}</p>` : ''}
+        ${max > 0 ? `<div class="cargo-detail-actions">
+          <div class="slider-row cargo-quantity">
+            <label for="cargo-quantity">Quantity</label>
+            <input id="cargo-quantity" type="range" min="1" max="${max}" value="${amount}" data-action="trade-slider"/>
+            <b class="num">${amount}</b>
           </div>
-        </div>
+          ${storeMax > 0 && dock ? `<button type="button" class="primary" data-cargo-label="Store" data-cargo-max="${storeMax}" data-action="transfer-good" data-from="ship" data-to="${escapeHtml(dock.key)}" data-good="${id}" data-qty="${Math.min(amount, storeMax)}">Store ${Math.min(amount, storeMax)}</button>` : ''}
+          ${loadMax > 0 && dock ? `<button type="button" class="primary" data-cargo-label="Load" data-cargo-max="${loadMax}" data-action="transfer-good" data-from="${escapeHtml(dock.key)}" data-to="ship" data-good="${id}" data-qty="${Math.min(amount, loadMax)}">Load ${Math.min(amount, loadMax)}</button>` : ''}
+          ${available > 0 ? `<button type="button" class="danger" data-cargo-label="Jettison" data-cargo-max="${available}" data-action="ask-jettison-cargo" data-good="${id}" data-qty="${Math.min(amount, available)}">Jettison ${Math.min(amount, available)}</button>` : ''}
+        </div>` : ''}
       `;
     }
-    const items = GOODS_LIST.filter((g) => (view.held[g.id] || 0) > 0 || (view.reserved[g.id] || 0) > 0);
-    const counterpartReachable = Boolean(counterpart && !inTransit && counterpart.reachableForTransfer);
-    const colReachable = !inTransit && view.reachableForTransfer && counterpartReachable;
-    const canTransferDirection = colReachable && view.canWithdraw && Boolean(counterpart?.canDeposit);
-    const capPct = Math.min(100, Math.round((view.usedCapacity / Math.max(1, view.maxCapacity)) * 100));
-    const freeUnits = Math.max(0, view.maxCapacity - view.usedCapacity);
-    const containerAccessBadge =
-      view.kind === 'facility_in'
-        ? '<span class="state-chip on">FACILITY INPUT BUFFER</span>'
-        : view.kind === 'facility_out'
-          ? '<span class="state-chip off">OUTPUT BUFFER · WITHDRAW ONLY</span>'
-          : view.storageRights === 'leased_storage'
-            ? '<span class="state-chip on">LEASED STARTER STORAGE</span>'
-            : view.storageRights === 'withdraw_only'
-              ? '<span class="state-chip off">WITHDRAW ONLY</span>'
-              : '';
-
-    return `
-      <div class="entity-card cargo-inv-card ${view.kind !== 'ship' && !colReachable ? 'cargo-inv-locked' : ''}">
-        <div>
-          <div class="popup-kicker">${escapeHtml(roleTitle)}</div>
-          <div class="cargo-inv-head">
-            <div>
-              <b>${escapeHtml(view.label)}</b> ${containerAccessBadge}
-              <div class="dim" style="font-size:0.78rem">${escapeHtml(view.sublabel)}</div>
-            </div>
-            <span class="cargo-cap-readout num">${view.usedCapacity}/${view.maxCapacity}u (${freeUnits}u free)</span>
-          </div>
-          <div class="bar"><i style="width:${capPct}%"></i></div>
-          ${
-            view.kind !== 'ship'
-              ? colReachable
-                ? `<div class="cargo-status-ok">${view.kind === 'facility_out' ? 'Output Ready — Withdraw produced goods to Flagship Hold.' : view.storageRights === 'withdraw_only' ? 'Legacy Withdraw Ready — Claim station before depositing more.' : `Transfer Available — Flagship connected to ${escapeHtml(view.label)}.`}</div>`
-                : `<div class="warn-callout" style="margin-top:8px">${escapeHtml(view.unreachableReason || 'Location out of physical transfer range.')}</div>`
-              : ''
-          }
-        </div>
-        <div class="cargo-item-list">
-          ${
-            items.length === 0
-              ? `<div class="dim" style="padding:10px 0">Storage is empty.</div>`
-              : items
-                  .map((g) => {
-                    const held = Math.floor(view.held[g.id] || 0);
-                    const res = getReservedQtyAtLocation(view, g.id);
-                    const avail = getAvailableQtyAtLocation(view, g.id);
-                    const dstFree = counterpart ? Math.max(0, counterpart.maxCapacity - counterpart.usedCapacity) : 0;
-                    const dstFit = Math.floor(dstFree / g.weight);
-                    const moveQty = Math.min(qty, avail, dstFit > 0 ? dstFit : avail);
-                    const canSend = canTransferDirection && avail > 0 && dstFit > 0;
-                    const fromK = dirToCounterpart === 'ship->other' ? shipView.key : view.key;
-                    const toK = dirToCounterpart === 'ship->other' ? counterpart?.key || '' : shipView.key;
-                    const lockedBtnLabel = !colReachable
-                      ? 'Locked'
-                      : !view.canWithdraw
-                        ? 'Withdraw Blocked'
-                        : !counterpart?.canDeposit
-                          ? counterpart?.kind === 'facility_out'
-                            ? 'Output Only'
-                            : 'Withdraw Only'
-                          : dstFit <= 0 && avail > 0
-                            ? 'Dest Full'
-                            : dirToCounterpart === 'ship->other'
-                              ? `Store ${moveQty} →`
-                              : `← Load ${moveQty}`;
-                    return `
-                      <div class="row-item" style="padding:7px 0">
-                        <div>
-                          <b style="display:inline-flex;align-items:center">${goodIconSvg(g.id, 16)}${escapeHtml(g.name)}</b>
-                          <div class="dim num" style="font-size:0.76rem">
-                            Held ${held} · Free ${avail} (${g.weight}u/ea)${res > 0 ? ` · <span style="color:var(--warn)">${res} Reserved</span>` : ''}
-                          </div>
-                        </div>
-                        <div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;align-items:center">
-                          <button type="button" class="${canSend ? 'primary' : ''}" style="min-height:36px;padding:4px 10px;font-size:0.78rem" data-action="transfer-good" data-from="${escapeHtml(fromK)}" data-to="${escapeHtml(toK)}" data-good="${g.id}" data-qty="${qty}" ${canSend ? '' : 'disabled'}>
-                            ${lockedBtnLabel}
-                          </button>
-                          ${
-                            dirToCounterpart === 'ship->other'
-                              ? `<button type="button" class="danger" style="min-height:36px;padding:4px 9px;font-size:0.76rem" data-action="ask-jettison-cargo" data-good="${g.id}" data-qty="${Math.min(qty, avail)}" ${avail > 0 ? '' : 'disabled'}>Jettison</button>`
-                              : ''
-                          }
-                          ${arrowBtn(`good:${g.id}`, detailId, `Inspect ${g.name} details`)}
-                        </div>
-                      </div>
-                    `;
-                  })
-                  .join('')
-          }
-        </div>
-        ${
-          canTransferDirection && counterpart && items.some((g) => getAvailableQtyAtLocation(view, g.id) > 0)
-            ? `<button type="button" style="min-height:38px" data-action="transfer-all" data-from="${escapeHtml(dirToCounterpart === 'ship->other' ? shipView.key : view.key)}" data-to="${escapeHtml(dirToCounterpart === 'ship->other' ? counterpart.key : shipView.key)}">
-                 ${dirToCounterpart === 'ship->other' ? `Store All Free → ${escapeHtml(counterpart.label)}` : `← Load All Free to Ship`}
-               </button>`
-            : ''
-        }
-      </div>
-    `;
-  };
-
+  }
   const mainHtml = `
-    <div class="popup-head">
-      <div>
-        <div class="popup-kicker">Physical Location-Bound Inventories · Markets Separate</div>
-        <h2>Cargo Hold &amp; Zero-Time Transfers</h2>
+    <div class="popup-head"><div><div class="popup-kicker">Ship inventory</div><h2>Cargo Hold</h2></div>
+      ${renderOverlayControls(backLabel, 'Close')}</div>
+    <div class="cargo-capacity-panel">
+      <div class="cargo-capacity-heading">
+        <div><span class="cargo-caption">Hold capacity</span><strong class="num">${ship.usedCapacity} / ${ship.maxCapacity} t</strong></div>
+        <span class="cargo-free-capacity num">${Math.max(0, ship.maxCapacity - ship.usedCapacity)} t free</span>
       </div>
-      ${renderOverlayControls(backLabel, 'Close')}
+      <div class="cargo-capacity-track" role="progressbar" aria-label="Cargo capacity" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>
     </div>
-
-    ${inTransit ? `<div class="warn-callout" style="margin-bottom:10px">Flagship is currently in warp transit — cargo transfers between ship and facilities pause until arrival.</div>` : ''}
-
-    <div class="stat-grid" style="margin-top:0">
-      <div class="stat-tile"><span>Source: Ship Hold</span><b class="num">${shipView.usedCapacity} / ${shipView.maxCapacity}u (${cargoPct}%)</b></div>
-      <div class="stat-tile"><span>Selected Target</span><b>${chosenOther ? escapeHtml(chosenOther.label) : 'None Available'}</b></div>
-      <div class="stat-tile"><span>Transfer Access</span><b style="color:${transferReady ? 'var(--accent)' : 'var(--warn)'}">${transferReady ? 'Connected (0s Transfer)' : inTransit ? 'Paused in Warp' : chosenOther ? 'Unavailable (Remote / Locked)' : 'No Warehouse'}</b></div>
-    </div>
-
-    <div class="cargo-isolation-note dim">
-      Physical storage transfers operate strictly between your Flagship Hold and a physically connected local facility (Docked Station Warehouse, Approached Planetary Outpost, or Local Fleet Vessel). Commercial Markets remain separate. Click <b>▶</b> on any item for commodity details.
-    </div>
-
-    <div class="cargo-targets-section">
-      <div class="cargo-group-block">
-        <div class="cargo-group-label">Physically Connected Locations (Transfer Ready)</div>
-        <div class="cargo-target-row">
-          ${
-            accessibleViews.length === 0
-              ? `<span class="dim" style="font-size:0.78rem">No warehouses currently docked or within local transfer range.</span>`
-              : accessibleViews
-                  .map(
-                    (ov) => `<button type="button" class="${chosenOther?.key === ov.key ? 'primary' : ''}" data-action="select-cargo-target" data-target="${escapeHtml(ov.key)}">
-                      ${escapeHtml(ov.label)} <span class="num">(${ov.usedCapacity}/${ov.maxCapacity}u)</span>
-                    </button>`,
-                  )
-                  .join('')
-          }
-        </div>
-      </div>
-
-      ${
-        remoteViews.length > 0
-          ? `<div class="cargo-group-block">
-               <div class="cargo-group-label">Discovered Remote / Locked Locations (Inspect Only · Transfer Unavailable)</div>
-               <div class="cargo-target-row">
-                 ${remoteViews
-                   .map((ov) => {
-                     const statusTag = inTransit
-                       ? 'Transit'
-                       : ov.unreachableReason?.includes('Claim')
-                         ? 'Unclaimed'
-                         : ov.unreachableReason?.includes('Dock') || ov.unreachableReason?.includes('dock')
-                           ? 'Not Docked'
-                           : 'Remote';
-                     return `<button type="button" class="cargo-remote-btn ${chosenOther?.key === ov.key ? 'active-remote' : ''}" data-action="select-cargo-target" data-target="${escapeHtml(ov.key)}" title="${escapeHtml(ov.unreachableReason || 'Unavailable for transfer')}">
-                       ${escapeHtml(ov.label)} · ${statusTag}
-                     </button>`;
-                   })
-                   .join('')}
-               </div>
-             </div>`
-          : ''
-      }
-    </div>
-
-    <div class="slider-row">
-      <span class="dim" style="font-size:0.8rem">Batch / Jettison Qty</span>
-      <button type="button" class="slider-arrow-btn" data-action="step-slider" data-delta="-1">◀</button>
-      <input type="range" min="1" max="15" value="${Math.min(15, qty)}" data-action="trade-slider"/>
-      <button type="button" class="slider-arrow-btn" data-action="step-slider" data-delta="1">▶</button>
-      <b class="num" style="min-width:26px;text-align:right">${qty}×</b>
-    </div>
-
-    <div class="transfer-grid">
-      ${renderInvColumn('Source · Flagship Cargo Hold', shipView, chosenOther, 'ship->other')}
-      ${renderInvColumn(transferReady ? 'Connected Destination · Transfer Ready' : 'Unavailable Destination · View Only', chosenOther, shipView, 'other->ship')}
+    <div class="cargo-resource-heading"><h3>Resources</h3><span>Select a card for details</span></div>
+    <div class="cargo-resource-grid" aria-label="Cargo resources">
+      ${GOODS_LIST.map((g) => {
+        const held = Math.floor(ship.held[g.id] || 0);
+        const open = detailId === `good:${g.id}`;
+        return `<button type="button" class="cargo-resource-card ${held ? 'has-stock' : ''} ${open ? 'active' : ''}" style="--resource-color:${g.color}" data-action="toggle-detail" data-detail="good:${g.id}" aria-expanded="${open}">
+          <span class="cargo-resource-art" aria-hidden="true">${goodIllustrationSvg(g.id)}</span>
+          <span class="cargo-resource-name">${escapeHtml(g.name)}</span>
+          <span class="cargo-resource-qty num">${held} in hold</span>
+        </button>`;
+      }).join('')}
     </div>
   `;
-
   const wrapped = wrapWithDrawer(mainHtml, drawerHtml);
-  return {
-    narrow: false,
-    hasDrawer: wrapped.hasDrawer,
-    html: wrapped.html,
-  };
+  return { html: wrapped.html, hasDrawer: wrapped.hasDrawer, narrow: false };
 }
 
 export function renderCalendarPopupHtml(state: GameState, backLabel?: string | null): { html: string; narrow: boolean; hasDrawer: boolean } {
@@ -1356,8 +1162,6 @@ export function renderCalendarPopupHtml(state: GameState, backLabel?: string | n
     { s: 0, lbl: 'Pause ||' },
     { s: 1, lbl: '1×' },
     { s: 2, lbl: '2×' },
-    { s: 4, lbl: '4×' },
-    { s: 8, lbl: '8×' },
   ];
   const curNode = state.sector.nodes.find((n) => n.id === state.currentNodeId) || state.sector.nodes[0];
   const dockedSt = isDockedAt(state, curNode.id)
@@ -1518,7 +1322,6 @@ export function renderCriticalAlertsPopupHtml(state: GameState): { html: string;
               )
               .join('')}
             <div style="display:flex;justify-content:space-between;gap:8px;margin-top:12px">
-              <button type="button" data-action="open-popup" data-popup="ship" data-tab="power" data-push-back="true">Inspect Power</button>
               <button type="button" class="primary" data-action="ack-critical" data-id="all">Acknowledge All &amp; Resume Sim</button>
             </div>
           `
@@ -1529,74 +1332,20 @@ export function renderCriticalAlertsPopupHtml(state: GameState): { html: string;
 
 export function renderEventsHistoryPopupHtml(
   state: GameState,
-  filters: EventFilterState,
+  _filters: EventFilterState,
   backLabel?: string | null,
 ): { html: string; narrow: boolean; hasDrawer: boolean } {
-  const filtered = filterEvents(
-    state.events,
-    filters,
-    (ms) => getStarwardDateParts(ms).cycle,
-  );
-  const severities: Array<EventSeverity | 'all'> = ['all', 'critical', 'important', 'routine'];
-  const categories: Array<EventCategory | 'all'> = ['all', 'ship', 'power', 'exploration', 'construction', 'economy', 'research', 'crew'];
-
   return {
-    narrow: false,
+    narrow: true,
     hasDrawer: false,
-    html: `
-      <div class="popup-head">
-        <div>
-          <div class="popup-kicker">Chronological Ship Telemetry</div>
-          <h2>Event &amp; Alert History (${filtered.length})</h2>
-        </div>
-        ${renderOverlayControls(backLabel, 'Close')}
-      </div>
-
-      <div class="row-item" style="padding:4px 0 10px">
-        <div style="display:flex;gap:6px;flex-wrap:wrap">
-          ${severities
-            .map(
-              (sv) => `<button type="button" class="${filters.severity === sv ? 'primary' : ''}" style="min-height:30px;padding:3px 9px;font-size:0.76rem" data-action="filter-events-sev" data-val="${sv}">${sv.toUpperCase()}</button>`,
-            )
-            .join('')}
-        </div>
-      </div>
-
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
-        ${categories
-          .map(
-            (cat) => `<button type="button" class="${filters.category === cat ? 'primary' : ''}" style="min-height:28px;padding:2px 8px;font-size:0.74rem" data-action="filter-events-cat" data-val="${cat}">${cat.toUpperCase()}</button>`,
-          )
-          .join('')}
-      </div>
-
-      ${
-        filtered.length === 0
-          ? `<div class="dim" style="padding:16px 0">No events match current filter.</div>`
-          : filtered
-              .slice(0, 40)
-              .map(
-                (e) => `
-                <div class="row-item" style="padding:8px 0">
-                  <div>
-                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                      <span class="state-chip ${e.severity === 'critical' ? 'crit' : e.severity === 'important' ? 'off' : 'on'}">${e.severity.toUpperCase()}</span>
-                      <b>${escapeHtml(e.title)}</b>
-                      <span class="dim num" style="font-size:0.75rem">${formatStarwardDateShort(e.simTimeMs)}</span>
-                    </div>
-                    <div class="dim" style="font-size:0.8rem">${escapeHtml(e.detail)}</div>
-                  </div>
-                  ${
-                    !e.acknowledged
-                      ? `<button type="button" style="min-height:30px;padding:3px 9px;font-size:0.76rem" data-action="ack-critical" data-id="${escapeHtml(e.id)}">Ack</button>`
-                      : ''
-                  }
-                </div>
-              `,
-              )
-              .join('')
-      }
-    `,
+    html: `<div class="popup-head"><h2>Alerts &amp; Activity</h2>${renderOverlayControls(backLabel, 'Close')}</div>
+      <div class="drawer-actions"><button type="button" data-action="ack-all-events">Mark all read</button></div>
+      ${state.events.length ? state.events.slice(0, 30).map((e) => `
+        <div class="row-item"><div><b>${escapeHtml(e.title)}</b>
+          <div class="dim">${escapeHtml(e.detail)}</div>
+          <small class="dim">${formatStarwardDateShort(e.simTimeMs)}</small></div>
+          ${!e.acknowledged ? `<button type="button" data-action="read-event" data-id="${escapeHtml(e.id)}">Read</button>` : ''}
+        </div>`).join('') : '<p class="dim">No alerts yet.</p>'}`,
   };
 }
 
@@ -1629,7 +1378,6 @@ export function renderOfflineSummaryPopupHtml(state: GameState): { html: string;
               <div class="stat-tile"><span>Real Time Away</span><b class="num">${formatDuration(sum.elapsedRealSec)}</b><div class="dim" style="font-size:0.74rem">${sum.elapsedRealSec > sum.cappedRealSec ? 'Capped at 24h max' : 'Full interval simulated'}</div></div>
               <div class="stat-tile"><span>Starward Elapsed</span><b class="num">${formatStarwardDuration(sum.elapsedSimMs)}</b></div>
               <div class="stat-tile"><span>Passive Gains</span><b class="num">+${sum.dataEarned} Data</b></div>
-              <div class="stat-tile"><span>Passive Scans</span><b class="num">${sum.passiveSystemsFound} System(s)</b></div>
             </div>
             ${
               sum.completedActivities.length > 0
@@ -1683,11 +1431,11 @@ export function renderPrototypeNotePopupHtml(backLabel?: string | null): { html:
       <div class="entity-card" style="margin-bottom:10px">
         <b>Active Prototype Loops (Implemented &amp; Testable)</b>
         <div class="dim" style="font-size:0.82rem;line-height:1.55">
-          • <b>Fog &amp; Discovery:</b> Sector 1 begins with only Helios Anchor revealed; other systems stay hidden in fog until Radar Sweep or Powered Passive Scanners locate them in LY range.<br/>
+          • <b>Fog &amp; Discovery:</b> Sector 1 begins with only Helios Anchor revealed; automatic system discovery is disabled.<br/>
           • <b>Lazy Solar Systems &amp; Moons:</b> Systems generate deterministically on first warp entry (Single, Binary, Ternary, or Black Hole) with independently selectable Moons.<br/>
           • <b>Power Network:</b> Single Reactor (Output/Efficiency/Reliability/Damage), Distributor Limit, Reserve, and 4 preset + Custom reorderable Load Shedding profiles. Critical Life Support failure auto-pauses sim.<br/>
           • <b>Physical Location Inventories:</b> Instant 0s transfers Ship ↔ Station / Outpost / Fleet. Ship upgrades draw exclusively from Flagship Cargo.<br/>
-          • <b>Starward Calendar:</b> 100s/100m/20h Cycle, 7C Week, 28C Period, 12P Year, ||/1×/2×/4×/8× speeds, 24h capped 1× offline return summary, and Scheduled Activities with immediate reservation.
+          • <b>Starward Calendar:</b> 100s/100m/20h Cycle, 7C Week, 28C Period, 12P Year, ||/1×/2× speeds, 24h capped 1× offline return summary, and Scheduled Activities with immediate reservation.
         </div>
       </div>
       <div class="entity-card" style="border-color:rgba(255,180,105,0.45)">
@@ -1705,45 +1453,35 @@ export function renderPrototypeNotePopupHtml(backLabel?: string | null): { html:
 
 export function renderPoiDepositsSectionHtml(poi: SystemPoi): string {
   const deposits = poi.deposits || [];
-  if (deposits.length === 0) return '';
+  if (!deposits.length) return '';
 
-  return `
-    <div style="margin-top:12px">
-      <div class="popup-kicker">Persistent Natural Deposits (${deposits.length})</div>
-      ${deposits
-        .map((d) => {
-          const masked = !poi.explored && d.surveyState === 'unscanned';
-          if (masked) {
-            return `
-              <div class="row-item">
-                <div>
-                  <b>Unconfirmed Geological Deposit</b>
-                  <div class="dim" style="font-size:0.78rem">Survey the surface within approach range to reveal composition and remaining reserves.</div>
-                </div>
-                <span class="state-chip off">UNSCANNED</span>
-              </div>
-            `;
-          }
-          const good = getGoodDef(d.resourceId);
-          const pct = d.initialQuantity > 0 ? Math.max(0, Math.min(100, Math.round((d.remainingQuantity / d.initialQuantity) * 100))) : 0;
-          const facNames = d.suitableFacilityTypes.map((ft) => FACILITY_TYPE_CATALOG[ft].label).join(', ');
-          return `
-            <div class="entity-card" style="margin-top:8px">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-                <div>
-                  <b style="display:inline-flex;align-items:center">${goodIconSvg(good.id, 16)}${escapeHtml(good.name)} Deposit</b>
-                  <div class="dim num" style="font-size:0.76rem">Remaining: ${d.remainingQuantity} / ${d.initialQuantity} units (${pct}%) · Quality x${d.quality} · Diff ${d.difficulty}</div>
-                  <div class="dim" style="font-size:0.74rem">Extraction Facility: ${escapeHtml(facNames)} · Base Rate ${d.baseRatePerCycle}/cycle</div>
-                </div>
-                <span class="state-chip ${d.depleted ? 'crit' : 'on'}">${d.depleted ? 'DEPLETED' : d.surveyState.toUpperCase()}</span>
-              </div>
-              <div class="bar"><i style="width:${pct}%"></i></div>
-            </div>
-          `;
-        })
-        .join('')}
+  return `<section class="extraction-deposits">
+    <div class="extraction-heading"><h3>Resource deposits</h3><span>${deposits.length} detected</span></div>
+    <div class="extraction-grid">
+      ${deposits.map((d) => {
+        if (!poi.explored && d.surveyState === 'unscanned') {
+          return `<article class="extraction-card unknown">
+            <div class="extraction-art" aria-hidden="true">?</div>
+            <div><h4>Unidentified deposit</h4><p>Survey the surface to reveal composition.</p></div>
+          </article>`;
+        }
+        const good = getGoodDef(d.resourceId);
+        const pct = d.initialQuantity > 0 ? Math.max(0, Math.min(100, Math.round(d.remainingQuantity / d.initialQuantity * 100))) : 0;
+        const facilities = d.suitableFacilityTypes.map(ft => FACILITY_TYPE_CATALOG[ft].label).join(', ');
+        return `<article class="extraction-card" style="--resource-color:${good.color}">
+          <div class="extraction-art" aria-hidden="true">${goodIllustrationSvg(good.id, 48)}</div>
+          <div class="extraction-card-body">
+            <div class="extraction-title"><h4>${escapeHtml(good.name)}</h4><span>${d.depleted ? 'Depleted' : 'Available'}</span></div>
+            <p class="num">${d.remainingQuantity} / ${d.initialQuantity} units</p>
+            <div class="extraction-meter" aria-label="${pct}% remaining"><i style="width:${pct}%"></i></div>
+            <details><summary>Deposit details</summary>
+              <p>Quality ×${d.quality} · Difficulty ${d.difficulty}<br>Base rate ${d.baseRatePerCycle}/cycle<br>${escapeHtml(facilities)}</p>
+            </details>
+          </div>
+        </article>`;
+      }).join('')}
     </div>
-  `;
+  </section>`;
 }
 
 export function renderPoiFacilitiesSectionHtml(
@@ -1756,133 +1494,84 @@ export function renderPoiFacilitiesSectionHtml(
   const power = poi.locationPower;
   const controlAllowed = poi.accessPolicy?.facilityControlAllowed === true;
   const ownerLabel = poi.ownership?.owner?.label || 'Unclaimed';
+  const powerHtml = power ? `<details class="facility-grid-info">
+    <summary>Location power · ${power.allocatedMw} / ${power.supplyMw} MW</summary>
+    <p>Demand ${power.demandMw} MW · ${Math.round(power.powerRatio * 100)}% supplied<br>
+      Reserve ${Math.round(power.reserveMwSec)} / ${power.reserveMaxMwSec} MWs · ${power.operational ? 'Operational' : 'Offline'}</p>
+  </details>` : '';
+  if (!facilities.length) return powerHtml;
 
-  const powerHtml = power
-    ? `
-      <div class="stat-grid" style="margin:8px 0">
-        <div class="stat-tile"><span>Location Power</span><b class="num">${power.allocatedMw} / ${power.supplyMw} MW</b><div class="dim" style="font-size:0.74rem">Demand ${power.demandMw} MW · Ratio ${Math.round(power.powerRatio * 100)}%</div></div>
-        <div class="stat-tile"><span>Local Reserve</span><b class="num">${Math.round(power.reserveMwSec)} / ${power.reserveMaxMwSec} MWs</b><div class="dim" style="font-size:0.74rem">${power.operational ? 'Grid Operational' : 'Grid Offline'}</div></div>
-        <div class="stat-tile"><span>Authority &amp; Control</span><b>${escapeHtml(ownerLabel)}</b><div class="dim" style="font-size:0.74rem">${controlAllowed ? 'Player Control Active' : 'Read-Only (NPC / Unclaimed)'}</div></div>
-      </div>
-    `
-    : '';
-
-  if (facilities.length === 0) {
-    return powerHtml;
-  }
-
-  const formatBufferSummary = (buf: Partial<Record<GoodId, number>>) => {
-    const entries = GOODS_LIST.filter((g) => (buf[g.id] || 0) > 0).map((g) => `${Math.floor(buf[g.id] || 0)}× ${g.name}`);
-    return entries.length > 0 ? entries.join(', ') : 'Empty';
+  const formatBuffer = (buf: Partial<Record<GoodId, number>>) => {
+    const entries = GOODS_LIST.filter(g => (buf[g.id] || 0) > 0)
+      .map(g => `${Math.floor(buf[g.id] || 0)} × ${g.name}`);
+    return entries.join(', ') || 'Empty';
   };
 
-  const facCards = facilities
-    .map((fac) => {
-      const def = FACILITY_TYPE_CATALOG[fac.facilityType];
-      const inUsed = getBufferUsedUnits(fac.inputBuffer);
-      const outUsed = getBufferUsedUnits(fac.outputBuffer);
-      const canControlThis = controlAllowed || fac.owner.kind === 'player' || fac.operator.kind === 'player';
-      const job = fac.activeJob;
-      const activeRecipe = job ? getProductionRecipe(job.recipeId) : undefined;
-      const jobPct = job ? Math.min(100, Math.round((job.progressSimMs / Math.max(1, job.durationSimMs)) * 100)) : 0;
-      const jobRemMs = job ? Math.max(0, job.durationSimMs - job.progressSimMs) : 0;
-      const compatibleRecipes = getRecipesForFacilityType(fac.facilityType);
-
-      const chipClass =
-        fac.operationalState === 'active' || fac.operationalState === 'idle'
-          ? 'on'
-          : fac.operationalState === 'underpowered' || fac.operationalState === 'paused'
-            ? 'off'
-            : 'crit';
-
-      const inKey = `facin:${state.sector.depth}:${nodeId}:${poi.id}:${fac.id}`;
-      const outKey = `facout:${state.sector.depth}:${nodeId}:${poi.id}:${fac.id}`;
-
-      const jobHtml =
-        job && job.status !== 'completed'
-          ? `
-            <div class="stat-tile" style="margin-top:8px">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-                <span>Active Production Job · ${escapeHtml(activeRecipe?.title || job.recipeId)}</span>
-                <span class="num">${jobPct}%</span>
-              </div>
-              <div class="dim" style="font-size:0.76rem">
-                ${job.blockerReason ? `<b style="color:var(--warn)">${escapeHtml(job.blockerReason)}</b>` : `Running · Est. ${formatStarwardDuration(jobRemMs)} remaining (${Math.round(fac.powerRatio * 100)}% power)`}
-              </div>
-              <div class="bar"><i style="width:${jobPct}%"></i></div>
-            </div>
-          `
-          : '';
-
-      const recipeRows = compatibleRecipes
-        .map((r) => {
-          const inputsOk = hasInputsInFacilityBuffer(fac, r);
-          const inDesc = Object.entries(r.inputs)
-            .map(([gid, q]) => `${q}× ${getGoodDef(gid as GoodId).name}`)
-            .join(' + ');
-          const outDesc = [
-            ...Object.entries(r.outputs).map(([gid, q]) => `${q}× ${getGoodDef(gid as GoodId).name}`),
-            ...(r.dataOutput ? [`+${r.dataOutput} Data`] : []),
-          ].join(', ');
-          const depDesc = r.usesDepositResource ? `Draws ${r.depositUnitsPerCycle ?? 1}× ${getGoodDef(r.usesDepositResource).name} deposit` : '';
-          const busyJob = Boolean(job && job.status !== 'completed');
-          const canStart = canControlThis && inOpRange && fac.enabled && !busyJob && inputsOk.ok;
-          return `
-            <div class="mini-recipe">
-              <div>
-                <b>${escapeHtml(r.title)}</b> <span class="dim num" style="font-size:0.74rem">(${formatStarwardDuration(r.durationSimMs)} · ${r.energyDemandMw} MW)</span>
-                <div class="dim" style="font-size:0.74rem">
-                  ${inDesc ? `In: ${escapeHtml(inDesc)}` : depDesc ? escapeHtml(depDesc) : 'No inputs'} → Out: ${escapeHtml(outDesc)}
-                  ${!inputsOk.ok && inputsOk.missingGood ? ` · <span style="color:var(--warn)">Need ${escapeHtml(getGoodDef(inputsOk.missingGood).name)} in Input Buffer</span>` : ''}
-                </div>
-              </div>
-              <button type="button" class="${canStart ? 'primary' : ''}" style="min-height:32px;padding:4px 10px;font-size:0.76rem" data-action="start-facility-job" data-node="${nodeId}" data-poi="${escapeHtml(poi.id)}" data-facility="${escapeHtml(fac.id)}" data-recipe="${escapeHtml(r.id)}" ${canStart ? '' : 'disabled'}>
-                ${busyJob ? 'Busy' : 'Run Job'}
-              </button>
-            </div>
-          `;
-        })
-        .join('');
-
-      return `
-        <div class="entity-card" style="margin-top:8px">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap">
-            <div>
-              <b>${escapeHtml(fac.label)}</b> <span class="badge-count">Lv.${fac.level}</span>
-              <span class="state-chip ${chipClass}">${fac.operationalState.replace(/_/g, ' ').toUpperCase()}</span>
-              <div class="dim" style="font-size:0.76rem">${escapeHtml(def.description)}</div>
-              <div class="dim num" style="font-size:0.74rem">Owner: ${escapeHtml(fac.owner.label || fac.owner.id)} · Power ${fac.energyAllocatedMw}/${fac.energyDemandMw} MW</div>
-            </div>
-            <button type="button" style="min-height:32px;padding:4px 10px;font-size:0.76rem" data-action="toggle-facility" data-node="${nodeId}" data-poi="${escapeHtml(poi.id)}" data-facility="${escapeHtml(fac.id)}" ${canControlThis && inOpRange ? '' : 'disabled'}>
-              ${fac.enabled ? 'Disable' : 'Enable'}
-            </button>
-          </div>
-          <div class="stat-grid" style="grid-template-columns:1fr 1fr;margin:8px 0 4px">
-            <div class="stat-tile">
-              <span>Input Buffer (${inUsed}/${fac.inputCapacityUnits}u)</span>
-              <div class="dim" style="font-size:0.74rem;margin:2px 0 6px">${escapeHtml(formatBufferSummary(fac.inputBuffer))}</div>
-              <button type="button" style="min-height:28px;padding:2px 8px;font-size:0.74rem" data-action="open-popup" data-popup="cargo" data-target="${escapeHtml(inKey)}" data-push-back="true" ${canControlThis && inOpRange ? '' : 'disabled'}>Deliver Inputs</button>
-            </div>
-            <div class="stat-tile">
-              <span>Output Buffer (${outUsed}/${fac.outputCapacityUnits}u)</span>
-              <div class="dim" style="font-size:0.74rem;margin:2px 0 6px">${escapeHtml(formatBufferSummary(fac.outputBuffer))}</div>
-              <button type="button" style="min-height:28px;padding:2px 8px;font-size:0.74rem" data-action="open-popup" data-popup="cargo" data-target="${escapeHtml(outKey)}" data-push-back="true" ${canControlThis && inOpRange ? '' : 'disabled'}>Collect Outputs</button>
-            </div>
-          </div>
-          ${jobHtml}
-          ${recipeRows ? `<div style="margin-top:8px">${recipeRows}</div>` : ''}
+  const cards = facilities.map(fac => {
+    const def = FACILITY_TYPE_CATALOG[fac.facilityType];
+    const recipes = getRecipesForFacilityType(fac.facilityType);
+    const outputIds = [...new Set(recipes.flatMap(r => Object.keys(r.outputs) as GoodId[]))];
+    const outputNames = outputIds.map(id => getGoodDef(id).name);
+    const art = outputIds[0] ? goodIllustrationSvg(outputIds[0], 52) :
+      `<svg viewBox="0 0 48 48" width="42" height="42" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 40V22l12-8v9l12-8v9h12v16zM32 24V7h7l2 17M11 31h5m5 0h5m5 0h5"/></svg>`;
+    const canControl = controlAllowed || fac.owner.kind === 'player' || fac.operator.kind === 'player';
+    const canToggle = controlAllowed || fac.owner.kind === 'player' || !poi.accessPolicy;
+    const job = fac.activeJob && fac.activeJob.status !== 'completed' ? fac.activeJob : null;
+    const status = !fac.enabled ? 'Disabled' : fac.operationalState.replace(/_/g, ' ');
+    const pct = job ? Math.min(100, Math.max(0, Math.round(job.progressSimMs / Math.max(1, job.durationSimMs) * 100))) : 0;
+    const activeRecipe = job ? getProductionRecipe(job.recipeId) : undefined;
+    const inKey = `facin:${state.sector.depth}:${nodeId}:${poi.id}:${fac.id}`;
+    const outKey = `facout:${state.sector.depth}:${nodeId}:${poi.id}:${fac.id}`;
+    const hasInputs = recipes.some(r => Object.keys(r.inputs).length > 0);
+    const hasOutputs = outputIds.length > 0;
+    const recipeRows = recipes.map(r => {
+      const inputs = hasInputsInFacilityBuffer(fac, r);
+      const canStart = canControl && inOpRange && fac.enabled && !job && inputs.ok;
+      const out = Object.entries(r.outputs).map(([id, qty]) => `${qty} × ${getGoodDef(id as GoodId).name}`).join(', ');
+      const input = Object.entries(r.inputs).map(([id, qty]) => `${qty} × ${getGoodDef(id as GoodId).name}`).join(', ');
+      const source = r.usesDepositResource ? `${r.depositUnitsPerCycle ?? 1} × ${getGoodDef(r.usesDepositResource).name} deposit` : '';
+      return `<div class="facility-recipe">
+        <div><b>${escapeHtml(r.title)}</b>
+          <p>${escapeHtml([input, source].filter(Boolean).join(' + ') || 'No material inputs')} → ${escapeHtml(out || (r.dataOutput ? 'Research Data' : 'No cargo output'))}</p>
+          <p>${formatStarwardDuration(r.durationSimMs)} · ${r.energyDemandMw} MW${!inputs.ok && inputs.missingGood ? ` · Needs ${escapeHtml(getGoodDef(inputs.missingGood).name)}` : ''}</p>
         </div>
-      `;
-    })
-    .join('');
-
-  return `
-    <div style="margin-top:12px">
-      <div class="popup-kicker">Industrial Facilities &amp; Buffers (${facilities.length})</div>
-      ${powerHtml}
-      ${facCards}
-    </div>
-  `;
+        ${canControl ? `<button type="button" class="${canStart ? 'primary' : ''}" data-action="start-facility-job" data-node="${nodeId}" data-poi="${escapeHtml(poi.id)}" data-facility="${escapeHtml(fac.id)}" data-recipe="${escapeHtml(r.id)}" ${canStart ? '' : 'disabled'}>${job ? 'Busy' : 'Run job'}</button>` : ''}
+      </div>`;
+    }).join('');
+    return `<article class="facility-card">
+      <div class="facility-card-head">
+        <div class="facility-art" aria-hidden="true">${art}</div>
+        <div class="facility-card-copy">
+          <h4>${escapeHtml(fac.label)}</h4>
+          <p>${outputNames.length ? `Produces ${escapeHtml(outputNames.join(', '))}` : escapeHtml(def.label)}</p>
+          <div class="facility-tags"><span class="state-chip ${fac.enabled && fac.operationalState === 'idle' ? 'on' : 'off'}">${escapeHtml(status)}</span><span>Lv.${fac.level}</span><span>${escapeHtml(fac.owner.label || fac.owner.id)}</span></div>
+        </div>
+      </div>
+      ${job ? `<div class="facility-job"><b>${escapeHtml(activeRecipe?.title || job.recipeId)}</b>
+        <p>${job.blockerReason ? escapeHtml(job.blockerReason) : `${pct}% · ${formatStarwardDuration(Math.max(0, job.durationSimMs - job.progressSimMs))} remaining`}</p>
+        <div class="bar"><i style="width:${pct}%"></i></div></div>` : ''}
+      <details class="facility-details">
+        <summary>${canControl ? 'Details &amp; controls' : 'Facility details'}</summary>
+        <p>${escapeHtml(def.description)}</p>
+        <p>Power ${fac.energyAllocatedMw} / ${fac.energyDemandMw} MW</p>
+        ${!canControl ? '<p class="facility-notice">Read-only · Operated by another owner.</p>' : !inOpRange ? '<p class="facility-notice">Approach or dock to operate this facility.</p>' : ''}
+        ${canControl ? `<div class="facility-controls">
+          ${canToggle ? `<button type="button" data-action="toggle-facility" data-node="${nodeId}" data-poi="${escapeHtml(poi.id)}" data-facility="${escapeHtml(fac.id)}" ${inOpRange ? '' : 'disabled'}>${fac.enabled ? 'Disable' : 'Enable'}</button>` : ''}
+          ${hasInputs ? `<div><p>Inputs · ${getBufferUsedUnits(fac.inputBuffer)} / ${fac.inputCapacityUnits}u · ${escapeHtml(formatBuffer(fac.inputBuffer))}</p>
+            <button type="button" data-action="open-popup" data-popup="cargo" data-target="${escapeHtml(inKey)}" data-push-back="true" ${inOpRange ? '' : 'disabled'}>Deliver inputs</button></div>` : ''}
+          ${hasOutputs ? `<div><p>Outputs · ${getBufferUsedUnits(fac.outputBuffer)} / ${fac.outputCapacityUnits}u · ${escapeHtml(formatBuffer(fac.outputBuffer))}</p>
+            ${getBufferUsedUnits(fac.outputBuffer) > 0 ? `<button type="button" data-action="open-popup" data-popup="cargo" data-target="${escapeHtml(outKey)}" data-push-back="true" ${inOpRange ? '' : 'disabled'}>Collect outputs</button>` : ''}</div>` : ''}
+        </div>` : ''}
+        ${recipeRows}
+      </details>
+    </article>`;
+  }).join('');
+  return `<section class="facility-section">
+    <div class="popup-kicker">Industrial Facilities &amp; Buffers (${facilities.length})</div>
+    <p class="facility-location">${escapeHtml(ownerLabel)} · ${controlAllowed ? 'Player control' : 'Location read-only'}</p>
+    ${powerHtml}
+    <div class="facility-list">${cards}</div>
+  </section>`;
 }
 
 export function renderResearchArchiveBuyerHtml(

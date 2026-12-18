@@ -33,7 +33,7 @@ export const TRAITS_CATALOG: Record<string, TraitDefinition> = {
     id: 'astromancer',
     name: 'Astrometric Mind',
     tone: 'positive',
-    summary: '+16% Research Data from Radar, Surveys, Anomalies & Recon.',
+    summary: '+16% Research Data from Surveys, Anomalies & Recon.',
     dataMult: 0.16,
   },
   hullsmith: {

@@ -76,7 +76,7 @@ class EffectsEngine {
   }
 
   startLoop(): void {
-    if (this.rafId || !this.spaceCanvas) return;
+    if (this.rafId || !this.spaceCanvas || !this.vfxEnabled || document.hidden) return;
     this.lastFrameAt = 0;
     const loop = (now: number) => {
       this.rafId = window.requestAnimationFrame(loop);
@@ -92,6 +92,8 @@ class EffectsEngine {
     this.vfxEnabled = enabled;
     if (this.spaceCanvas) this.spaceCanvas.style.display = enabled ? 'block' : 'none';
     if (this.fxCanvas) this.fxCanvas.style.display = enabled ? 'block' : 'none';
+    if (enabled) this.startLoop();
+    else this.pause();
   }
 
   private resize(): void {

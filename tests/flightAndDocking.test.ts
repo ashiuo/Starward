@@ -108,11 +108,11 @@ test('Authoritative local flight: start, invalid destination rejections, continu
   home.system.pois.push(consumedDeposit);
   assert.equal(flyToSystemPoi(state, 0, consumedDeposit.id, NOW).sound, 'warn');
 
-  // Unpowered engines reject flight
+  // Legacy ship power data does not block flight
   state.powerNetwork.reactor.damagePct = 100;
   state.powerNetwork.reactor.offlineReason = 'critical_damage';
   state.powerNetwork.reserve.current = 0;
-  assert.match(flyToSystemPoi(state, 0, planet.id, NOW).toast || '', /unpowered/i);
+  assert.equal(flyToSystemPoi(structuredClone(state), 0, planet.id, NOW).sound, 'launch');
   state.powerNetwork.reactor.damagePct = 0;
   state.powerNetwork.reactor.offlineReason = 'none';
   state.powerNetwork.reserve.current = 120;
@@ -149,10 +149,10 @@ test('Authoritative local flight: start, invalid destination rejections, continu
   assert.equal(pausedPos.y, midPos.y);
   state.calendar.speed = 1;
 
-  // High simulation speed (8x) scales local flight continuously (capped at 3x) rather than skipping straight to end on a tiny tick
-  state.calendar.speed = 8;
+  // Simulation speed (2x) scales local flight continuously rather than skipping straight to end on a tiny tick
+  state.calendar.speed = 2;
   advanceSimulation(state, NOW + halfMs + 5_100);
-  assert.ok(state.localFlight, '100ms at 8x (300ms local) should advance smoothly, not teleport instantaneously');
+  assert.ok(state.localFlight, '100ms at 2x (200ms local) should advance smoothly, not teleport instantaneously');
   const fastPos = getFlagshipLocalPosition(state);
   assert.ok(fastPos.x !== pausedPos.x || fastPos.y !== pausedPos.y);
   state.calendar.speed = 1;
@@ -429,7 +429,6 @@ test('Save compatibility: localFlight, dockedStation, docked cooldowns, and lega
     darkMatter: 0,
     lifetimeDarkMatter: 0,
     warpCharge: 100,
-    lastScanTime: 0,
     lastPayrollAt: NOW,
     cargo: {},
     reputation: { league: 10, guild: 5, syndicate: 0 },
@@ -491,7 +490,7 @@ test('UI reflects authoritative flight, approach, docking, and undocking simulat
   advanceSimulation(state, NOW + 800);
   const flightHud = renderHudBar(state, null, { kind: 'none' });
   assert.ok(flightHud.includes(`Approach → ${hub.name}`));
-  const orbitalSvg = renderStarMap(state, 0, NOW + 800, 0, 1, false, { kind: 'poi', nodeId: 0, poiId: hub.id });
+  const orbitalSvg = renderStarMap(state, 0, NOW + 800, 1, { kind: 'poi', nodeId: 0, poiId: hub.id });
   assert.ok(orbitalSvg.includes('data-flagship="system"'));
   assert.ok(orbitalSvg.includes('class="local-flight-vector"'));
   assert.ok(orbitalSvg.includes('APPROACHING'));
@@ -504,7 +503,7 @@ test('UI reflects authoritative flight, approach, docking, and undocking simulat
   dockAtStation(state, 0, station.id, NOW + 2000);
   const dockedHud = renderHudBar(state, null, { kind: 'none' });
   assert.ok(dockedHud.includes(`Docked · ${station.name}`));
-  const dockedSvg = renderStarMap(state, 0, NOW + 2000, 0, 1, false, { kind: 'poi', nodeId: 0, poiId: station.id });
+  const dockedSvg = renderStarMap(state, 0, NOW + 2000, 1, { kind: 'poi', nodeId: 0, poiId: station.id });
   assert.ok(dockedSvg.includes('class="poi-docked-ring"'));
   assert.ok(dockedSvg.includes('DOCKED'));
   const dockedDrawer = renderContextDrawerHtml(state, { kind: 'poi', nodeId: 0, poiId: station.id }, NOW + 2000);

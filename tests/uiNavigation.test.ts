@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createFreshState } from '../src/scripts/state';
+import { CYCLES_PER_YEAR, formatHudClock, STARWARD_CYCLE_MS, STARWARD_HOUR_MS } from '../src/scripts/calendar';
 import { simulateReactorDamageAction } from '../src/scripts/engine';
 import { ensureNodeSystem } from '../src/scripts/procedural';
 import { renderHudBar, renderMapEdgeControls } from '../src/ui/hud';
@@ -13,6 +14,13 @@ import { renderStarMap } from '../src/ui/starMap';
 import { UIStateController } from '../src/ui/uiState';
 
 const NOW = 1_700_000_000_000;
+
+test('HUD clock displays eras and days across calendar rollovers', () => {
+  assert.equal(formatHudClock(6 * STARWARD_HOUR_MS), 'Era 001 · Day 001 · 06:00');
+  assert.equal(formatHudClock(STARWARD_CYCLE_MS), 'Era 001 · Day 002 · 00:00');
+  assert.equal(formatHudClock((CYCLES_PER_YEAR - 1) * STARWARD_CYCLE_MS), 'Era 001 · Day 336 · 00:00');
+  assert.equal(formatHudClock(CYCLES_PER_YEAR * STARWARD_CYCLE_MS), 'Era 002 · Day 001 · 00:00');
+});
 
 test('Scenario C & D: UIStateController enforces strict mutual exclusivity across overlays', () => {
   const state = createFreshState('slot-1', NOW);
@@ -122,25 +130,29 @@ test('Scenario A, E, F: Minimal HUD, consolidated NavMenu, pure SVG Map, and ove
   const hudHtml = renderHudBar(state, null, { kind: 'none' });
   assert.ok(hudHtml.includes('data-action="toggle-nav-menu"'));
   assert.ok(hudHtml.includes('data-bind="cr"'));
-  assert.ok(hudHtml.includes('data-bind="hull-warp"'));
-  assert.ok(hudHtml.includes('data-bind="power-readout"'));
+  assert.equal(hudHtml.includes('data-bind="hull-warp"'), false);
+  assert.equal(hudHtml.includes('data-bind="power-readout"'), false);
   assert.ok(hudHtml.includes('data-bind="sim-clock"'));
   // Fragmented legacy dock/HUD shortcuts must not sit permanently in top HUD
   assert.equal(hudHtml.includes('data-popup="crew"'), false);
   assert.equal(hudHtml.includes('data-popup="fleet"'), false);
   assert.equal(hudHtml.includes('data-popup="codex"'), false);
 
-  const mapEdgeHtml = renderMapEdgeControls(state, null, false, 1, NOW);
-  assert.ok(mapEdgeHtml.includes('data-action="radar-scan"'));
+  const mapEdgeHtml = renderMapEdgeControls(state, null, 1);
+  assert.ok(!mapEdgeHtml.includes('data-action="radar-scan"'));
   assert.ok(mapEdgeHtml.includes('data-action="zoom-in"'));
   assert.ok(mapEdgeHtml.includes('data-action="zoom-out"'));
 
-  const mapHtml = renderStarMap(state, null, NOW, 0, 1, false, null);
+  const mapHtml = renderStarMap(state, null, NOW, 1, null);
   assert.ok(mapHtml.includes('class="map-svg"'));
+  assert.ok(mapHtml.includes('radialGradient id="star-glow-0"'));
+  assert.ok(mapHtml.includes('fill="url(#star-core-0)"'));
+  assert.ok(mapEdgeHtml.includes('map-sector-label'));
+  assert.ok(!mapEdgeHtml.includes('map-action-strip'));
   assert.equal(mapHtml.includes('map-overlay-hud'), false);
 
   const navMenuHtml = renderNavMenuHtml(state, null);
-  for (const requiredPopup of ['ship', 'cargo', 'crew', 'jump', 'cards', 'fleet', 'calendar', 'factions', 'events', 'codex']) {
+  for (const requiredPopup of ['cargo', 'crew', 'jump', 'factions', 'codex']) {
     assert.ok(navMenuHtml.includes(`data-popup="${requiredPopup}"`), `Menu missing route to ${requiredPopup}`);
   }
   assert.equal(navMenuHtml.includes('data-popup="prototypeNote"'), false);
@@ -149,13 +161,11 @@ test('Scenario A, E, F: Minimal HUD, consolidated NavMenu, pure SVG Map, and ove
   assert.ok(contextHtml.includes('data-action="close-overlay"'));
   assert.ok(contextHtml.includes('data-action="enter-system"'));
 
-  const shipRendered = renderPopupHtml(state, { type: 'ship', tab: 'power' }, 'discoveries', [], 1, NOW, undefined, 'Menu');
-  assert.ok(shipRendered && shipRendered.html.includes('data-action="overlay-back"'));
-  assert.ok(shipRendered && shipRendered.html.includes('data-action="close-overlay"'));
-  assert.ok(shipRendered && shipRendered.html.includes('data-action="set-power-profile"'));
+  assert.equal(renderPopupHtml(state, { type: 'ship' }, 'discoveries', [], 1, NOW), null);
+  assert.equal(renderPopupHtml(state, { type: 'calendar' }, 'discoveries', [], 1, NOW), null);
 
   const cargoRendered = renderPopupHtml(state, { type: 'cargo' }, 'discoveries', [], 1, NOW, undefined, 'Menu');
-  assert.ok(cargoRendered && cargoRendered.html.includes('Cargo Hold &amp; Zero-Time Transfers'));
+  assert.ok(cargoRendered && cargoRendered.html.includes('<h2>Cargo Hold</h2>'));
 });
 
 test('Portrait orientation gate clarifies background simulation, preserves open state, and deduplicates listeners', async () => {
@@ -333,13 +343,11 @@ test('Rapid switching across all primary interfaces preserves exclusivity and en
   const ui = new UIStateController();
 
   const allPopups = [
-    { type: 'ship' as const, tab: 'power' as const },
     { type: 'cargo' as const },
     { type: 'crew' as const },
     { type: 'fleet' as const },
     { type: 'jump' as const },
     { type: 'cards' as const },
-    { type: 'calendar' as const },
     { type: 'factions' as const },
     { type: 'events' as const },
     { type: 'codex' as const },
@@ -583,7 +591,7 @@ test('StarwardShell deduplicates listeners on mount/destroy and handles popstate
     assert.equal(shell.getUIState().kind, 'navMenu');
     assert.equal(historyStack.length, 2);
 
-    rootClick(trigger('open-popup', { popup: 'ship', tab: 'power' }));
+    rootClick(trigger('open-popup', { popup: 'cargo' }));
     assert.equal(shell.getUIState().kind, 'popup');
 
     // First browser Back steps back from Ship -> Menu (preserving in-game state)
@@ -639,19 +647,18 @@ test('Stage 1: Flagship selection, topmost-surface Escape stepping, and visible 
   assert.equal(ui.getActive().kind, 'contextual');
   const flagshipDrawer = renderContextDrawerHtml(state, { kind: 'flagship' }, NOW);
   assert.ok(flagshipDrawer.includes('Flagship Telemetry'));
-  assert.ok(flagshipDrawer.includes('data-popup="ship"'));
+  assert.equal(flagshipDrawer.includes('data-popup="ship"'), false);
 
-  const sectorSvg = renderStarMap(state, null, NOW, 0, 1, false, { kind: 'flagship' });
+  const sectorSvg = renderStarMap(state, null, NOW, 1, { kind: 'flagship' });
   assert.ok(sectorSvg.includes('data-action="select-flagship"'));
-  const systemSvg = renderStarMap(state, 0, NOW, 0, 1, false, { kind: 'flagship' });
+  const systemSvg = renderStarMap(state, 0, NOW, 1, { kind: 'flagship' });
   assert.ok(systemSvg.includes('data-action="select-flagship"'));
 
-  const edgeHtml = renderMapEdgeControls(state, null, false, 1, NOW);
-  assert.ok(edgeHtml.includes('data-action="select-flagship"'));
-  assert.ok(edgeHtml.includes('data-action="inspect-space"'));
+  const edgeHtml = renderMapEdgeControls(state, null, 1);
+  assert.ok(!edgeHtml.includes('data-action="select-flagship"'));
+  assert.ok(!edgeHtml.includes('data-action="inspect-space"'));
 
-  const heatEdgeHtml = renderMapEdgeControls(state, null, true, 1, NOW);
-  assert.ok(heatEdgeHtml.includes('Amber Shortage'));
+  assert.ok(!edgeHtml.includes('Amber Shortage'));
 
   // Escape pops back one surface at a time across stacked popups -> contextual -> none
   ui.openPopup({ type: 'cargo' }, { pushBack: true });
@@ -683,13 +690,13 @@ test('Stage 1: Intent-organized NavMenu preserves exact single ship shortcut and
   const menu = renderNavMenuHtml(state, null);
 
   assert.ok(menu.includes('Navigate &amp; Explore'));
-  assert.ok(menu.includes('Ship &amp; Logistics'));
+  assert.ok(menu.includes('Cargo &amp; Logistics'));
   assert.ok(menu.includes('Crew, Operations &amp; Standing'));
   assert.ok(menu.includes('Records &amp; Settings'));
-  assert.ok(menu.includes('data-action="select-flagship"'));
+  assert.equal(menu.includes('data-action="select-flagship"'), false, 'Flagship is available on the map');
 
   const shipBtnMatches = menu.match(/data-popup="ship"/g) || [];
-  assert.equal(shipBtnMatches.length, 1);
+  assert.equal(shipBtnMatches.length, 0);
 });
 
 test('Navigation keeps secondary sections collapsed with their actions available', () => {
@@ -698,9 +705,24 @@ test('Navigation keeps secondary sections collapsed with their actions available
   for (const section of ['crew', 'records']) {
     assert.match(menu, new RegExp(`<details class="nav-disclosure" data-nav-section="${section}">\\s*<summary`));
   }
-  for (const popup of ['ship', 'cargo', 'crew', 'calendar', 'factions', 'fleet', 'events', 'codex']) {
+  for (const popup of ['cargo', 'crew', 'factions', 'codex']) {
     assert.ok(menu.includes(`data-popup="${popup}"`), `${popup} remains available`);
   }
+});
+
+test('HUD keeps pause visible and puts simulation speeds in a disclosure', () => {
+  const state = createFreshState('slot-1', NOW);
+  const hud = renderHudBar(state, null);
+  assert.ok(hud.includes('aria-label="Pause simulation"'));
+  assert.match(hud, /<details class="hud-speed-picker">\s*<summary/);
+  for (const speed of [1, 2]) {
+    assert.ok(hud.includes(`data-action="set-speed" data-speed="${speed}"`));
+  }
+  for (const speed of [4, 8]) {
+    assert.equal(hud.includes(`data-action="set-speed" data-speed="${speed}"`), false);
+  }
+  state.calendar.speed = 0;
+  assert.ok(renderHudBar(state, null).includes('aria-label="Resume simulation"'));
 });
 
 test('Stage 1: Removes Stage 0 re-survey, mine-again, and free-fleet exploits while gating remote/transit actions and reserved cargo', () => {
@@ -805,9 +827,9 @@ test('Stage 1: Removes Stage 0 re-survey, mine-again, and free-fleet exploits wh
   // 5) Sector mapped scan cap disables radar scan button once all targets revealed
   for (const n of state.sector.nodes) n.revealed = true;
   for (const m of state.sector.neighborMarkers || []) m.discovered = true;
-  const mappedEdge = renderMapEdgeControls(state, null, false, 1, NOW);
-  assert.ok(mappedEdge.includes('Sector Mapped'));
-  assert.match(mappedEdge, /data-bind="scan-btn"[^>]*disabled/);
+  const mappedEdge = renderMapEdgeControls(state, null, 1);
+  assert.ok(!mappedEdge.includes('Sector Mapped'));
+  assert.ok(!mappedEdge.includes('data-bind="scan-btn"'));
 
   // 6) Cargo popup disables transfers while travelling and exposes confirmation-gated Jettison
   state.cargo.ferronium = 4;
@@ -825,10 +847,11 @@ test('Stage 1: Removes Stage 0 re-survey, mine-again, and free-fleet exploits wh
     durationMs: 5000,
   };
   const cargoPopup = renderPopupHtml(state, { type: 'cargo' }, 'discoveries', [], 1, NOW);
-  assert.ok(cargoPopup?.html.includes('currently in warp transit'));
-  assert.ok(cargoPopup?.html.includes('data-action="ask-jettison-cargo"'));
-  assert.ok(cargoPopup?.html.includes('3 Reserved'));
-  assert.match(cargoPopup?.html || '', /data-action="transfer-good"[^>]*disabled/);
+  assert.ok(!cargoPopup?.html.includes('data-action="trade-slider"'));
+  const resourceDetail = renderPopupHtml(state, { type: 'cargo', detailId: 'good:ferronium' }, 'discoveries', [], 1, NOW);
+  assert.ok(resourceDetail?.html.includes('data-action="ask-jettison-cargo"'));
+  assert.ok(resourceDetail?.html.includes('Reserved: 3'));
+  assert.ok(!resourceDetail?.html.includes('data-action="transfer-good"'));
 
   const transitHud = renderHudBar(state, null, { kind: 'none' });
   assert.ok(transitHud.includes('Transit →'));
@@ -843,13 +866,13 @@ test('Stage 1: Surfaces outpost_process_ore, all station recipes, uncapped crew 
   planet.hub!.outpostSettled = true;
   planet.hub!.outpostStorage = { ferronium: 0 };
   const outpostDrawer = renderContextDrawerHtml(state, { kind: 'poi', nodeId: homeNode.id, poiId: planet.id }, NOW);
-  assert.ok(outpostDrawer.includes('data-recipe="outpost_process_ore"'));
-  assert.ok(outpostDrawer.includes('data-recipe="outpost_cargo_module"'));
+  assert.equal(outpostDrawer.includes('data-recipe="outpost_process_ore"'), false);
+  assert.equal(outpostDrawer.includes('data-recipe="outpost_cargo_module"'), false);
 
   // Station exposes all recipes (>4) including research_telemetry_pack
   const station = homeNode.system.pois.find((p) => p.kind === 'base' && p.station)!;
   const stationDrawer = renderContextDrawerHtml(state, { kind: 'poi', nodeId: homeNode.id, poiId: station.id }, NOW);
-  assert.ok(stationDrawer.includes('data-recipe="research_telemetry_pack"'));
+  assert.equal(stationDrawer.includes('data-recipe="research_telemetry_pack"'), false);
 
   // Crew roster surfaces >2 facilities without slicing and routes dismiss via ask-dismiss-crew
   for (const n of state.sector.nodes.slice(0, 4)) {
@@ -893,9 +916,10 @@ test('Stage 1: Surfaces outpost_process_ore, all station recipes, uncapped crew 
   );
   assert.ok(confirmCrew?.html.includes('data-crew="crew-001"'));
 
-  // Events popup exposes 'crew' category filter
+  // Alerts use a compact list with a single mark-read action
   const eventsPopup = renderPopupHtml(state, { type: 'events' }, 'discoveries', [], 1, NOW);
-  assert.ok(eventsPopup?.html.includes('data-action="filter-events-cat" data-val="crew"'));
+  assert.ok(eventsPopup?.html.includes('data-action="ack-all-events"'));
+  assert.equal(eventsPopup?.html.includes('filter-events-cat'), false);
 });
 
 

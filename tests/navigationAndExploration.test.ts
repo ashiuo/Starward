@@ -78,7 +78,7 @@ test('Probe and crew missions capture authoritative flagship origin, scale dista
   );
 
   // SVG renders craft trajectory from authoritative originX/originY (not hardcoded 450,260 center)
-  const svgB = renderStarMap(stateB, 0, NOW + 50, 0, 1, false);
+  const svgB = renderStarMap(stateB, 0, NOW + 50, 1);
   assert.ok(svgB.includes(`data-ax="${farX}"`));
   assert.ok(svgB.includes(`data-ay="${farY}"`));
 
@@ -97,7 +97,7 @@ test('Probe and crew missions capture authoritative flagship origin, scale dista
   delete (legacySaved.missions[0] as unknown as Record<string, unknown>).originNodeId;
   const legacyLoaded = hydrateState(legacySaved);
   assert.equal(legacyLoaded.missions[0].originX, undefined);
-  const legacySvg = renderStarMap(legacyLoaded, 0, NOW + 50, 0, 1, false);
+  const legacySvg = renderStarMap(legacyLoaded, 0, NOW + 50, 1);
   assert.ok(legacySvg.includes('class="live-craft"'));
 
   // Mission arrival grants reward at target
@@ -135,7 +135,7 @@ test('Probe and crew missions capture authoritative flagship origin, scale dista
   assert.equal(sectorProbe.sound, 'launch');
   const secMission = stateC.missions[stateC.missions.length - 1];
   assert.ok(secMission.originX !== undefined && secMission.originY !== undefined);
-  const sectorSvg = renderStarMap(stateC, null, NOW + 50, 0, 1, false);
+  const sectorSvg = renderStarMap(stateC, null, NOW + 50, 1);
   assert.ok(sectorSvg.includes(`data-ax="${secMission.originX!}"`));
 
   // Idle crew member dispatch on another revealed sector node
@@ -172,15 +172,7 @@ test('Free navigation: arbitrary coordinates, movement, arrival, rerouting, canc
   const emptySectorDrawer = renderContextDrawerHtml(state, { kind: 'empty', worldX: 210, worldY: 165 }, NOW, null);
   assert.equal(emptySectorDrawer.includes('Inspect Nearest'), false);
 
-  const systemSvgPreview = renderStarMap(
-    state,
-    0,
-    NOW,
-    0,
-    1,
-    false,
-    { kind: 'empty', nodeId: 0, worldX: 210, worldY: 165 },
-  );
+  const systemSvgPreview = renderStarMap(state, 0, NOW, 1, { kind: 'empty', nodeId: 0, worldX: 210, worldY: 165 });
   assert.ok(systemSvgPreview.includes('data-coord-reticle="true"'));
   assert.ok(systemSvgPreview.includes('210, 165'));
 
@@ -203,14 +195,13 @@ test('Free navigation: arbitrary coordinates, movement, arrival, rerouting, canc
   assert.equal(remoteOut.sound, 'warn');
   assert.match(remoteOut.toast || '', /Warp your Flagship/i);
 
-  // Unpowered engines reject coordinate flight
+  // Legacy ship power data does not block coordinate flight
   const prevReason = state.powerNetwork!.reactor.offlineReason;
   const prevReserve = state.powerNetwork!.reserve.current;
   state.powerNetwork!.reactor.offlineReason = 'critical_damage';
   state.powerNetwork!.reserve.current = 0;
-  const noPwrOut = flyToSystemCoordinates(state, 0, 210, 165, NOW);
-  assert.equal(noPwrOut.sound, 'warn');
-  assert.match(noPwrOut.toast || '', /Engine|Power/i);
+  const noPwrOut = flyToSystemCoordinates(structuredClone(state), 0, 210, 165, NOW);
+  assert.equal(noPwrOut.sound, 'launch');
   state.powerNetwork!.reactor.offlineReason = prevReason;
   state.powerNetwork!.reserve.current = prevReserve;
 
@@ -511,7 +502,7 @@ test('Exploration-gated planetary markets enforce all 7 states consistently in e
   );
   assert.equal(unsurveyedPopup?.html.includes('data-action="buy-good"'), false);
   assert.equal(unsurveyedPopup?.html.includes('data-action="sell-good"'), false);
-  const unsurveyedSvg = renderStarMap(state, 0, NOW, 0, 1, true);
+  const unsurveyedSvg = renderStarMap(state, 0, NOW, 1);
   assert.equal(unsurveyedSvg.includes(`${hubPlanet.hub!.archetype} Hub`), false);
 
   // 2) Surveying a non-commercial planet never creates a market
@@ -644,7 +635,7 @@ test('Save compatibility: Task 02 discovery flags round-trip & pre-Task-02 legac
   assert.equal(legacyRemoteHub.hub!.market.stock.water, 11);
 });
 
-test('Absolute No-Orbit Rule: planets, moons, stations, and asteroid belts remain at fixed coordinates over time', () => {
+test('Stored orbital epoch coordinates remain stable while simulation advances', () => {
   const state = createFreshState('slot-1', NOW);
   const anchor = state.sector.nodes[0];
   const beforeCoords = anchor.system.pois.map((p) => ({ id: p.id, x: p.x, y: p.y }));
@@ -674,7 +665,7 @@ test('Orbit graphics & invisible pointer-blocking overlays are removed while moo
   const home = state.sector.nodes[0];
   home.system.isBinary = true;
   const moon = home.system.pois.find((p) => p.kind === 'moon');
-  const svg = renderStarMap(state, 0, NOW, 0, 1, false);
+  const svg = renderStarMap(state, 0, NOW, 1);
   const css = readFileSync(join(process.cwd(), 'src/ui/styles.css'), 'utf8');
 
   assert.equal(svg.includes('orbit-ellipse'), false);
@@ -710,13 +701,13 @@ test('Economy calendar sync: pause halts market progression, speed scales propor
   assert.equal(hub.hub!.market.creditReserve, 400);
 
   // 2) Critical event pause stops economic ticks even if speed > 0
-  state.calendar.speed = 4;
+  state.calendar.speed = 2;
   state.calendar.pausedByCriticalEvent = true;
   advanceSimulation(state, NOW + 120_000);
   assert.equal(hub.hub!.market.stock[prodId], 6);
   assert.equal(hub.hub!.market.creditReserve, 400);
 
-  // 3) 1x vs 4x advance grounded NPC consumption proportionally; never synthesize output stock or print creditReserve
+  // 3) 1x vs 2x advance grounded NPC consumption proportionally; never synthesize output stock or print creditReserve
   state.calendar.pausedByCriticalEvent = false;
   state.calendar.speed = 1;
   state.lastTick = NOW + 120_000;
@@ -728,18 +719,18 @@ test('Economy calendar sync: pause halts market progression, speed scales propor
   assert.equal(after1xProd, 6, '1x sim tick must not synthetically manufacture market stock');
   assert.equal(after1xRes, 400, '1x sim tick must not artificially print credit reserve');
 
-  // Compare on separate cloned state at 4x over identical 30s real interval
+  // Compare on separate cloned state at 2x over identical 30s real interval
   const fastState = createFreshState('slot-1', NOW);
   const fastHub = fastState.sector.nodes[0].system.pois.find((p) => p.kind === 'planet' && p.hub)!;
   fastHub.hub!.market.stock[prodId] = 6;
   fastHub.hub!.market.stock[consId] = 6;
   fastHub.hub!.market.creditReserve = 400;
-  fastState.calendar.speed = 4;
+  fastState.calendar.speed = 2;
   fastState.lastTick = NOW + 120_000;
-  advanceSimulation(fastState, NOW + 150_000); // +30s * 4x = 120s sim
-  assert.ok(fastHub.hub!.market.stock[consId]! < after1xCons, '4x speed must scale NPC consumption faster than 1x');
-  assert.equal(fastHub.hub!.market.stock[prodId], 6, '4x speed must not synthetically manufacture market stock');
-  assert.equal(fastHub.hub!.market.creditReserve, 400, '4x speed must not artificially print credit reserve');
+  advanceSimulation(fastState, NOW + 150_000); // +30s * 2x = 60s sim
+  assert.ok(fastHub.hub!.market.stock[consId]! < after1xCons, '2x speed must scale NPC consumption faster than 1x');
+  assert.equal(fastHub.hub!.market.stock[prodId], 6, '2x speed must not synthetically manufacture market stock');
+  assert.equal(fastHub.hub!.market.creditReserve, 400, '2x speed must not artificially print credit reserve');
 
   // 4) Offline catch-up respects pause, caps at 24h, stays finite/non-negative, and avoids double-tick on immediate advanceSimulation
   const offPaused = createFreshState('slot-1', NOW);
@@ -865,9 +856,9 @@ test('Cargo Transfer UI separates connected vs remote/unclaimed targets and pres
   // Docked Helios Anchor starter storage is physically connected while remote outer station is Remote / Locked
   const anchorKey = `station:${state.sector.depth}:0:${anchorStation.id}`;
   const anchorView = renderCargoTransfersPopupHtml(state, undefined, 1);
-  assert.ok(anchorView.html.includes('Physically Connected Locations'));
-  assert.ok(anchorView.html.includes('Discovered Remote / Locked Locations'));
-  assert.ok(anchorView.html.includes('Commercial Markets remain separate'));
+  assert.equal((anchorView.html.match(/class="cargo-resource-card /g) || []).length, 16);
+  const dockedDetail = renderCargoTransfersPopupHtml(state, undefined, 1, undefined, 'good:ferronium');
+  assert.ok(dockedDetail.html.includes('data-action="transfer-good"'));
   assert.equal(transferCargoBetweenLocationsAction(state, 'ship', anchorKey, 'ferronium', 1, false, NOW).sound, 'click');
   assert.equal(anchorStation.station!.warehouse.ferronium, 1);
 
@@ -897,8 +888,8 @@ test('Cargo Transfer UI separates connected vs remote/unclaimed targets and pres
   assert.equal(outerStation.station!.warehouse.ferronium, 1);
   assert.equal((state.cargo.ferronium || 0) + (outerStation.station!.warehouse.ferronium || 0), ferStart);
 
-  const connectedView = renderCargoTransfersPopupHtml(state, outerKey, 1);
-  assert.ok(connectedView.html.includes('Transfer Ready'));
+  const connectedView = renderCargoTransfersPopupHtml(state, outerKey, 1, undefined, 'good:ferronium');
+  assert.ok(connectedView.html.includes('data-action="transfer-good"'));
   assert.ok(usedCargoWeight(state) <= maxCargoCapacity(state));
 });
 

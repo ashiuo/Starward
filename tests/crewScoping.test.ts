@@ -14,7 +14,6 @@ import {
   quickCollectSmallPoi,
   resolveAnomalyChoice,
   resolveCardTactic,
-  runRadarScan,
   visitUnlockedSector,
 } from '../src/scripts/engine';
 import { ensureNodeSystem } from '../src/scripts/procedural';
@@ -147,7 +146,7 @@ test('off-ship crew assigned to station, outpost, or fleet do not affect flagshi
   assert.ok(shipSkills.trade > baseSkills.trade);
 });
 
-test('flagship card control, trading, radar scan, probe launch, deposit collection, and anomalies ignore off-ship crew', () => {
+test('flagship card control, trading, probe launch, deposit collection, and anomalies ignore off-ship crew', () => {
   const { state, stationNodeId, stationPoi, hubNodeId, hubPoi } = createBaselineState();
   const market = stationPoi.station!.market;
 
@@ -205,20 +204,6 @@ test('flagship card control, trading, radar scan, probe launch, deposit collecti
   launchProbeMission(state, targetNode.id, NOW + 1);
   const onShipProbeSec = state.missions[0].durationSec;
   assert.ok(onShipProbeSec < offShipProbeSec, `ship Engineer should speed probe launch (${onShipProbeSec} < ${offShipProbeSec})`);
-
-  // Radar scan data bonus ignores off-ship Astromancer and applies on-ship Astromancer
-  specialist.assignment = offShipAssignments[2];
-  state.lastScanTime = 0;
-  const dataBeforeOffScan = state.data;
-  runRadarScan(state, NOW + 50_000, null);
-  const offScanData = state.data - dataBeforeOffScan;
-
-  specialist.assignment = { kind: 'ship' };
-  state.lastScanTime = 0;
-  const dataBeforeOnScan = state.data;
-  runRadarScan(state, NOW + 100_000, null);
-  const onScanData = state.data - dataBeforeOnScan;
-  assert.ok(onScanData > offScanData, `ship Astromancer should boost radar data (${onScanData} > ${offScanData})`);
 
   // Quick deposit collection ignores off-ship traits and uses ship traits
   const depA: SystemPoi = {

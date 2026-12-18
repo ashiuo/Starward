@@ -552,16 +552,14 @@ test('Shared Info Panels (▶): Crew, Recruitment, Market Commodity, Cargo, Ship
     // C. Cargo popup ▶ button opens Commodity Codex drawer & closes cleanly
     harness.dispatchAction('open-popup', { popup: 'cargo' });
     harness.dispatchAction('toggle-detail', { detail: 'good:ferronium' });
-    assert.ok(harness.overlayHtml().includes('Commodity Codex &amp; Logistics Intel'));
+    assert.ok(harness.overlayHtml().includes('Resource details'));
     assert.ok(harness.overlayHtml().includes('Ferronium'));
     harness.dispatchAction('close-detail');
     assert.equal(harness.overlayHtml().includes('class="detail-drawer"'), false);
 
-    // D. Ship Bays & Factions ▶ buttons open respective detail drawers
+    // D. Retired ship engineering is no longer available.
     harness.dispatchAction('open-popup', { popup: 'ship', tab: 'modules' });
-    harness.dispatchAction('toggle-detail', { detail: 'bay:capacitor' });
-    assert.ok(harness.overlayHtml().includes('Module Blueprint'));
-    assert.ok(harness.overlayHtml().includes('Warp Drive &amp; Core'));
+    assert.equal(harness.overlayHtml().includes('Module Blueprint'), false);
 
     harness.dispatchAction('open-popup', { popup: 'factions' });
     harness.dispatchAction('toggle-detail', { detail: 'faction:league' });
@@ -701,7 +699,7 @@ test('Station Ownership: Helios Anchor stays League-owned with starter storage a
     assert.equal(anchorStation.station!.faction, 'league');
 
     // StarMap distinguishes League vs Neutral vs Owned
-    const systemSvg = renderStarMap(state, 0, NOW, 0, 1, false, null);
+    const systemSvg = renderStarMap(state, 0, NOW, 1, null);
     assert.ok(systemSvg.includes('LEAGUE'), 'Helios Anchor map badge should read LEAGUE');
     assert.equal(systemSvg.includes('OWNED'), false, 'Fresh game must not claim Helios Anchor is OWNED');
 
@@ -852,8 +850,8 @@ test('Production & Crew: real production execution respects inputs/power/timers 
 
   // Production cards render clean scannable markup across Facilities & Outpost
   const outPopup = renderPopupHtml(state, { type: 'systemPoi', nodeId: 0, poiId: hub.id, tradeTab: 'overview' }, 'discoveries', [], 1, NOW + totalRealMs + 6000)?.html || '';
-  assert.ok(outPopup.includes('class="prod-card-list"'));
-  assert.ok(outPopup.includes('class="prod-card'));
+  assert.equal(outPopup.includes('class="prod-card-list"'), false);
+  assert.equal(outPopup.includes('class="prod-card'), false);
 
   // Recruitment cards stay compact, show Officer vs Enlisted distinction, Wage/Cost, and recruitCrewMember works
   const cand = state.recruitOffer![0];

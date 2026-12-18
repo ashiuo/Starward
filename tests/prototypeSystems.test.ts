@@ -19,7 +19,6 @@ import {
   dockAtStation,
   exploreCelestialBody,
   flyToSystemPoi,
-  runRadarScan,
   settlePlanetOutpost,
   startFacilityActivityAction,
   cancelActivityAction,
@@ -50,10 +49,9 @@ test('Vepster Basin initializes in true sector fog with Helios Anchor revealed a
   assert.ok((state.sector.neighborMarkers?.length || 0) >= 1);
   assert.ok(state.sector.neighborMarkers!.every((m) => !m.discovered));
 
-  // Passive scan ticks reveal nearest in-range node over time without player interaction
-  const stepMs = 25_000;
-  advanceSimulation(state, NOW + stepMs);
-  assert.ok(state.sector.nodes.filter((n) => n.revealed).length >= 2, 'passive scan should reveal an outer system');
+  advanceSimulation(state, NOW + 25_000);
+  assert.equal(state.sector.nodes.filter((n) => n.revealed).length, 1, 'time alone should not reveal systems');
+  assert.ok(state.sector.neighborMarkers!.every((m) => !m.discovered));
 
   // Discovery persists through save dehydrate/hydrate cycle
   const saved = dehydrateSector(state.sector);
@@ -178,6 +176,7 @@ test('Unified power network sheds loads by profile/custom order, pauses on life 
 
 test('Physical cargo transfers isolate Ship/Station/Outpost inventories, enforce capacity, and lock reserved materials', () => {
   const state = createFreshState('slot-1', NOW);
+  state.cargo = {};
   const anchor = state.sector.nodes[0];
   const stationPoi = anchor.system.pois.find((p) => p.kind === 'base' && p.station)!;
   const hubPoi = anchor.system.pois.find((p) => p.kind === 'planet' && p.hub)!;
@@ -297,7 +296,7 @@ test('Starward calendar conversions, speed progression, offline 24h cap at 1x, a
 
   // Offline catch-up ignores fast player speed (runs at 1x) and caps real elapsed at 24h
   const state = createFreshState('slot-1', NOW);
-  state.calendar.speed = 8; // must NOT multiply offline elapsed
+  state.calendar.speed = 2; // must NOT multiply offline elapsed
   state.credits = 500;
   state.data = 80;
   state.cargo.ferronium = 2;
@@ -327,7 +326,6 @@ test('Starward calendar conversions, speed progression, offline 24h cap at 1x, a
     darkMatter: 5,
     lifetimeDarkMatter: 5,
     warpCharge: 80,
-    lastScanTime: 0,
     lastPayrollAt: NOW,
     cargo: { rations: 2, ferronium: 4 },
     reputation: { league: 10, guild: 5, syndicate: 0 },
@@ -370,7 +368,5 @@ test('Starward calendar conversions, speed progression, offline 24h cap at 1x, a
   assert.ok(hydratedLegacy.powerNetwork.reactor.outputLevel >= 1);
   assert.equal(hydratedLegacy.calendar.speed, 1);
 
-  // Active scan smoke check on hydrated legacy state
-  runRadarScan(hydratedLegacy, NOW + 60_000, null);
-  assert.ok(hydratedLegacy.sector.nodes.filter((n) => n.revealed).length >= 2);
+  assert.equal(hydratedLegacy.sector.nodes.filter((n) => n.revealed).length, 1);
 });

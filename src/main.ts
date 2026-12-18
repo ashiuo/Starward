@@ -106,23 +106,25 @@ async function bootstrap(): Promise<void> {
 
   if (!intervalsStarted) {
     intervalsStarted = true;
-    window.setInterval(() => {
-      const t = Date.now();
-      const outcomes = advanceSimulation(shell.getState(), t);
-      if (outcomes.length > 0) {
-        shell.applyOutcomes(outcomes);
-      } else {
-        shell.updateLiveTimers(t);
-      }
-    }, 1000);
-
-    window.setInterval(() => {
-      shell.updateLiveTimers(Date.now());
-    }, 133);
-
-    window.setInterval(() => {
-      void shell.persistState();
-    }, 5000);
+    let timer = 0;
+    let lastSave = Date.now();
+    let suspendedAt = 0;
+    const schedule = () => {
+      if (timer || document.hidden) return;
+      timer = window.setTimeout(() => {
+        timer = 0;
+        const t = Date.now();
+        const outcomes = advanceSimulation(shell.getState(), t);
+        if (outcomes.length) shell.applyOutcomes(outcomes);
+        else shell.updateLiveTimers(t);
+        if (t - lastSave >= 30000) {
+          lastSave = t;
+          void shell.persistState(t);
+        }
+        schedule();
+      }, 1000);
+    };
+    schedule();
 
     window.addEventListener('pagehide', () => {
       void shell.persistState();
@@ -132,12 +134,33 @@ async function bootstrap(): Promise<void> {
     // as it is hidden, and stop audio and animation to spare the battery.
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
+        window.clearTimeout(timer);
+        timer = 0;
+        suspendedAt = Date.now();
+        const outcomes = advanceSimulation(shell.getState(), suspendedAt);
+        if (outcomes.length) shell.applyOutcomes(outcomes);
         void shell.persistState();
         musicSynth.suspend();
         fx.pause();
       } else {
+        const t = Date.now();
+        if (suspendedAt) {
+          if (t - suspendedAt >= 15000) {
+            const summary = applyOfflineProgress(shell.getState(), suspendedAt, t);
+            if (getUnacknowledgedCriticalEvents(shell.getState()).length) shell.setInitialPopup({ type: 'criticalAlerts' });
+            else if (summary) shell.setInitialPopup({ type: 'offlineSummary' });
+          }
+          else {
+            const outcomes = advanceSimulation(shell.getState(), t);
+            if (outcomes.length) shell.applyOutcomes(outcomes);
+          }
+          suspendedAt = 0;
+          shell.renderAll(t);
+        }
+        lastSave = t;
         musicSynth.resume();
         fx.startLoop();
+        schedule();
       }
     });
   }

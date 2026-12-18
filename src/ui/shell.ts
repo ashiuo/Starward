@@ -1,5 +1,10 @@
-import { formatStarwardClock } from '../scripts/calendar';
+import { acknowledgeEvent } from '../scripts/events';
+import { flightTrailStart } from './flightVisuals';
+import { getFactionTrafficRoutes, getTrafficPosition } from '../scripts/factionTraffic';
+import { getSystemPositions, getVisualOrbitalTime } from '../scripts/orbits';
+import { formatHudClock } from '../scripts/calendar';
 import {
+  advanceSimulation,
   acceptFactionContract,
   acknowledgeCriticalEventAction,
   assignCrewToFacility,
@@ -33,7 +38,6 @@ import {
   rerollCardSlot,
   resolveAnomalyChoice,
   resolveCardTactic,
-  runRadarScan,
   sellHubGood,
   sellResearchReportAction,
   setOfflineBehaviorAction,
@@ -61,18 +65,16 @@ import {
 import { fx } from '../scripts/fx';
 import { getGoodDef, type GoodId } from '../scripts/goods';
 import { MUSIC_TRACKS, musicSynth } from '../scripts/music';
-import { evaluatePowerNetwork, isModulePowered } from '../scripts/power';
 import {
   clampSystemCoord,
   createFreshState,
   formatDuration,
   formatNum,
   getFlagshipLocalPosition,
+  getStationMoorPosition,
   getFlagshipSectorPosition,
-  getScannerRangeLy,
   isDockedAt,
   maxCargoCapacity,
-  radarCooldownSec,
   usedCargoWeight,
 } from '../scripts/state';
 import { deleteSlot, listSaveSlots, loadSlot, SAVE_SLOTS, saveSlot, setActiveSlotId } from '../scripts/storage';
@@ -107,7 +109,6 @@ export class StarwardShell {
   private lastMapSelection: ContextSelection = null;
   private shipTab: 'power' | 'modules' | 'facilities' = 'power';
   private eventFilters: EventFilterState = { severity: 'all', category: 'all', cycle: 'all' };
-  private heatOverlay = false;
   private tradeSliderQty = 1;
   private marketSide: 'buy' | 'sell' = 'buy';
   private selectedMarketGoodId: GoodId | null = null;
@@ -115,7 +116,6 @@ export class StarwardShell {
   private marketFeedback: MarketUiFeedback | null = null;
   private codexTab: 'discoveries' | 'feed' | 'settings' = 'discoveries';
   private saveSlots: SaveSlotSummary[] = [];
-  private radarAnimAt = 0;
   private toastTimer = 0;
   private warpBannerTimer = 0;
   private lastStorageErrorToastAt = 0;
@@ -124,6 +124,7 @@ export class StarwardShell {
   private historyPushed = false;
   private visualShipPos: { scope: 'sector' | 'system'; x: number; y: number; headingDeg: number } | null = null;
   private shipRafId = 0;
+  private craftRafId = 0;
   private lastShipRafMs = 0;
 
   private appShellEl!: HTMLElement;
@@ -240,6 +241,8 @@ export class StarwardShell {
 
   destroy(): void {
     this.stopShipAnimationLoop();
+    if (this.craftRafId) window.cancelAnimationFrame(this.craftRafId);
+    this.craftRafId = 0;
     window.clearTimeout(this.toastTimer);
     window.clearTimeout(this.warpBannerTimer);
     this.viewport.setLongPressHandler(null);
@@ -369,7 +372,6 @@ export class StarwardShell {
         fx.triggerBurst(this.lastClick.x, this.lastClick.y, o.burstColor);
       }
       if (o.floatText) fx.spawnFloatText(o.floatText, this.lastClick.x || undefined, this.lastClick.y || undefined);
-      if (o.radarPulse) this.radarAnimAt = Date.now();
       if (o.popup !== undefined) {
         this.ui.applyEnginePopupOutcome(o.popup, this.state);
         this.syncOverlayHistoryState();
@@ -469,6 +471,17 @@ export class StarwardShell {
     this.applyVisualShipToDom();
   }
 
+  private updateShipTrail(trail: SVGLineElement | null, x: number, y: number): void {
+    if (!trail) return;
+    const origin = { x: Number(trail.dataset.originX), y: Number(trail.dataset.originY) };
+    if (!Number.isFinite(origin.x) || !Number.isFinite(origin.y)) return;
+    const start = flightTrailStart(origin, { x, y });
+    trail.setAttribute('x1', start.x.toFixed(1));
+    trail.setAttribute('y1', start.y.toFixed(1));
+    trail.setAttribute('x2', x.toFixed(1));
+    trail.setAttribute('y2', y.toFixed(1));
+  }
+
   private applyVisualShipToDom(): void {
     if (!this.mapEl || !this.visualShipPos) return;
     if (this.visualShipPos.scope === 'sector') {
@@ -478,10 +491,7 @@ export class StarwardShell {
       const { x, y, headingDeg } = this.visualShipPos;
       shipEl.setAttribute('transform', `translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${headingDeg.toFixed(1)})`);
       const trail = this.mapEl.querySelector?.('.ship-flight-trail') as SVGLineElement | null;
-      if (trail) {
-        trail.setAttribute('x2', x.toFixed(1));
-        trail.setAttribute('y2', y.toFixed(1));
-      }
+      this.updateShipTrail(trail, x, y);
       return;
     }
 
@@ -491,10 +501,7 @@ export class StarwardShell {
     const { x, y, headingDeg } = this.visualShipPos;
     shipEl.setAttribute('transform', `translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${headingDeg.toFixed(1)})`);
     const trail = this.mapEl.querySelector?.('.local-flight-trail') as SVGLineElement | null;
-    if (trail) {
-      trail.setAttribute('x2', x.toFixed(1));
-      trail.setAttribute('y2', y.toFixed(1));
-    }
+    this.updateShipTrail(trail, x, y);
   }
 
   private ensureShipAnimationLoop(): void {
@@ -581,21 +588,100 @@ export class StarwardShell {
     this.shipRafId = 0;
   }
 
+  private syncSimulationBeforeFlightAction(now: number): void {
+    const outcomes = advanceSimulation(this.state, now);
+    if (outcomes.length) this.applyOutcomes(outcomes);
+  }
+
+  private updateLiveCrafts(now: number): void {
+    const orbitalNodes = new Map<number, ReturnType<typeof getSystemPositions>>();
+    const orbitalTime = getVisualOrbitalTime(this.state, now);
+    this.mapEl.querySelectorAll<SVGGElement>('.orbiting-poi').forEach(el => {
+      const nodeId = Number(el.dataset.node);
+      let pois = orbitalNodes.get(nodeId);
+      if (!pois) {
+        const node = this.state.sector.nodes.find(n => n.id === nodeId);
+        if (!node) return;
+        pois = getSystemPositions(node, orbitalTime);
+        orbitalNodes.set(nodeId, pois);
+      }
+      const poi = pois.find(p => p.id === el.dataset.poi);
+      if (!poi) return;
+      el.setAttribute('transform', `translate(${(poi.x - Number(el.dataset.orbitX)).toFixed(2)},${(poi.y - Number(el.dataset.orbitY)).toFixed(2)})`);
+    });
+    const dock = this.state.dockedStation;
+    if (dock && dock.nodeId === this.activeSystemNodeId) {
+      const poi = orbitalNodes.get(dock.nodeId)?.find(p => p.id === dock.poiId);
+      const ship = this.mapEl.querySelector<SVGGElement>('.flagship-sprite[data-flagship="system"]');
+      if (poi && ship) {
+        const moor = getStationMoorPosition(poi);
+        ship.setAttribute('transform', `translate(${moor.x},${moor.y}) rotate(${moor.headingDeg})`);
+      }
+    }
+    this.mapEl.querySelectorAll<SVGGElement>('.faction-traffic').forEach(craft => {
+      const node = this.state.sector.nodes.find(n => n.id === Number(craft.dataset.node));
+      const route = node && getFactionTrafficRoutes(node, orbitalTime).find(r => r.id === craft.dataset.trafficId);
+      if (!route) return;
+      const pos = getTrafficPosition(route, this.state, now);
+      craft.querySelector('g')?.setAttribute('transform', `translate(${pos.x.toFixed(1)},${pos.y.toFixed(1)}) rotate(${pos.angle.toFixed(1)})`);
+    });
+    const crafts = this.mapEl.querySelectorAll<SVGGElement>('.live-craft');
+    crafts.forEach((craft) => {
+      const ax = Number(craft.dataset.ax || 0);
+      const ay = Number(craft.dataset.ay || 0);
+      const tx = Number(craft.dataset.tx || 0);
+      const ty = Number(craft.dataset.ty || 0);
+      const start = Number(craft.dataset.start || now);
+      const end = Number(craft.dataset.end || now);
+      const progress = Math.max(0.04, Math.min(0.99, (now - start) / Math.max(1000, end - start)));
+      const x = ax + (tx - ax) * progress;
+      const y = ay + (ty - ay) * progress;
+      const angle = (Math.atan2(ty - ay, tx - ax) * 180) / Math.PI;
+      const line = craft.querySelector('line');
+      const shipGroup = craft.querySelector('g');
+      if (line) {
+        const trailStart = flightTrailStart({ x: ax, y: ay }, { x, y }, 20);
+        line.setAttribute('x1', trailStart.x.toFixed(1));
+        line.setAttribute('y1', trailStart.y.toFixed(1));
+        line.setAttribute('x2', x.toFixed(1));
+        line.setAttribute('y2', y.toFixed(1));
+      }
+      if (shipGroup) {
+        shipGroup.setAttribute('transform', `translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${angle.toFixed(1)})`);
+      }
+    });
+
+  }
+
+  private ensureCraftAnimationLoop(): void {
+    if (this.craftRafId || this.isReducedMotion() || typeof window === 'undefined' ||
+        document.hidden || typeof window.requestAnimationFrame !== 'function' ||
+        !this.mapEl.querySelector('.live-craft, .faction-traffic, .orbiting-poi')) return;
+    let lastFrame = 0;
+    const tick = (frame: number) => {
+      this.craftRafId = 0;
+      if (!this.mountedRoot || document.hidden || !this.mapEl.querySelector('.live-craft, .faction-traffic, .orbiting-poi')) return;
+      if (frame - lastFrame >= 33) {
+        this.updateLiveCrafts(Date.now());
+        lastFrame = frame;
+      }
+      if (!this.state.calendar.speed && !this.mapEl.querySelector('.live-craft')) return;
+      this.craftRafId = window.requestAnimationFrame(tick);
+    };
+    this.craftRafId = window.requestAnimationFrame(tick);
+  }
+
   updateLiveTimers(now = Date.now()): void {
     const crEl = this.hudEl.querySelector('[data-bind="cr"]');
     const cargoHoldEl = this.hudEl.querySelector('[data-bind="cargo-hold"]');
-    const hullWarpEl = this.hudEl.querySelector('[data-bind="hull-warp"]');
     const clockEl = this.hudEl.querySelector('[data-bind="sim-clock"]');
-    const powerEl = this.hudEl.querySelector('[data-bind="power-readout"]');
-    const powerMwEl = this.hudEl.querySelector('[data-bind="power-mw"]');
-    const powerResEl = this.hudEl.querySelector('[data-bind="power-res"]');
 
     if (crEl) crEl.textContent = formatNum(this.state.credits);
     if (cargoHoldEl) {
-      cargoHoldEl.innerHTML = `${usedCargoWeight(this.state)}<span class="hud-hide-xs">/${maxCargoCapacity(this.state)}t</span>`;
+      cargoHoldEl.textContent = `${usedCargoWeight(this.state)} / ${maxCargoCapacity(this.state)} t`;
     }
     if (clockEl) {
-      const formattedClock = formatStarwardClock(this.state.calendar.simTimeMs);
+      const formattedClock = formatHudClock(this.state.calendar.simTimeMs);
       clockEl.textContent = this.state.calendar.pausedByCriticalEvent
         ? 'PAUSED (CRIT)'
         : this.state.calendar.speed === 0
@@ -652,80 +738,13 @@ export class StarwardShell {
         pctEl.textContent = `${pct}%`;
       }
     }
-    if (powerMwEl || powerResEl || powerEl) {
-      const pSnap = evaluatePowerNetwork(this.state);
-      if (powerMwEl) powerMwEl.textContent = `${pSnap.deliveredMw}/${pSnap.reactorEffectiveMw} MW`;
-      if (powerResEl) powerResEl.textContent = ` · ${Math.round(pSnap.reserveCurrent)}s`;
-      if (!powerMwEl && powerEl) {
-        powerEl.textContent = `${pSnap.deliveredMw}/${pSnap.reactorEffectiveMw} MW · ${Math.round(pSnap.reserveCurrent)}s`;
-      }
-    }
-    if (hullWarpEl) {
-      hullWarpEl.innerHTML = `${Math.round(this.state.ship.hullHp)}/${this.state.ship.hullMax}<span class="hud-hide-xs"> · ${Math.floor(this.state.warpCharge)}%</span>`;
-    }
-
-    const allMapped =
-      this.activeSystemNodeId !== null
-        ? areAllSystemPoisSwept(this.state, this.activeSystemNodeId)
-        : areAllSectorTargetsMapped(this.state);
-
-    const passiveEl = this.mapEdgeEl.querySelector('[data-bind="passive-scan"]');
-    if (passiveEl) {
-      const scanPowered = isModulePowered(this.state, 'scanner');
-      passiveEl.textContent = allMapped
-        ? this.activeSystemNodeId !== null
-          ? 'System Swept'
-          : 'All Mapped'
-        : scanPowered
-          ? `Auto ${Math.round((this.state.passiveScanProgress || 0) * 100)}% · ${getScannerRangeLy(this.state)} LY`
-          : 'Scanner Off';
-    }
-
-    const scanBtn = this.mapEdgeEl.querySelector('[data-bind="scan-btn"]') as HTMLButtonElement | null;
-    if (scanBtn) {
-      const label = scanBtn.dataset.systemLabel || 'Radar Scan';
-      const doneLabel = scanBtn.dataset.mappedLabel || (this.activeSystemNodeId !== null ? 'Area Swept' : 'Sector Mapped');
-      const cdMs = radarCooldownSec(this.state) * 1000;
-      const remSec = Math.max(0, Math.ceil((this.state.lastScanTime + cdMs - now) / 1000));
-      const powered = isModulePowered(this.state, 'scanner');
-      scanBtn.disabled = allMapped || !powered || remSec > 0;
-      scanBtn.className = `map-edge-btn ${!allMapped && powered && remSec <= 0 ? 'primary' : ''}`;
-      scanBtn.textContent = allMapped
-        ? doneLabel
-        : !powered
-          ? `${label} (No Pwr)`
-          : remSec <= 0
-            ? label
-            : `${label} (${formatDuration(remSec)})`;
-    }
-
     this.ensureShipAnimationLoop();
+    this.ensureCraftAnimationLoop();
     if (!this.shipRafId) {
       this.syncVisualShipFromState(this.isReducedMotion());
     }
 
-    const crafts = this.mapEl.querySelectorAll<SVGGElement>('.live-craft');
-    crafts.forEach((craft) => {
-      const ax = Number(craft.dataset.ax || 0);
-      const ay = Number(craft.dataset.ay || 0);
-      const tx = Number(craft.dataset.tx || 0);
-      const ty = Number(craft.dataset.ty || 0);
-      const start = Number(craft.dataset.start || now);
-      const end = Number(craft.dataset.end || now);
-      const progress = Math.max(0.04, Math.min(0.99, (now - start) / Math.max(1000, end - start)));
-      const x = ax + (tx - ax) * progress;
-      const y = ay + (ty - ay) * progress;
-      const angle = (Math.atan2(ty - ay, tx - ax) * 180) / Math.PI;
-      const line = craft.querySelector('line');
-      const shipGroup = craft.querySelector('g');
-      if (line) {
-        line.setAttribute('x2', x.toFixed(1));
-        line.setAttribute('y2', y.toFixed(1));
-      }
-      if (shipGroup) {
-        shipGroup.setAttribute('transform', `translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${angle.toFixed(1)})`);
-      }
-    });
+    if (!this.craftRafId) this.updateLiveCrafts(now);
 
     const timers = this.mapEdgeEl.querySelectorAll<HTMLElement>('[data-mission-timer]');
     timers.forEach((el) => {
@@ -857,25 +876,12 @@ export class StarwardShell {
       this.bannerEl.innerHTML = '';
     }
 
-    this.mapEl.innerHTML = renderStarMap(
-      this.state,
-      this.activeSystemNodeId,
-      now,
-      this.radarAnimAt,
-      this.viewport.getZoom(),
-      this.heatOverlay,
-      selection,
-    );
-    this.mapEdgeEl.innerHTML = renderMapEdgeControls(
-      this.state,
-      this.activeSystemNodeId,
-      this.heatOverlay,
-      this.viewport.getZoom(),
-      now,
-    );
+    this.mapEl.innerHTML = renderStarMap(this.state, this.activeSystemNodeId, now, this.viewport.getZoom(), selection);
+    this.mapEdgeEl.innerHTML = renderMapEdgeControls(this.state, this.activeSystemNodeId, this.viewport.getZoom());
     this.viewport.applyToStage();
     this.syncVisualShipFromState(false);
     this.ensureShipAnimationLoop();
+    this.ensureCraftAnimationLoop();
     this.renderOverlayLayer(now);
   }
 
@@ -904,6 +910,17 @@ export class StarwardShell {
 
     if (target.dataset.action === 'trade-slider') {
       this.tradeSliderQty = Math.max(1, Math.min(15, Number(target.value) || 1));
+      if (target.id === 'cargo-quantity') {
+        const actions = target.closest('.cargo-detail-actions');
+        const amount = target.parentElement?.querySelector('b');
+        if (amount) amount.textContent = String(this.tradeSliderQty);
+        actions?.querySelectorAll<HTMLButtonElement>('[data-cargo-max]').forEach((button) => {
+          const quantity = Math.min(this.tradeSliderQty, Number(button.dataset.cargoMax));
+          button.dataset.qty = String(quantity);
+          button.textContent = `${button.dataset.cargoLabel} ${quantity}`;
+        });
+        return;
+      }
       this.renderOverlayLayer();
     }
   }
@@ -953,13 +970,11 @@ export class StarwardShell {
       this.lastMapSelection = null;
       this.shipTab = 'power';
       this.codexTab = 'discoveries';
-      this.heatOverlay = false;
       this.tradeSliderQty = 1;
       this.marketSide = 'buy';
       this.selectedMarketGoodId = null;
       this.marketTradeQty = 1;
       this.marketFeedback = null;
-      this.radarAnimAt = 0;
       this.eventFilters = { severity: 'all', category: 'all', cycle: 'all' };
       this.stopShipAnimationLoop();
       this.visualShipPos = null;
@@ -998,13 +1013,11 @@ export class StarwardShell {
         this.activeSystemNodeId = null;
         this.shipTab = 'power';
         this.codexTab = 'discoveries';
-        this.heatOverlay = false;
         this.tradeSliderQty = 1;
         this.marketSide = 'buy';
         this.selectedMarketGoodId = null;
         this.marketTradeQty = 1;
         this.marketFeedback = null;
-        this.radarAnimAt = 0;
         this.eventFilters = { severity: 'all', category: 'all', cycle: 'all' };
         this.stopShipAnimationLoop();
         this.visualShipPos = null;
@@ -1044,13 +1057,11 @@ export class StarwardShell {
       this.activeSystemNodeId = null;
       this.shipTab = 'power';
       this.codexTab = 'discoveries';
-      this.heatOverlay = false;
       this.tradeSliderQty = 1;
       this.marketSide = 'buy';
       this.selectedMarketGoodId = null;
       this.marketTradeQty = 1;
       this.marketFeedback = null;
-      this.radarAnimAt = 0;
       this.eventFilters = { severity: 'all', category: 'all', cycle: 'all' };
       this.stopShipAnimationLoop();
       this.visualShipPos = null;
@@ -1299,13 +1310,6 @@ export class StarwardShell {
         this.warpBannerEl.hidden = true;
         return;
 
-      case 'toggle-heat':
-        fx.playTone('click', this.state.sfxEnabled);
-        this.heatOverlay = !this.heatOverlay;
-        this.renderAll(now);
-        this.showToast(this.heatOverlay ? 'Market Heat Overlay ON (Amber Shortage · Teal Surplus).' : 'Market Heat Overlay OFF.');
-        return;
-
       case 'select-flagship': {
         fx.playTone('click', this.state.sfxEnabled);
         const sel: ContextSelection = { kind: 'flagship' };
@@ -1386,6 +1390,7 @@ export class StarwardShell {
       }
 
       case 'warp-system': {
+        this.syncSimulationBeforeFlightAction(now);
         const nodeId = Number(trigger.dataset.node ?? 0);
         const out = warpToSystem(this.state, nodeId, now);
         if (this.state.shipTravel?.toNodeId === nodeId) {
@@ -1400,6 +1405,7 @@ export class StarwardShell {
       }
 
       case 'warp-neighbor': {
+        this.syncSimulationBeforeFlightAction(now);
         const markerId = trigger.dataset.marker ?? '';
         const out = warpToNeighborSector(this.state, markerId, now);
         if (out.sound !== 'warn') {
@@ -1414,6 +1420,7 @@ export class StarwardShell {
       }
 
       case 'fly-poi': {
+        this.syncSimulationBeforeFlightAction(now);
         const nodeId = Number(trigger.dataset.node ?? -1);
         const poiId = trigger.dataset.poi ?? '';
         const out = flyToSystemPoi(this.state, nodeId, poiId, now);
@@ -1423,6 +1430,7 @@ export class StarwardShell {
       }
 
       case 'fly-coords': {
+        this.syncSimulationBeforeFlightAction(now);
         const nodeId = Number(trigger.dataset.node ?? -1);
         const targetX = Number(trigger.dataset.x);
         const targetY = Number(trigger.dataset.y);
@@ -1433,6 +1441,7 @@ export class StarwardShell {
       }
 
       case 'cancel-local-flight': {
+        this.syncSimulationBeforeFlightAction(now);
         const out = cancelLocalFlight(this.state, now);
         this.applyOutcomes([out]);
         return;
@@ -1493,6 +1502,7 @@ export class StarwardShell {
       }
 
       case 'set-speed': {
+        this.syncSimulationBeforeFlightAction(now);
         const speed = Number(trigger.dataset.speed ?? 1) as SimSpeed;
         this.applyOutcomes([setSimSpeedAction(this.state, speed)]);
         return;
@@ -1514,6 +1524,19 @@ export class StarwardShell {
         const mod = trigger.dataset.module as PowerModuleId;
         const dir = Number(trigger.dataset.dir) === -1 ? -1 : 1;
         this.applyOutcomes([reorderCustomPowerAction(this.state, mod, dir)]);
+        return;
+      }
+
+      case 'read-event': {
+        if (trigger.dataset.id) acknowledgeEvent(this.state, trigger.dataset.id);
+        this.renderAll();
+        void this.persistState();
+        return;
+      }
+
+      case 'ack-all-events': {
+        for (const event of this.state.events) acknowledgeEvent(this.state, event.id);
+        this.applyOutcomes([{ toast: 'Alerts marked read.' }]);
         return;
       }
 
@@ -1566,6 +1589,7 @@ export class StarwardShell {
         const activePopup = this.ui.getActivePopup();
         if (key && this.supportsDetailDrawer(activePopup)) {
           const nextDetail = activePopup.detailId === key ? undefined : key;
+          if (activePopup.type === 'cargo') this.tradeSliderQty = 1;
           this.ui.updateActivePopup({ ...activePopup, detailId: nextDetail });
           this.renderOverlayLayer(now);
           if (nextDetail) {
@@ -1604,6 +1628,8 @@ export class StarwardShell {
           this.ui.openPopup({ type: 'ship', tab: this.shipTab }, { pushBack });
         } else if (kind === 'cargo') {
           this.ui.openPopup({ type: 'cargo', targetLoc: trigger.dataset.target || undefined }, { pushBack });
+        } else if (kind === 'factions' && (trigger.dataset.faction === 'league' || trigger.dataset.faction === 'guild')) {
+          this.ui.openPopup({ type: 'factions', detailId: `faction:${trigger.dataset.faction}` }, { pushBack });
         } else if (kind === 'codex') {
           const reqCodexTab = trigger.dataset.codexTab as 'discoveries' | 'feed' | 'settings' | undefined;
           if (reqCodexTab === 'discoveries' || reqCodexTab === 'feed' || reqCodexTab === 'settings') {
@@ -2036,13 +2062,6 @@ export class StarwardShell {
             now,
           ),
         ]);
-        return;
-      }
-
-      case 'radar-scan': {
-        const res = runRadarScan(this.state, now, this.activeSystemNodeId);
-        if (this.ui.getActivePopup()?.type === 'node') res.popup = null;
-        this.applyOutcomes([res]);
         return;
       }
 

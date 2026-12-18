@@ -59,12 +59,6 @@ export const INITIAL_PRICES = {
   warpChargePerCapLevel: 0.55,
   warpPulseMinCharge: 50,
 
-  // Radar Scan
-  radarCooldownBaseSec: 9,
-  radarCooldownScannerReductionSec: 1.0,
-  radarCooldownVoidReductionSec: 0.8,
-  radarScanBonusDataBase: 5,
-  radarScanBonusCreditSecMult: 6,
 
   // Modular Ship Bay Upgrades (Mk.1 -> Mk.N)
   shipBays: {
@@ -139,12 +133,6 @@ export const INITIAL_PRICES = {
     offlineCapHours: 24,
     // Map scale: 17 px ≈ 1.0 LY so typical starter jumps are 7–19 LY across the basin.
     pxPerLy: 17,
-    // Scanner attributes (Range in LY, Power affects passive speed & active multi-reveal count)
-    scannerBaseRangeLy: 11.5,
-    scannerRangePerLevelLy: 3.5,
-    scannerBasePower: 100,
-    scannerPowerPerLevel: 35,
-    passiveScanCycleSec1x: 18,
     // Warp drive attributes
     warpBaseRangeLy: 11.0,
     warpRangePerLevelLy: 3.8,

@@ -1,12 +1,9 @@
 import { escapeHtml } from './html';
 import { activeProbeCount } from '../scripts/engine';
-import { getUnacknowledgedCriticalEvents, getUnacknowledgedImportantEvents } from '../scripts/events';
-import { evaluatePowerNetwork } from '../scripts/power';
 import {
   countEnlistedCrew,
   countOfficers,
   formatNum,
-  getScannerRangeLy,
   getWarpDriveSpecs,
   maxActiveProbes,
   maxCargoCapacity,
@@ -19,7 +16,6 @@ import {
 import type { GameState } from '../scripts/types';
 
 export function renderNavMenuHtml(state: GameState, activeSystemNodeId: number | null): string {
-  const powerSnap = evaluatePowerNetwork(state);
   const cargoUsed = usedCargoWeight(state);
   const cargoMax = maxCargoCapacity(state);
   const officers = countOfficers(state);
@@ -29,11 +25,7 @@ export function renderNavMenuHtml(state: GameState, activeSystemNodeId: number |
   const fleetCap = maxFleetSlots(state);
   const jumpInfo = sectorJumpDarkMatterPreview(state);
   const warpSpecs = getWarpDriveSpecs(state);
-  const scanRangeLy = getScannerRangeLy(state);
   const freeProbes = Math.max(0, maxActiveProbes(state) - activeProbeCount(state));
-  const activeActCount = state.activities.filter((a) => a.status === 'active' || a.status === 'scheduled').length;
-  const critCount = getUnacknowledgedCriticalEvents(state).length;
-  const impCount = getUnacknowledgedImportantEvents(state).length;
   const curNode = state.sector.nodes.find((n) => n.id === state.currentNodeId) || state.sector.nodes[0];
   const revealedCount = state.sector.nodes.filter((n) => n.revealed).length;
 
@@ -62,7 +54,7 @@ export function renderNavMenuHtml(state: GameState, activeSystemNodeId: number |
       <span>Data <b>${formatNum(state.data)}</b></span>
       <span>DM <b style="color:var(--purple)">${formatNum(state.darkMatter)}</b></span>
       <span>Probes <b>${freeProbes}/${maxActiveProbes(state)}</b></span>
-      <span>Range <b>${scanRangeLy} LY Scan · ${warpSpecs.maxRangeLy} LY Warp</b></span>
+      <span>Range <b>${warpSpecs.maxRangeLy} LY Warp</b></span>
     </div>
 
     <div class="nav-groups">
@@ -76,46 +68,22 @@ export function renderNavMenuHtml(state: GameState, activeSystemNodeId: number |
             jumpInfo.chartedCount >= 2 ? 'accent' : 'default',
           )}
           ${menuItem(
-            'Inspect Flagship on Map',
-            state.shipTravel ? 'In Warp Transit · Telemetry Card' : `Stationed at ${escapeHtml(curNode.name)}`,
-            'data-action="select-flagship"',
-          )}
-          ${menuItem(
             `Current System: ${escapeHtml(curNode.name)}`,
             `${revealedCount}/${state.sector.nodes.length} Revealed · Probes &amp; Ops`,
             `data-action="inspect-node" data-node="${curNode.id}"`,
           )}
-          ${
-            activeSystemNodeId !== null
-              ? menuItem(
-                  'Return to Sector Map',
-                  'Exit system map cleanly',
-                  'data-action="exit-system"',
-                )
-              : ''
-          }
-          ${menuItem(
+${state.activeCardRun ? `          ${menuItem(
             'Active Field Deck (Cards)',
             state.activeCardRun ? `Active: ${escapeHtml(state.activeCardRun.sourceLabel)}` : 'Belts, Encounters &amp; Patrols',
             'data-action="open-popup" data-popup="cards"',
             state.activeCardRun ? 'warn' : 'default',
-          )}
+          )}` : ''}
         </div>
       </section>
 
       <section class="nav-group">
-        <div class="nav-group-title">Ship &amp; Logistics</div>
+        <div class="nav-group-title">Cargo &amp; Logistics</div>
         <div class="nav-tile-grid">
-          ${menuItem(
-            'Flagship &amp; Power Network',
-            `Tier ${state.ship.hullTier} · Hull ${Math.round(state.ship.hullHp)}/${state.ship.hullMax} · ${powerSnap.deliveredMw}/${powerSnap.reactorEffectiveMw} MW`,
-            'data-action="open-popup" data-popup="ship" data-tab="modules"',
-            powerSnap.bottleneck === 'reactor_offline' || powerSnap.bottleneck === 'reserve_empty'
-              ? 'danger'
-              : powerSnap.bottleneck !== 'none'
-                ? 'warn'
-                : 'accent',
-          )}
           ${menuItem(
             'Cargo Hold &amp; Transfers',
             `${cargoUsed}/${cargoMax}t Hold · ${state.shipTravel ? 'Paused in Transit' : '0s Dock Transfer'}`,
@@ -134,21 +102,15 @@ export function renderNavMenuHtml(state: GameState, activeSystemNodeId: number |
             'data-action="open-popup" data-popup="crew"',
           )}
           ${menuItem(
-            'Schedule &amp; Activities',
-            `${activeActCount} Active / Scheduled`,
-            'data-action="open-popup" data-popup="calendar"',
-            activeActCount > 0 ? 'accent' : 'default',
-          )}
-          ${menuItem(
             'Factions &amp; Reputation',
             `League ${state.reputation.league} · Guild ${state.reputation.guild} · Syn ${state.reputation.syndicate}`,
             'data-action="open-popup" data-popup="factions"',
           )}
-          ${menuItem(
+${state.fleet.length > 0 ? `          ${menuItem(
             'Fleet Hangar',
             state.fleet.length > 0 ? `${state.fleet.length}/${fleetCap} Inspectable` : 'Gated until Stage 5 economy',
             'data-action="open-popup" data-popup="fleet"',
-          )}
+          )}` : ''}
         </div>
         </details>
       </section>
@@ -157,12 +119,6 @@ export function renderNavMenuHtml(state: GameState, activeSystemNodeId: number |
         <details class="nav-disclosure" data-nav-section="records">
         <summary class="nav-group-title">Records &amp; Settings</summary>
         <div class="nav-tile-grid">
-          ${menuItem(
-            'Alerts &amp; Telemetry Log',
-            critCount > 0 ? `${critCount} Critical!` : impCount > 0 ? `${impCount} Important` : `${state.events.length} Logged Events`,
-            `data-action="open-popup" data-popup="${critCount > 0 ? 'criticalAlerts' : 'events'}"`,
-            critCount > 0 ? 'danger' : impCount > 0 ? 'warn' : 'default',
-          )}
           ${menuItem(
             'Discoveries Codex',
             `${state.discoveries.length} Logged Findings`,

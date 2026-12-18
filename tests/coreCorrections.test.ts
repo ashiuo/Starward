@@ -12,7 +12,6 @@ import {
   flyToSystemPoi,
   quickCollectSmallPoi,
   refineMineralAtStation,
-  runRadarScan,
   sellHubGood,
   undockFromStation,
   warpToSystem,
@@ -36,7 +35,7 @@ import { UIStateController } from '../src/ui/uiState';
 const NOW = 1_700_000_000_000;
 
 test('Core Interface Audit: full-viewport map CSS, compact HUD, consolidated menu, and zero dead/dev UI controls', () => {
-  const css = fs.readFileSync(path.resolve('src/ui/styles.css'), 'utf8');
+  const css = fs.readFileSync(path.resolve('src/ui/styles.css'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(css.includes('width: 100dvw;') && css.includes('height: 100dvh;'));
   assert.ok(css.includes('.map-stage {\n  position: absolute;\n  inset: 0;'));
 
@@ -45,12 +44,12 @@ test('Core Interface Audit: full-viewport map CSS, compact HUD, consolidated men
   assert.equal(hud.includes('data-bind="ips"'), false, 'HUD must not show passive credit rate');
   assert.ok(hud.includes('data-bind="cargo-hold"'), 'HUD includes essential cargo readout');
 
-  const edge = renderMapEdgeControls(state, null, false, 1, NOW);
+  const edge = renderMapEdgeControls(state, null, 1);
   assert.equal(edge.includes('data-action="warp-pulse"'), false, 'Fake Warp Pulse button removed');
 
   const navMenu = renderNavMenuHtml(state, null);
   const shipPopupMatches = navMenu.match(/data-popup="ship"/g) || [];
-  assert.equal(shipPopupMatches.length, 1, 'Duplicate ship menu routes consolidated into single Flagship tile');
+  assert.equal(shipPopupMatches.length, 0, 'Retired ship engineering has no menu shortcut');
   assert.equal(navMenu.includes('prototypeNote'), false, 'Prototype notes removed from menu');
   assert.ok(navMenu.includes('data-action="open-popup" data-popup="codex" data-codex-tab="settings"'));
 
@@ -112,7 +111,7 @@ test('Continuous Ship Movement: gradual transit, orientation, pause respect, mid
   assert.ok(midPos.x > startPos.x && midPos.x < nodeA.x + 17);
   assert.ok(midPos.y > startPos.y && midPos.y < nodeA.y - 14);
 
-  const svg = renderStarMap(state, null, NOW + halfMs, 0, 1, false, null);
+  const svg = renderStarMap(state, null, NOW + halfMs, 1, null);
   assert.ok(svg.includes(`data-flagship="sector"`));
   assert.ok(svg.includes(`translate(${midPos.x.toFixed(1)},${midPos.y.toFixed(1)}) rotate(${midPos.headingDeg.toFixed(1)})`));
   assert.ok(svg.includes('class="ship-flight-vector"'));
@@ -243,8 +242,11 @@ test('Map Long-Press Touch Interaction: triggers on hold, cancels on drag/pinch/
   assert.equal(listeners.get('contextmenu')?.size, 0);
 });
 
-test('Zero-Resource Starting Economy: strictly 0 CR/resources/cargo and legitimate-only earnings', () => {
+test('Empty cargo economy grants legitimate-only earnings', () => {
   const state = createFreshState('slot-1', NOW);
+  assert.equal(Object.keys(state.cargo).length, 16);
+  assert.ok(Object.values(state.cargo).every((quantity) => quantity === 1));
+  state.cargo = {};
   assert.equal(state.credits, 0);
   assert.equal(state.lifetimeCredits, 0);
   assert.equal(state.data, 0);
@@ -260,7 +262,7 @@ test('Zero-Resource Starting Economy: strictly 0 CR/resources/cargo and legitima
   advanceSimulation(state, NOW + 30_000);
   assert.equal(state.credits, 0);
 
-  runRadarScan(state, NOW + 60_000, null);
+  // Charting and time do not reveal additional systems.
   assert.equal(state.credits, 0);
 
   activateWarpPulse(state, NOW + 61_000);
@@ -427,7 +429,8 @@ test('Safe Game Reset: requires confirmation, clears progression/balances to 0, 
     assert.equal(resetState.lifetimeCredits, 0);
     assert.equal(resetState.data, 0);
     assert.equal(resetState.darkMatter, 0);
-    assert.equal(usedCargoWeight(resetState), 0);
+    assert.equal(usedCargoWeight(resetState), 24);
+    assert.ok(Object.values(resetState.cargo).every((quantity) => quantity === 1));
     assert.equal(resetState.unlockedSectorDepth, 1);
     assert.equal(resetState.discoveries.some((d) => d.id === 'd-test'), false);
     assert.equal(resetState.discoveries.length, 1);
@@ -440,11 +443,11 @@ test('Safe Game Reset: requires confirmation, clears progression/balances to 0, 
     assert.equal(resetState.musicTrack, 'dark');
     assert.equal(resetState.musicVolume, 0.25);
 
-    // Reloading from storage reflects the fresh zeroed reset state
+    // Reloading preserves the starter test cargo
     const reloaded = await loadSlot('slot-3', NOW + 5000);
     assert.equal(reloaded.credits, 0);
     assert.equal(reloaded.data, 0);
-    assert.equal(usedCargoWeight(reloaded), 0);
+    assert.equal(usedCargoWeight(reloaded), 24);
     assert.equal(reloaded.sfxEnabled, false);
     assert.equal(reloaded.musicTrack, 'dark');
 

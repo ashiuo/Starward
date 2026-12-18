@@ -509,3 +509,21 @@ export function goodIconSvg(id: GoodId, size = 16): string {
   return `<svg class="good-icon" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" data-good-icon="${id}">${shape}</svg>`;
 }
 
+export function goodIllustrationSvg(id: GoodId, size = 64): string {
+  const color = GOODS_CATALOG[id].color;
+  const gradient = `resource-art-${id}-${size}`;
+  const icon = goodIconSvg(id, 38).replace('<svg ', '<svg x="13" y="9" ');
+  return `<svg class="resource-illustration" width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true">
+    <defs>
+      <radialGradient id="${gradient}">
+        <stop offset="0%" stop-color="${color}" stop-opacity="0.32"/>
+        <stop offset="100%" stop-color="${color}" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <circle cx="32" cy="28" r="30" fill="url(#${gradient})"/>
+    <path d="M11 47 32 39 53 47 32 55Z" fill="${color}" fill-opacity="0.12" stroke="${color}" stroke-opacity="0.42"/>
+    <path d="M17 48 32 43 47 48" fill="none" stroke="${color}" stroke-opacity="0.35"/>
+    ${icon}
+  </svg>`;
+}
+

@@ -164,7 +164,7 @@ const ANOMALY_TEMPLATES: Array<{
       {
         id: 'decode',
         label: 'Translate Star Glyphs',
-        detail: 'Low risk · Large Research Data haul & reveals nearby systems',
+        detail: 'Low risk · Large Research Data haul',
         riskPct: 12,
         creditsMult: 0,
         dataReward: 16 + d * 4,

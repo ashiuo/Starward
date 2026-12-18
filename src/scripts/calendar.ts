@@ -100,6 +100,13 @@ export function formatStarwardDateShort(simTimeMs: number): string {
   return `Y${String(p.year).padStart(3, '0')} P${String(p.period).padStart(2, '0')} C${String(p.cycle).padStart(3, '0')} ${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
 }
 
+/** Compact player-facing clock. A day is one Starward cycle. */
+export function formatHudClock(simTimeMs: number): string {
+  const p = getStarwardDateParts(simTimeMs);
+  const day = (p.totalCycles % CYCLES_PER_YEAR) + 1;
+  return `Era ${String(p.year).padStart(3, '0')} · Day ${String(day).padStart(3, '0')} · ${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
+}
+
 export function formatStarwardDuration(simDurationMs: number): string {
   const safe = Math.max(0, simDurationMs);
   const cycles = Math.floor(safe / STARWARD_CYCLE_MS);

@@ -93,7 +93,7 @@ export type PowerModuleId =
 
 export type PowerProfileId = 'balanced' | 'combat' | 'exploration' | 'emergency' | 'custom';
 
-export type SimSpeed = 0 | 1 | 2 | 4 | 8;
+export type SimSpeed = 0 | 1 | 2;
 
 export type OfflineScheduledBehavior = 'execute' | 'wait';
 
@@ -635,7 +635,6 @@ export interface OfflineReturnSummary {
   cancelledScheduled: Array<{ title: string; reason: string }>;
   creditsEarned: number;
   dataEarned: number;
-  passiveSystemsFound: number;
 }
 
 export interface CalendarAndSimState {
@@ -793,7 +792,6 @@ export interface CompactSavePayload {
   darkMatter: number;
   lifetimeDarkMatter: number;
   warpCharge: number;
-  lastScanTime: number;
   lastPayrollAt: number;
   cargo: Partial<Record<GoodId, number>>;
   shipReservedCargo?: Partial<Record<GoodId, number>>;
@@ -805,7 +803,6 @@ export interface CompactSavePayload {
   localPosition?: LocalShipPosition;
   localFlight?: LocalFlightState | null;
   dockedStation?: DockedStationState | null;
-  passiveScanProgress?: number;
   currentSector: SectorDelta;
   sectorsByDepth: Record<number, SectorDelta>;
   sectorHistory: Array<{ depth: number; seed: number; name: string; chartedCount: number }>;
@@ -860,7 +857,6 @@ export interface GameState {
   darkMatter: number;
   lifetimeDarkMatter: number;
   warpCharge: number;
-  lastScanTime: number;
   lastPayrollAt: number;
   cargo: Partial<Record<GoodId, number>>;
   shipReservedCargo: Partial<Record<GoodId, number>>;
@@ -872,7 +868,6 @@ export interface GameState {
   localPosition: LocalShipPosition;
   localFlight: LocalFlightState | null;
   dockedStation: DockedStationState | null;
-  passiveScanProgress: number;
   sector: StarSector;
   sectorsByDepth: Record<number, SectorDelta>;
   sectorHistory: Array<{ depth: number; seed: number; name: string; chartedCount: number }>;

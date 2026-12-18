@@ -1,4 +1,5 @@
 import { escapeHtml } from './html';
+import { EXPLORATION_FOCUS } from './explorationFocus';
 import { ACTIVITY_RECIPES, getOutpostCapabilities } from '../scripts/activities';
 import { getShipSkillPools } from '../scripts/cards';
 import {
@@ -34,8 +35,6 @@ import {
   getDistanceToPoi,
   getPoiApproachRangePx,
   getPoiDockingRangePx,
-  getScannerPower,
-  getScannerRangeLy,
   getSystemStationBonus,
   getWarpDriveSpecs,
   hullTierUpgradeCost,
@@ -48,7 +47,6 @@ import {
   maxCrewSlots,
   maxFleetSlots,
   maxOfficerSlots,
-  radarCooldownSec,
   sectorJumpDarkMatterPreview,
   shipBayCost,
   shipCruiseSpeedMult,
@@ -689,10 +687,7 @@ function renderNodePopup(state: GameState, nodeId: number, now: number, backLabe
           </div>
           ${renderOverlayControls(backLabel, 'Close')}
         </div>
-        <p class="dim">This star system lies behind sensor fog. Run a <b>Radar Scan</b> or deploy a Recon Fleet to reveal it.</p>
-        <div style="display:flex;justify-content:flex-end;margin-top:14px">
-          <button type="button" class="primary" data-action="radar-scan">Run Radar Scan</button>
-        </div>
+        <p class="dim">This system is undiscovered. Automatic discovery is disabled.</p>
       `,
     };
   }
@@ -724,7 +719,6 @@ function renderNodePopup(state: GameState, nodeId: number, now: number, backLabe
             : ''
         }
         <button type="button" class="primary" data-action="enter-system" data-node="${node.id}" ${state.shipTravel ? 'disabled' : ''}>Enter ${escapeHtml(node.name)} System</button>
-        <button type="button" data-action="open-popup" data-popup="ship" data-push-back="true">Ship Hangar</button>
         <button type="button" data-action="open-popup" data-popup="cargo" data-push-back="true">Cargo Hold</button>
       </div>
     `;
@@ -857,7 +851,7 @@ function renderSystemPoiPopup(
   const inDockRange = poi.kind === 'base' ? isWithinDockingRange(state, nodeId, poiId) : false;
   const distPx = getDistanceToPoi(state, nodeId, poiId);
   const rangeLimit = poi.kind === 'base' ? getPoiDockingRangePx(poi) : getPoiApproachRangePx(poi);
-  const enginesPowered = isModulePowered(state, 'engines');
+  const enginesPowered = true;
   const canOperateLocal = isHere && !dockedElsewhere && !state.localFlight && inApproach;
   const flyPct =
     flyingHere && state.localFlight
@@ -978,7 +972,7 @@ function renderSystemPoiPopup(
            </div>`
         : '';
 
-      const outpostCard = hub.outpostSettled
+      const outpostCard = EXPLORATION_FOCUS ? '' : hub.outpostSettled
         ? `<div class="stat-tile" style="margin:10px 0">
              <span>Frontier Outpost Active · Level ${hub.outpostLevel}</span>
              <b>Physical Storage &amp; Industrial Facilities Online</b>
@@ -1017,7 +1011,7 @@ function renderSystemPoiPopup(
 
       const milestonesHtml = getExploreMilestonesHtml(poi, busy, true, commercialKnown);
       const depositsHtml = renderPoiDepositsSectionHtml(poi);
-      const facilitiesHtml = renderPoiFacilitiesSectionHtml(state, nodeId, poi, canOperateLocal);
+      const facilitiesHtml = EXPLORATION_FOCUS ? '' : renderPoiFacilitiesSectionHtml(state, nodeId, poi, canOperateLocal);
       const researchBuyerHtml =
         commercialKnown && hub.archetype === 'Research'
           ? renderResearchArchiveBuyerHtml(state, nodeId, poiId, canOperateLocal)
@@ -1029,12 +1023,12 @@ function renderSystemPoiPopup(
       ? `${node.name} · ${factionMeta.shortName} ${hub.archetype} Hub`
       : `${node.name} · ${poi.explored ? 'Surveyed Planet' : 'Unconfirmed Planet'}`;
     const heroSummary = commercialKnown
-      ? `<p class="dim" style="margin:0 0 8px">${escapeHtml(hub.archetype)} commercial market active. Trade goods within approach range or expand Outpost infrastructure.</p>
+      ? `<p class="dim" style="margin:0 0 8px">${escapeHtml(hub.archetype)} commercial market active. Trade goods within approach range.</p>
          <div class="dim" style="font-size:0.8rem">
            <b>Produces:</b> ${hub.market.produces.map((id) => getGoodDef(id).name).join(', ')}<br/>
            <b>Consumes:</b> ${hub.market.consumes.map((id) => getGoodDef(id).name).join(', ')}
          </div>`
-      : `<p class="dim" style="margin:0 0 8px">Unconfirmed planetary surface at fixed coordinates in ${escapeHtml(node.name)}.</p>
+      : `<p class="dim" style="margin:0 0 8px">Unconfirmed planetary surface in ${escapeHtml(node.name)}.</p>
          <div class="dim" style="font-size:0.8rem">Survey surface sites within approach range to reveal any pre-existing installations or commercial markets.</div>`;
 
     const mainHtml = `
@@ -1087,7 +1081,7 @@ function renderSystemPoiPopup(
       <div class="tab-strip">
         <button type="button" class="${tradeTab === 'overview' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="overview">Station Ops</button>
         <button type="button" class="${tradeTab === 'market' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="market">Station Market</button>
-        <button type="button" class="${tradeTab === 'trade' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="trade">Facilities &amp; Vault</button>
+ <button type="button" class="${tradeTab === 'trade' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="trade">${EXPLORATION_FOCUS ? 'Storage' : 'Facilities &amp; Vault'}</button>
         <button type="button" class="${tradeTab === 'contracts' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="contracts">Contracts</button>
       </div>
     `;
@@ -1154,7 +1148,7 @@ function renderSystemPoiPopup(
         `
           : `<p class="dim" style="margin-top:14px">Claim Station Ownership on the <b>Station Ops</b> tab to unlock the Hoarding Warehouse Vault.</p>`;
 
-      const facilitiesSection = renderPoiFacilitiesSectionHtml(state, nodeId, poi, dockedHere);
+      const facilitiesSection = EXPLORATION_FOCUS ? '' : renderPoiFacilitiesSectionHtml(state, nodeId, poi, dockedHere);
       const researchBuyerSection = renderResearchArchiveBuyerHtml(state, nodeId, poiId, dockedHere);
 
       inner = `
@@ -1290,7 +1284,6 @@ function renderSystemPoiPopup(
           <p class="dim" style="margin:0 0 8px">${escapeHtml(poi.description)}</p>
           <div class="stat-grid" style="margin:0">
             <div class="stat-tile"><span>System Bonus</span><b>x${getSystemStationBonus(node).toFixed(2)}</b></div>
-            <div class="stat-tile"><span>Hull Status</span><b>${Math.round(state.ship.hullHp)}/${state.ship.hullMax}</b></div>
           </div>
         </div>
       </div>
@@ -1308,15 +1301,16 @@ function renderSystemPoiPopup(
     body = `
       ${remoteBanner}
       ${depositsSection}
-      <div style="margin:10px 0 12px">
-        <button type="button" class="${canOperateLocal ? 'primary' : ''}" style="width:100%" data-action="start-mining-cards" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${canOperateLocal ? '' : 'disabled'}>
-          Launch Rolling Mining Run (Draws Finite Belt Deposits)
-        </button>
+      <div class="extraction-actions">
+        <div class="extraction-action">
+          <div><b>Mining run</b><p>Draw a mining encounter from this belt's finite deposits.</p></div>
+          <button type="button" class="${canOperateLocal ? 'primary' : ''}" data-action="start-mining-cards" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${canOperateLocal ? '' : 'disabled'}>Start run</button>
+        </div>
       </div>
       ${
         busy
           ? `<div class="stat-tile"><span>Active Belt Probe/Crew</span><b>${escapeHtml(busy.label)} · ${formatDuration(Math.max(0, (busy.endTime - now) / 1000))}</b></div>`
-          : `<div class="row-item">
+          : `<div class="extraction-action">
                <div><b>Send Automated Mining Probe</b><div class="dim">Extracts from finite belt deposits · ${freeProbes}/${maxActiveProbes(state)} probes ready</div></div>
                <button type="button" data-action="launch-sys-probe" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" ${isHere && freeProbes > 0 ? '' : 'disabled'}>Launch Probe</button>
              </div>`
@@ -1401,6 +1395,21 @@ function renderSystemPoiPopup(
   };
 }
 
+function encounterArt(family: string): string {
+  const symbols: Record<string, string> = {
+    vein: '<path d="M35 49 29 31 40 15 51 30 46 49Z M29 31 40 36 51 30 M40 15 40 36 46 49"/>',
+    contact: '<circle cx="40" cy="33" r="9"/><ellipse cx="40" cy="33" rx="23" ry="8" transform="rotate(-22 40 33)"/>',
+    hazard: '<path d="M40 13 62 48 18 48Z M40 24V36 M40 41V43"/>',
+    hostile: '<path d="M40 13 57 20 54 38 40 50 26 38 23 20Z M31 30 49 30 M40 22V39"/>',
+  };
+  return `<svg viewBox="0 0 80 64" class="enc-art" aria-hidden="true">
+    <path d="M8 54 40 42 72 54 40 62Z" fill="currentColor" opacity=".12"/>
+    <g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">${symbols[family] || ''}</g>
+    <circle cx="13" cy="17" r="1.3" fill="currentColor" opacity=".5"/>
+    <circle cx="65" cy="12" r="1" fill="currentColor" opacity=".7"/>
+  </svg>`;
+}
+
 function renderCardsPopup(state: GameState, backLabel?: string | null): { html: string; hasDrawer: boolean } {
   const run = state.activeCardRun;
   if (!run) {
@@ -1416,7 +1425,6 @@ function renderCardsPopup(state: GameState, backLabel?: string | null): { html: 
     };
   }
 
-  const skills = getShipSkillPools(state);
   const traits = aggregateShipTraitEffects(state.crew);
   const captain = state.crew.find((c) => c.rank === 'Captain' && c.assignment.kind === 'ship' && c.hp > 10);
   const captainCanAct = Boolean(captain && !run.captainUsed && run.phase === 'rigging');
@@ -1424,19 +1432,23 @@ function renderCardsPopup(state: GameState, backLabel?: string | null): { html: 
   const cardsHtml = run.cards
     .map((c, idx) => {
       const isDrawn = run.drawnIndex === idx;
-      const dimmed = run.phase !== 'rigging' && !isDrawn ? 'opacity:0.42;' : '';
+      if (run.phase === 'resolved' || (run.phase === 'drawn' && !isDrawn)) return '';
       const isRisky = c.family === 'hazard' || c.family === 'hostile';
       return `
-        <div class="enc-card ${c.family} ${isDrawn ? 'drawn-focus' : ''}" style="${dimmed}">
-          <div>
-            <div class="dim" style="font-size:0.74rem;letter-spacing:0.06em;text-transform:uppercase">${escapeHtml(c.subtitle)}</div>
-            <b style="display:block;margin:2px 0 4px">${escapeHtml(c.title)}</b>
-            <div class="dim" style="font-size:0.8rem">${escapeHtml(c.detail)}</div>
+        <article class="enc-card ${c.family} ${isDrawn ? 'drawn-focus' : ''}">
+          <div class="enc-card-visual">
+            <span class="enc-card-number">CARD ${String(idx + 1).padStart(2, '0')}</span>
+            ${encounterArt(c.family)}
+          </div>
+          <div class="enc-card-copy">
+            <div class="enc-card-category">${escapeHtml(c.subtitle)}</div>
+            <h3>${escapeHtml(c.title)}</h3>
+            <p>${escapeHtml(c.detail)}</p>
           </div>
           ${
             run.phase === 'rigging'
               ? `<div style="display:flex;gap:6px;flex-wrap:wrap">
-                   <button type="button" style="flex:1;min-height:32px;padding:4px 8px;font-size:0.76rem" data-action="reroll-card" data-index="${idx}" ${run.controlsLeft > 0 ? '' : 'disabled'}>Replace</button>
+                   ${run.controlsLeft > 0 ? `<button type="button" data-action="reroll-card" data-index="${idx}">Replace card</button>` : ''}
                    ${
                      isRisky && captainCanAct
                        ? `<button type="button" class="void-btn" style="min-height:32px;padding:4px 8px;font-size:0.74rem" data-action="captain-override" data-index="${idx}" title="Captain Command Override (Once per draw)">Capt Override</button>`
@@ -1445,7 +1457,7 @@ function renderCardsPopup(state: GameState, backLabel?: string | null): { html: 
                  </div>`
               : ''
           }
-        </div>
+        </article>
       `;
     })
     .join('');
@@ -1453,13 +1465,10 @@ function renderCardsPopup(state: GameState, backLabel?: string | null): { html: 
   let footer = '';
   if (run.phase === 'rigging') {
     footer = `
-      <div class="row-item" style="margin-top:8px">
-        <div class="dim">
-          Controls Left: <b class="num" style="color:var(--accent)">${run.controlsLeft}</b> ·
-          Captain Override: <b style="color:${captainCanAct ? 'var(--accent)' : 'var(--dim)'}">${captainCanAct ? 'Ready' : 'Used'}</b> ·
-          Min Floor Risk: <b class="num" style="color:var(--warn)">${INITIAL_PRICES.minFloorRiskPct}%+</b>
-        </div>
-        <button type="button" class="primary" data-action="draw-card">Draw Card Outcome</button>
+      <div class="enc-deck-footer">
+        <span class="dim">Replace a card or draw from the deck.</span>
+        <span class="enc-controls">Replacements left: <b>${run.controlsLeft}</b></span>
+        <button type="button" class="primary" data-action="draw-card">Draw outcome</button>
       </div>
     `;
   } else if (run.phase === 'drawn' && run.drawnIndex !== null) {
@@ -1499,7 +1508,7 @@ function renderCardsPopup(state: GameState, backLabel?: string | null): { html: 
     html: `
       <div class="popup-head">
         <div>
-          <div class="popup-kicker">Rolling Exploration Deck · Pools P:${skills.piloting} M:${skills.mining} G:${skills.gunnery}</div>
+          <div class="popup-kicker">Encounter deck</div>
           <h2>${escapeHtml(run.sourceLabel)}</h2>
         </div>
         ${renderOverlayControls(backLabel, 'Close')}
@@ -1712,8 +1721,6 @@ function renderShipPopup(
     state.data >= hullCost.data &&
     ferHave >= hullCost.ferronium;
 
-  const scanRangeLy = getScannerRangeLy(state);
-  const scanPower = getScannerPower(state);
   const warpSpecs = getWarpDriveSpecs(state);
 
   const bays: Array<{ key: ShipBayKey; name: string; desc: string; lv: number; deepDetail: string }> = [
@@ -1722,7 +1729,7 @@ function renderShipPopup(
     { key: 'quarters', name: 'Crew Quarters', desc: '+2 Max Crew Berths per rank (starts at 4)', lv: state.ship.quartersLevel, deepDetail: 'Habitat bunks expanding enlisted Crew slots beyond the starter 4-crew hull limit.' },
     { key: 'officers', name: 'Officer Cabins', desc: '+1 Max Officer Slot & helps unlock Fleet', lv: state.ship.officersLevel, deepDetail: 'Command suites allowing more Officers with double Traits and Fleet Commander duties.' },
     { key: 'mining', name: 'Mining Rig & Arm', desc: 'Rarer -ium mineral veins & belt yield', lv: state.ship.miningLevel, deepDetail: 'Articulated cutter beams raising drop odds for Sparklight, Rarium, Aetherium & Voidium.' },
-    { key: 'scanner', name: 'Sensor & Probe Array', desc: `Range ${scanRangeLy} LY · Power ${scanPower} · Faster sweeps`, lv: state.ship.scannerLevel, deepDetail: 'Deep-space phased array extending LY range, passive discovery cadence, and card swaps.' },
+    { key: 'scanner', name: 'Survey Array', desc: 'Survey data efficiency', lv: state.ship.scannerLevel, deepDetail: 'Improves data yield from ship-led surveys.' },
     { key: 'capacitor', name: 'Warp Drive & Core', desc: `Max ${warpSpecs.maxRangeLy} LY · Charge x${warpSpecs.chargeEfficiency} · Energy x${warpSpecs.energyEfficiency}`, lv: state.ship.capacitorLevel, deepDetail: 'Controls jump range in LY, warp charge generation efficiency, and reserve energy draw.' },
     { key: 'hardpoint', name: 'Defense Hardpoint', desc: 'Hazard card mitigation & Raider deterrence', lv: state.ship.hardpointLevel, deepDetail: 'Point-defense turrets reducing Hull damage during Hostile cards (min 12% floor risk still applies).' },
   ];
@@ -1811,7 +1818,6 @@ function renderShipPopup(
         <div class="stat-grid" style="margin:0">
           <div class="stat-tile"><span>Hull Integrity</span><b class="num">${Math.round(state.ship.hullHp)}/${state.ship.hullMax}</b></div>
           <div class="stat-tile"><span>Warp Range</span><b class="num">${warpSpecs.maxRangeLy} LY Max</b></div>
-          <div class="stat-tile"><span>Scanner</span><b class="num">${scanRangeLy} LY · ${scanPower} Pwr</b></div>
           <div class="stat-tile"><span>Cruise · Probes</span><b class="num">x${shipCruiseSpeedMult(state)} · ${maxActiveProbes(state)}</b></div>
         </div>
       </div>
@@ -1827,7 +1833,6 @@ function renderShipPopup(
       <div class="stat-grid" style="margin-top:0">
         <div class="stat-tile"><span>Hull Integrity</span><b>${Math.round(state.ship.hullHp)}/${state.ship.hullMax} HP</b></div>
         <div class="stat-tile"><span>Crew Caps</span><b>${maxOfficerSlots(state)} Off / ${maxCrewSlots(state)} Crew</b></div>
-        <div class="stat-tile"><span>Radar Cooldown</span><b>${radarCooldownSec(state).toFixed(1)}s</b></div>
       </div>
       <div class="row-item">
         <div>
@@ -1930,7 +1935,6 @@ function renderFleetPopup(state: GameState, detailId?: string, now = Date.now(),
                 <button type="button" class="${v.order === 'bounty' ? 'active' : ''}" data-action="set-fleet-order" data-fleet="${escapeHtml(v.id)}" data-order="bounty" disabled>Bounty</button>
                 <button type="button" class="${v.order === 'explore' ? 'active' : ''}" data-action="set-fleet-order" data-fleet="${escapeHtml(v.id)}" data-order="explore" disabled>Explore</button>
               </div>
-              ${v.hullHp < v.hullMax ? `<button type="button" class="primary" data-action="repair-fleet" data-fleet="${escapeHtml(v.id)}">Repair Escort Hull</button>` : ''}
             </div>
           `;
         })
@@ -1975,6 +1979,8 @@ function renderFactionsPopup(state: GameState, detailId?: string, backLabel?: st
         <div class="dim" style="margin:6px 0">${escapeHtml(meta.motto)}</div>
         <div class="stat-tile"><span>Current Standing</span><b>${rep >= 0 ? `+${rep}` : rep} / 100</b></div>
         <div class="dim" style="font-size:0.82rem;margin-top:8px">${escapeHtml(meta.perkSummary)}</div>
+        ${fid === 'league' ? '<p class="dim">Local traffic · Trade couriers move available goods between League markets when a matching supply route exists.</p>' :
+          fid === 'guild' ? '<p class="dim">Local traffic · Survey couriers visit public locations. Guild supply couriers can move goods between matching Guild markets.</p>' : ''}
         <div class="dim" style="font-size:0.78rem;margin-top:8px">Positive Rep grants up to -14% Hub purchase discount and +16% sale payouts.</div>
       `;
     }
@@ -2345,7 +2351,7 @@ export function renderPopupHtml(
     case 'crew':
       return { ...renderCrewPopup(state, popup.detailId, backLabel), narrow: false };
     case 'ship':
-      return { ...renderShipPopup(state, popup.selectedBay || 'drive', popup.detailId, popup.tab || 'power', backLabel), narrow: false };
+      return null;
     case 'fleet':
       return { ...renderFleetPopup(state, popup.detailId, now, backLabel), narrow: false };
     case 'factions':
@@ -2353,7 +2359,7 @@ export function renderPopupHtml(
     case 'jump':
       return { ...renderJumpPopup(state, backLabel), narrow: false };
     case 'calendar':
-      return renderCalendarPopupHtml(state, backLabel);
+      return null;
     case 'events':
       return renderEventsHistoryPopupHtml(state, eventFilters, backLabel);
     case 'criticalAlerts':

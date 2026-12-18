@@ -186,6 +186,7 @@ test('Phase C §7.2: Deterministic finite natural deposits, survey masking, depl
 
 test('Phase C §7.2b: Belt mining & deposit tractor collect respect finite deposits & grant 0 thin-air Credits', () => {
   const state = createFreshState('slot-1', NOW);
+  state.cargo = {};
   const belt = state.sector.nodes[0].system.pois.find((p) => p.kind === 'asteroids')!;
   assert.ok(belt.deposits && belt.deposits.length > 0);
   // Drain all belt deposits to 0
@@ -368,17 +369,17 @@ test('Phase C §7.3: Production recipes, capability checks, power ratio, buffer 
   assert.equal(midFac.inputBuffer.stardust_ore, 2, 'inputs not re-consumed on reload');
   assert.equal(midFac.activeJob?.progressSimMs, progressAfter60s);
 
-  // Speed 4x scales progress 4x faster than speed 1x
-  midLoaded.calendar.speed = 4;
+  // Speed 2x scales progress 2x faster than speed 1x
+  midLoaded.calendar.speed = 2;
   advanceSimulation(midLoaded, NOW + 240_050);
   const progressDeltaAt4x = midFac.activeJob!.progressSimMs - progressAfter60s;
   assert.ok(
-    Math.abs(progressDeltaAt4x - progressAfter60s * 4) < 50 || midFac.activeJob!.status === 'completed',
+    Math.abs(progressDeltaAt4x - progressAfter60s * 2) < 50 || midFac.activeJob!.status === 'completed',
     'speed multiplier scales production progress consistently',
   );
 
   // Complete job and confirm output commits ONCE into facility outputBuffer and never duplicates on further ticks or reload
-  midLoaded.calendar.speed = 8;
+  midLoaded.calendar.speed = 2;
   advanceSimulation(midLoaded, NOW + 600_050);
   assert.equal(midFac.activeJob?.status, 'completed');
   assert.equal(midFac.activeJob?.outputCommitted, true);
@@ -918,7 +919,8 @@ test('Phase C §6: Player-facing UI renders deposits, facility buffers/power, re
     NOW + 10,
   );
   assert.ok(popup);
-  assert.match(popup!.html, /Industrial Facilities &amp; Buffers/);
+  assert.doesNotMatch(popup!.html, /Industrial Facilities &amp; Buffers/);
+  assert.match(popup!.html, />Storage<\/button>/);
   assert.match(popup!.html, /Research Archive Buyer/);
   assert.equal(popup!.html.includes('data-action="refine-mineral"'), false);
 
@@ -989,7 +991,7 @@ test('Phase C Correction Pass: no synthetic market production, no reserve printi
   });
   state.lastPayrollAt = NOW + 100_000;
   advanceSimulation(state, NOW + 1_000);
-  assert.equal(state.sector.nodes[1].revealed, true, 'first recon cycle reveals an unrevealed system');
+  assert.equal(state.sector.nodes[1].revealed, false, 'automatic recon must not reveal systems');
   assert.equal(state.data, 0, 'recon cannot print passive Research Data');
   assert.equal(state.credits, 0, 'recon cannot print passive Credits');
   assert.equal(state.fleet[0].totalData, 0);
@@ -999,10 +1001,11 @@ test('Phase C Correction Pass: no synthetic market production, no reserve printi
   advanceSimulation(state, NOW + 2_000);
   assert.equal(state.data, 0);
   assert.equal(state.credits, 0);
-  assert.equal(state.reputation.guild, guildRepAfterFirst, 'already-revealed sector cannot farm guild rep');
+  assert.equal(state.reputation.guild, guildRepAfterFirst, 'disabled recon cannot farm guild rep');
 
   // 3) Fleet 'trade' moves real physical cargo -> market.stock and deducts buyer creditReserve; empty/broke yields 0 CR
   state.fleet[0].order = 'trade';
+  state.fleet[0].active = true;
   state.fleet[0].cargo = {};
   state.fleet[0].cycleEnd = NOW + 3_000;
   advanceSimulation(state, NOW + 3_000);
@@ -1052,12 +1055,14 @@ test('Phase C Correction Pass: no synthetic market production, no reserve printi
   state.missions = [];
   const targetNode = state.sector.nodes[1];
   targetNode.revealed = true;
+  state.sector.nodes[2].revealed = false;
   targetNode.charted = false;
   const firstLaunch = launchProbeMission(state, targetNode.id, NOW + 10_000);
   assert.equal(firstLaunch.sound, 'launch');
   advanceSimulation(state, NOW + 10_000 + 120_000);
   const dataAfterFirstChart = state.data;
   assert.ok(dataAfterFirstChart > 0, 'first chart grants legitimate Research Data');
+  assert.equal(state.sector.nodes[2].revealed, false, 'charting a known system must not reveal another');
 
   state.missions = [];
   const secondLaunch = launchProbeMission(state, targetNode.id, NOW + 200_000);

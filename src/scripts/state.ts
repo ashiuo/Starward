@@ -1,6 +1,7 @@
 import { createDefaultCalendarState } from './calendar';
 import { getShipSkillPools } from './cards';
 import { getGoodDef, GOODS_CATALOG, sanitizePhysicalGoodsMap, type GoodId } from './goods';
+import { getOrbitalPoi } from './orbits';
 import {
   applyPoiEconomicDeltas,
   buildPoiDepositDeltas,
@@ -284,6 +285,12 @@ export function getFlagshipLocalPosition(state: GameState): {
       inFlight: true,
     };
   }
+  if (!state.shipTravel && state.dockedStation?.nodeId === state.currentNodeId &&
+      state.dockedStation.depth === state.sector.depth) {
+    const node = state.sector.nodes.find(n => n.id === state.currentNodeId);
+    const poi = node && getOrbitalPoi(node, state.dockedStation.poiId, state.calendar.simTimeMs);
+    if (poi) return { nodeId: node!.id, ...getStationMoorPosition(poi), inFlight: false };
+  }
   if (
     state.localPosition &&
     state.localPosition.nodeId === state.currentNodeId &&
@@ -313,7 +320,8 @@ export function getDistanceToPoi(state: GameState, nodeId: number, poiId: string
   const poi = node?.system?.pois.find((p) => p.id === poiId && !p.consumed);
   if (!poi) return null;
   const pos = getFlagshipLocalPosition(state);
-  return Math.hypot(poi.x - pos.x, poi.y - pos.y);
+  const live = getOrbitalPoi(node!, poi.id, state.calendar.simTimeMs) || poi;
+  return Math.hypot(live.x - pos.x, live.y - pos.y);
 }
 
 export function isDockedAt(state: GameState, nodeId?: number, poiId?: string): boolean {
@@ -521,34 +529,6 @@ export function passiveDataPerMin(_state: GameState): number {
   return 0;
 }
 
-export function radarCooldownSec(state: GameState): number {
-  return Math.max(
-    4,
-    INITIAL_PRICES.radarCooldownBaseSec -
-      (state.ship.scannerLevel - 1) * INITIAL_PRICES.radarCooldownScannerReductionSec -
-      (state.voidPerks.deepSensors || 0) * INITIAL_PRICES.radarCooldownVoidReductionSec,
-  );
-}
-
-export function getScannerRangeLy(state: GameState): number {
-  return Number(
-    (
-      INITIAL_PRICES.prototype.scannerBaseRangeLy +
-      (Math.max(1, state.ship.scannerLevel) - 1) * INITIAL_PRICES.prototype.scannerRangePerLevelLy +
-      (state.voidPerks.deepSensors || 0) * 1.5
-    ).toFixed(1),
-  );
-}
-
-export function getScannerPower(state: GameState): number {
-  const pwrLv = Math.max(1, state.ship.scannerPowerLevel ?? state.ship.scannerLevel);
-  return Math.round(
-    INITIAL_PRICES.prototype.scannerBasePower +
-      (pwrLv - 1) * INITIAL_PRICES.prototype.scannerPowerPerLevel +
-      (state.voidPerks.deepSensors || 0) * 20,
-  );
-}
-
 export function getWarpDriveSpecs(state: GameState): {
   maxRangeLy: number;
   chargeEfficiency: number;
@@ -677,9 +657,8 @@ export function createFreshState(slotId: SaveSlotId = 'slot-1', now = Date.now()
     darkMatter: INITIAL_PRICES.starterDarkMatter,
     lifetimeDarkMatter: INITIAL_PRICES.starterDarkMatter,
     warpCharge: 100,
-    lastScanTime: 0,
     lastPayrollAt: now,
-    cargo: {},
+    cargo: Object.fromEntries(Object.keys(GOODS_CATALOG).map((id) => [id, 1])),
     shipReservedCargo: {},
     reputation: {
       league: 10,
@@ -693,7 +672,6 @@ export function createFreshState(slotId: SaveSlotId = 'slot-1', now = Date.now()
     localPosition: startLocalPos,
     localFlight: null,
     dockedStation: null,
-    passiveScanProgress: 0,
     sector,
     sectorsByDepth: {},
     sectorHistory: [],
@@ -748,7 +726,7 @@ export function createFreshState(slotId: SaveSlotId = 'slot-1', now = Date.now()
       {
         id: 'disc-anchor-1',
         title: 'Helios Anchor Commissioned',
-        detail: `Captain ${captain.name} at Helios Anchor. Active & passive scanners ready to chart surrounding systems.`,
+        detail: `Captain ${captain.name} at Helios Anchor. Connected routes are revealed when you enter a system.`,
         sectorName: 'Sector 1',
         depth: 1,
         timestamp: now,
@@ -1101,7 +1079,6 @@ export function dehydrateState(state: GameState, now = Date.now()): CompactSaveP
     darkMatter: state.darkMatter,
     lifetimeDarkMatter: state.lifetimeDarkMatter,
     warpCharge: state.warpCharge,
-    lastScanTime: state.lastScanTime,
     lastPayrollAt: state.lastPayrollAt,
     cargo: { ...state.cargo },
     shipReservedCargo: { ...(state.shipReservedCargo || {}) },
@@ -1113,7 +1090,6 @@ export function dehydrateState(state: GameState, now = Date.now()): CompactSaveP
     localPosition: { ...state.localPosition },
     ...(state.localFlight ? { localFlight: { ...state.localFlight } } : {}),
     ...(state.dockedStation ? { dockedStation: { ...state.dockedStation } } : {}),
-    passiveScanProgress: state.passiveScanProgress,
     currentSector: curDelta,
     sectorsByDepth: allSectors,
     sectorHistory: structuredClone(state.sectorHistory.slice(0, 24)),
@@ -1199,7 +1175,7 @@ export function hydrateState(raw: unknown, slotIdFallback: SaveSlotId = 'slot-1'
   const calendar = obj.calendar && typeof obj.calendar === 'object'
     ? {
         simTimeMs: Number.isFinite(Number(obj.calendar.simTimeMs)) ? Number(obj.calendar.simTimeMs) : defaultCal.simTimeMs,
-        speed: ([0, 1, 2, 4, 8].includes(Number(obj.calendar.speed)) ? Number(obj.calendar.speed) : 1) as GameState['calendar']['speed'],
+        speed: ([0, 1, 2].includes(Number(obj.calendar.speed)) ? Number(obj.calendar.speed) : [4, 8].includes(Number(obj.calendar.speed)) ? 2 : 1) as GameState['calendar']['speed'],
         pausedByCriticalEvent: Boolean(obj.calendar.pausedByCriticalEvent),
         offlineScheduledBehavior: (obj.calendar.offlineScheduledBehavior === 'wait' ? 'wait' : 'execute') as GameState['calendar']['offlineScheduledBehavior'],
         notificationPrefs: { ...defaultCal.notificationPrefs, ...(obj.calendar.notificationPrefs || {}) },
@@ -1350,7 +1326,6 @@ export function hydrateState(raw: unknown, slotIdFallback: SaveSlotId = 'slot-1'
     darkMatter: Math.max(0, Math.floor(Number(obj.darkMatter) || 0)),
     lifetimeDarkMatter: Math.max(0, Math.floor(Number(obj.lifetimeDarkMatter) || 0)),
     warpCharge: Math.max(0, Math.min(100, Number(obj.warpCharge ?? 100))),
-    lastScanTime: Math.max(0, Number(obj.lastScanTime) || 0),
     lastPayrollAt: Math.max(0, Number(obj.lastPayrollAt) || now),
     cargo: sanitizePhysicalGoodsMap(obj.cargo),
     shipReservedCargo: sanitizePhysicalGoodsMap(obj.shipReservedCargo),
@@ -1366,7 +1341,6 @@ export function hydrateState(raw: unknown, slotIdFallback: SaveSlotId = 'slot-1'
     localPosition,
     localFlight,
     dockedStation,
-    passiveScanProgress: Math.max(0, Math.min(1, Number(obj.passiveScanProgress) || 0)),
     sector,
     sectorsByDepth:
       obj.sectorsByDepth && typeof obj.sectorsByDepth === 'object'

@@ -1,3 +1,5 @@
+import { advanceFactionTraffic } from './factionTraffic';
+import { getOrbitalPoi } from './orbits';
 import {
   ACTIVITY_RECIPES,
   advanceActivities,
@@ -52,10 +54,8 @@ import {
 } from './logistics';
 import {
   applyReactorDamage,
-  isModulePowered,
   moveCustomPriorityModule,
   setPowerProfile,
-  tickPowerNetwork,
 } from './power';
 import {
   calculateDistanceLy,
@@ -81,13 +81,11 @@ import {
   getPoiApproachPoint,
   getPoiApproachRangePx,
   getPoiDockingRangePx,
-  getScannerPower,
-  getScannerRangeLy,
+  getWarpDriveSpecs,
   getStationInNode,
   getStationMoorPosition,
   getStationUndockPosition,
   getSystemStationBonus,
-  getWarpDriveSpecs,
   hullTierUpgradeCost,
   hydrateSector,
   isDockedAt,
@@ -99,7 +97,6 @@ import {
   maxCrewSlots,
   maxFleetSlots,
   maxOfficerSlots,
-  radarCooldownSec,
   sectorJumpDarkMatterPreview,
   shipBayCost,
   shipCruiseSpeedMult,
@@ -125,7 +122,6 @@ import type {
   PopupKind,
   PowerModuleId,
   PowerProfileId,
-  SectorNode,
   ShipBayKey,
   SimSpeed,
   SystemPoi,
@@ -138,16 +134,6 @@ export interface EngineActionOutcome {
   sound?: 'click' | 'scan' | 'launch' | 'success' | 'warn' | 'jump';
   floatText?: string;
   warpStreak?: boolean;
-  radarPulse?: boolean;
-}
-
-export function getAdjacentNodeIds(state: GameState, nodeId: number): number[] {
-  const out: number[] = [];
-  for (const e of state.sector.edges) {
-    if (e.from === nodeId) out.push(e.to);
-    else if (e.to === nodeId) out.push(e.from);
-  }
-  return out;
 }
 
 export function isNodeBusy(state: GameState, nodeId: number): ActiveMission | undefined {
@@ -164,18 +150,6 @@ export function isCrewBusy(state: GameState, crewId: string): ActiveMission | un
 
 export function activeProbeCount(state: GameState): number {
   return state.missions.filter((m) => m.kind === 'probe').length;
-}
-
-export function revealAdjacentNodes(state: GameState, nodeId: number): SectorNode[] {
-  const newlyRevealed: SectorNode[] = [];
-  for (const adjId of getAdjacentNodeIds(state, nodeId)) {
-    const target = state.sector.nodes.find((n) => n.id === adjId);
-    if (target && !target.revealed) {
-      target.revealed = true;
-      newlyRevealed.push(target);
-    }
-  }
-  return newlyRevealed;
 }
 
 function addFeed(state: GameState, text: string, time: number): void {
@@ -297,15 +271,6 @@ function completeSectorMission(state: GameState, mission: ActiveMission, now: nu
     });
   }
 
-  const newlyRevealed = revealAdjacentNodes(state, node.id);
-  if (crew?.role === 'Pilot') {
-    const hidden = state.sector.nodes.find((n) => !n.revealed);
-    if (hidden) {
-      hidden.revealed = true;
-      newlyRevealed.push(hidden);
-    }
-  }
-
   let levelUpText = '';
   if (crew) {
     const xpAmount = Math.round(14 + node.riskTier * 8 + state.sector.depth * 3);
@@ -316,13 +281,12 @@ function completeSectorMission(state: GameState, mission: ActiveMission, now: nu
 
   const dmText = dmGain > 0 ? `, +${dmGain} Dark Matter` : '';
   const anomalyText = node.anomaly && !node.anomaly.resolved ? ' · Anomaly detected!' : '';
-  const revealText = newlyRevealed.length > 0 ? ` · Revealed ${newlyRevealed.map((n) => n.name).join(', ')}` : '';
 
   const dataLabel = dataGain > 0 ? `+${dataGain} Data` : 'already charted · +0 Data';
   const summary = `${mission.kind === 'crew' && crew ? crew.name : 'Recon Probe'} ${isFirstChart ? 'charted' : 're-visited'} ${node.name} (${dataLabel}${dmText})${levelUpText}${anomalyText}`;
   addFeed(state, summary, now);
   if (isFirstChart) {
-    addDiscovery(state, `Charted ${node.name}`, `${node.biome} · Multiplier x${node.rewardMult}${revealText}`, now);
+    addDiscovery(state, `Charted ${node.name}`, `${node.biome} · Multiplier x${node.rewardMult}`, now);
   }
 
   return {
@@ -595,76 +559,9 @@ function resolveFleetCycle(state: GameState, vessel: FleetVessel, now: number): 
     return { toast: `${vessel.name} settled bounty (+${formatNum(cr)} CR)`, sound: 'success' };
   }
 
-  // 'explore' order: non-repeatable discovery recon only. NEVER prints passive Research Data or Credits.
-  const hidden = state.sector.nodes.find((n) => !n.revealed);
-  if (hidden) {
-    hidden.revealed = true;
-    shiftReputation(state, 'guild', 1);
-    if (cmd) grantCrewXp(cmd, 10);
-    vessel.lastReport = `Recon @ ${nextNode.name}: detected uncharted system ${hidden.name} (0 Data, 0 CR).`;
-    addDiscovery(state, `Detected ${hidden.name}`, `${vessel.name} scouted an uncharted system signature (no passive Data/CR).`, now);
-    addFeed(state, `${vessel.name} [Recon]: ${vessel.lastReport}`, now);
-    return { toast: `${vessel.name} detected ${hidden.name}!`, sound: 'scan' };
-  }
-
-  vessel.lastReport = `Recon @ ${nextNode.name}: all sector systems already detected (0 Data, 0 CR).`;
-  addFeed(state, `${vessel.name} [Recon]: ${vessel.lastReport}`, now);
-  return { toast: `${vessel.name}: no new systems to detect (0 Data)`, sound: 'click' };
-}
-
-function discoverNeighborMarkersInRange(state: GameState, originNode: SectorNode, rangeMult = 1.35): number {
-  if (!state.sector.neighborMarkers || state.sector.neighborMarkers.length === 0) return 0;
-  const maxReachLy = getScannerRangeLy(state) * rangeMult;
-  let found = 0;
-  for (const m of state.sector.neighborMarkers) {
-    if (m.discovered) continue;
-    const dLy = calculateDistanceLy(originNode.x, originNode.y, m.x, m.y);
-    if (dLy <= maxReachLy || originNode.id !== 0) {
-      m.discovered = true;
-      found++;
-    }
-  }
-  return found;
-}
-
-function stepPassiveScanning(state: GameState, simDeltaSec: number, realNow: number): number {
-  if (simDeltaSec <= 0) return 0;
-  if (!isModulePowered(state, 'scanner')) return 0;
-
-  const curNode = state.sector.nodes.find((n) => n.id === state.currentNodeId) || state.sector.nodes[0];
-  if (!curNode) return 0;
-
-  const rangeLy = getScannerRangeLy(state);
-  const power = getScannerPower(state);
-  const inRangeHidden = state.sector.nodes
-    .filter((n) => !n.revealed && calculateDistanceLy(curNode.x, curNode.y, n.x, n.y) <= rangeLy)
-    .sort((a, b) => calculateDistanceLy(curNode.x, curNode.y, a.x, a.y) - calculateDistanceLy(curNode.x, curNode.y, b.x, b.y));
-
-  if (inRangeHidden.length === 0) {
-    return 0;
-  }
-
-  // Calibrate so 100 power takes ~22 real seconds at 1x speed (~2,444 Starward sec)
-  const simCycleSec = INITIAL_PRICES.prototype.passiveScanCycleSec1x * INITIAL_PRICES.prototype.starwardSecPerRealSecAt1x;
-  const gain = (simDeltaSec / simCycleSec) * (power / 100);
-  state.passiveScanProgress = Math.min(1.5, (state.passiveScanProgress || 0) + gain);
-
-  let found = 0;
-  while (state.passiveScanProgress >= 1 && inRangeHidden.length > 0) {
-    state.passiveScanProgress -= 1;
-    const revealed = inRangeHidden.shift()!;
-    revealed.revealed = true;
-    found++;
-    emitEvent(state, {
-      severity: 'routine',
-      category: 'exploration',
-      title: `Passive Scanner Located ${revealed.name}`,
-      detail: `Range ${rangeLy} LY · ${calculateDistanceLy(curNode.x, curNode.y, revealed.x, revealed.y)} LY from ${curNode.name}.`,
-      realTimeMs: realNow,
-    });
-    addFeed(state, `Passive scan detected ${revealed.name} (${revealed.biome}).`, realNow);
-  }
-  return found;
+  vessel.active = false;
+  vessel.lastReport = 'Automatic exploration is disabled.';
+  return { toast: vessel.lastReport, sound: 'click' };
 }
 
 function rejectUnlessLocalPoiApproach(
@@ -728,6 +625,20 @@ function rejectUnlessDockedAtStation(
   return null;
 }
 
+function refreshOrbitalApproach(state: GameState): void {
+  const flight = state.localFlight;
+  if (!flight?.targetPoiId) return;
+  const node = state.sector.nodes.find(n => n.id === flight.nodeId);
+  if (!node) return;
+  const eta = state.calendar.simTimeMs + realMsToStarwardMs(Math.max(0, flight.durationMs - flight.elapsedMs), 1);
+  const target = getOrbitalPoi(node, flight.targetPoiId, eta);
+  if (!target) return;
+  const point = getPoiApproachPoint(target, flight.fromX, flight.fromY);
+  flight.toX = point.x;
+  flight.toY = point.y;
+  flight.headingDeg = Math.atan2(point.y - flight.fromY, point.x - flight.fromX) * 180 / Math.PI;
+}
+
 function completeLocalArrival(state: GameState, now: number): EngineActionOutcome | null {
   const flight = state.localFlight;
   if (!flight) return null;
@@ -788,7 +699,6 @@ function completeFlagshipArrival(state: GameState, now: number): EngineActionOut
     headingDeg: -22,
   };
 
-  discoverNeighborMarkersInRange(state, target, 1.35);
 
   const msg = wasEntered
     ? `Arrived at ${target.name} (${distLy} LY · ${target.system.classification}).`
@@ -842,6 +752,7 @@ export function advanceSimulation(state: GameState, now = Date.now()): EngineAct
       }
 
       if (state.localFlight && !state.shipTravel) {
+        refreshOrbitalApproach(state);
         const localRate = Math.min(3, Math.max(1, state.calendar.speed));
         state.localFlight.elapsedMs = Math.min(
           state.localFlight.durationMs,
@@ -864,6 +775,7 @@ export function advanceSimulation(state: GameState, now = Date.now()): EngineAct
       if (simDeltaMs > 0) {
         const prevSim = state.calendar.simTimeMs;
         state.calendar.simTimeMs += simDeltaMs;
+        advanceFactionTraffic(state, prevSim, state.calendar.simTimeMs);
         // Tick dynamic supply-chain markets and grounded industrial production jobs using authoritative Starward Calendar delta
         tickSectorMarkets(state, starwardMsToRealSecAt1x(simDeltaMs), now);
         const indRes = advanceSectorIndustry(state, simDeltaMs, state.calendar.simTimeMs);
@@ -873,7 +785,6 @@ export function advanceSimulation(state: GameState, now = Date.now()): EngineAct
           addFeed(state, doneMsg, now);
           outcomes.push({ toast: doneMsg, sound: 'success', burstColor: '#64f4df' });
         }
-        tickPowerNetwork(state, simDeltaMs / 1000, now);
         const actRes = advanceActivities(state, prevSim, state.calendar.simTimeMs, {
           isOfflineCatchup: false,
           realNow: now,
@@ -891,7 +802,6 @@ export function advanceSimulation(state: GameState, now = Date.now()): EngineAct
             sound: 'warn',
           });
         }
-        stepPassiveScanning(state, simDeltaMs / 1000, now);
       }
     }
   }
@@ -1032,6 +942,7 @@ export function applyOfflineProgress(
   }
 
   if (state.localFlight && !state.shipTravel) {
+    refreshOrbitalApproach(state);
     state.localFlight.elapsedMs = Math.min(state.localFlight.durationMs, state.localFlight.elapsedMs + cappedRealSec * 1000);
     if (state.localFlight.elapsedMs >= state.localFlight.durationMs) {
       completeLocalArrival(state, now);
@@ -1043,16 +954,15 @@ export function applyOfflineProgress(
   const chunkSimMs = totalSimMs / steps;
   const completedActivities: Array<{ title: string; detail: string }> = [];
   const cancelledScheduled: Array<{ title: string; reason: string }> = [];
-  let passiveSystemsFound = 0;
 
   for (let i = 0; i < steps; i++) {
     if (state.calendar.pausedByCriticalEvent) break;
     const prevSim = state.calendar.simTimeMs;
     state.calendar.simTimeMs += chunkSimMs;
+    advanceFactionTraffic(state, prevSim, state.calendar.simTimeMs);
     tickSectorMarkets(state, starwardMsToRealSecAt1x(chunkSimMs), now);
     advanceSectorIndustry(state, chunkSimMs, state.calendar.simTimeMs);
     state.sector.lastSimulatedSimMs = state.calendar.simTimeMs;
-    tickPowerNetwork(state, chunkSimMs / 1000, now);
     const actRes = advanceActivities(state, prevSim, state.calendar.simTimeMs, {
       isOfflineCatchup: true,
       realNow: now,
@@ -1068,7 +978,7 @@ export function applyOfflineProgress(
         reason: canc.offlineTriggerNote || 'Requirements unmet at scheduled start',
       });
     }
-    passiveSystemsFound += stepPassiveScanning(state, chunkSimMs / 1000, now);
+
   }
 
   const runningActivities = state.activities
@@ -1087,117 +997,9 @@ export function applyOfflineProgress(
     cancelledScheduled,
     creditsEarned: 0,
     dataEarned: Number((state.data - dataBefore).toFixed(1)),
-    passiveSystemsFound,
   };
   state.pendingOfflineSummary = summary;
   return summary;
-}
-
-export function runRadarScan(
-  state: GameState,
-  now = Date.now(),
-  activeSystemNodeId: number | null = null,
-): EngineActionOutcome {
-  if (!isModulePowered(state, 'scanner')) {
-    return {
-      toast: 'Sensor & Scanner Array is unpowered (shed by Power Network or Reactor offline).',
-      sound: 'warn',
-    };
-  }
-  const cdMs = radarCooldownSec(state) * 1000;
-  const rem = state.lastScanTime + cdMs - now;
-  if (rem > 0) {
-    return { toast: `Scanner recharging (${Math.ceil(rem / 1000)}s).`, sound: 'warn' };
-  }
-
-  state.lastScanTime = now;
-  const traits = aggregateShipTraitEffects(state.crew);
-  const bonusData = Math.round((INITIAL_PRICES.radarScanBonusDataBase + state.ship.scannerLevel * 2 + state.sector.depth) * traits.dataMult);
-  state.data += bonusData;
-
-  if (activeSystemNodeId !== null) {
-    const sysNode = state.sector.nodes.find((n) => n.id === activeSystemNodeId);
-    if (sysNode) {
-      ensureNodeSystem(sysNode, state.sector.depth, state.sector.seed);
-      const activeRandoms = sysNode.system.pois.filter((p) => !p.persistent && !p.consumed);
-      if (activeRandoms.length < 4) {
-        sysNode.system.randomSpawnCount += 1;
-        const rng = mulberry32(hashSeed(`scan-sys-${sysNode.id}-${now}-${sysNode.system.randomSpawnCount}`));
-        const freshPoi = createRandomSystemPoi(rng, state.sector.depth, sysNode.name, sysNode.system.randomSpawnCount);
-        sysNode.system.pois.push(freshPoi);
-        const msg = `System Sweep detected ${freshPoi.name} (${freshPoi.subtitle}) in ${sysNode.name}! +${bonusData} Data`;
-        addFeed(state, msg, now);
-        return {
-          toast: msg,
-          burstColor: freshPoi.color,
-          sound: 'scan',
-          radarPulse: true,
-          floatText: `Detected: ${freshPoi.name}`,
-        };
-      }
-      state.activeCardRun = createCardSession(state, 'sweep', sysNode.id, undefined, `${sysNode.name} Deep Sweep`, now);
-      return {
-        toast: `System Sweep intercepted a local contact deck in ${sysNode.name}!`,
-        burstColor: '#64f4df',
-        sound: 'scan',
-        radarPulse: true,
-        popup: { type: 'cards' },
-      };
-    }
-  }
-
-  const curNode = state.sector.nodes.find((n) => n.id === state.currentNodeId) || state.sector.nodes[0];
-  const rangeLy = getScannerRangeLy(state);
-  const power = getScannerPower(state);
-  const maxRevealCount = power >= 170 ? 3 : power >= 135 ? 2 : 1;
-
-  const hiddenInRange = state.sector.nodes
-    .filter((n) => !n.revealed && calculateDistanceLy(curNode.x, curNode.y, n.x, n.y) <= rangeLy)
-    .sort((a, b) => calculateDistanceLy(curNode.x, curNode.y, a.x, a.y) - calculateDistanceLy(curNode.x, curNode.y, b.x, b.y));
-
-  const newlyRevealed: SectorNode[] = [];
-  for (const cand of hiddenInRange.slice(0, maxRevealCount)) {
-    cand.revealed = true;
-    newlyRevealed.push(cand);
-  }
-  const markersDiscovered = discoverNeighborMarkersInRange(state, curNode, 1.35);
-
-  if (newlyRevealed.length > 0 || markersDiscovered > 0) {
-    const names = [
-      ...newlyRevealed.map((n) => n.name),
-      ...(markersDiscovered > 0 ? [`${markersDiscovered} Outer Sector Beacon${markersDiscovered > 1 ? 's' : ''}`] : []),
-    ];
-    const msg = `Scanner Sweep (Range ${rangeLy} LY) located ${names.join(', ')}! +${bonusData} Data`;
-    addFeed(state, msg, now);
-    emitEvent(state, {
-      severity: 'routine',
-      category: 'exploration',
-      title: `Discovered ${names.join(', ')}`,
-      detail: `Detected from ${curNode.name} within ${rangeLy} LY scanner envelope.`,
-      realTimeMs: now,
-    });
-    return {
-      toast: msg,
-      burstColor: newlyRevealed[0]?.color || '#b78cff',
-      sound: 'scan',
-      radarPulse: true,
-      floatText: `Signal Locked: ${names[0]}`,
-    };
-  }
-
-  const remainingHidden = state.sector.nodes.filter((n) => !n.revealed).length;
-  const msg =
-    remainingHidden > 0
-      ? `Sweep complete (+${bonusData} Data). ${remainingHidden} uncharted signal(s) lie beyond ${rangeLy} LY range — warp outward or upgrade Scanner.`
-      : `Deep sweep extracted +${bonusData} Research Data.`;
-  addFeed(state, msg, now);
-  return {
-    toast: msg,
-    burstColor: '#64f4df',
-    sound: 'scan',
-    radarPulse: true,
-    floatText: `+${bonusData} Data`,
-  };
 }
 
 export function activateWarpPulse(state: GameState, now = Date.now()): EngineActionOutcome {
@@ -1764,12 +1566,6 @@ export function flyToSystemPoi(
       sound: 'warn',
     };
   }
-  if (!isModulePowered(state, 'engines')) {
-    return {
-      toast: 'Helios Sublight Drive is unpowered — reallocate Ship Power Priority.',
-      sound: 'warn',
-    };
-  }
   if (isDockedAt(state, state.currentNodeId)) {
     return { toast: 'Undock from station before engaging sublight thrusters.', sound: 'warn' };
   }
@@ -1785,13 +1581,14 @@ export function flyToSystemPoi(
   }
 
   const curPos = getFlagshipLocalPosition(state);
-  const curDist = Math.hypot(poi.x - curPos.x, poi.y - curPos.y);
+  const livePoi = getOrbitalPoi(node, poi.id, state.calendar.simTimeMs) || poi;
+  const curDist = Math.hypot(livePoi.x - curPos.x, livePoi.y - curPos.y);
   if (!state.localFlight && curDist <= getPoiApproachRangePx(poi)) {
     state.currentPoiId = poi.id;
     return { toast: `Already within approach range of ${poi.name}.`, sound: 'click' };
   }
 
-  const approachPt = getPoiApproachPoint(poi, curPos.x, curPos.y);
+  const approachPt = getPoiApproachPoint(livePoi, curPos.x, curPos.y);
   const distPx = Math.hypot(approachPt.x - curPos.x, approachPt.y - curPos.y);
   const headingDeg = Number(((Math.atan2(approachPt.y - curPos.y, approachPt.x - curPos.x) * 180) / Math.PI).toFixed(1));
   const speedMult = Math.max(0.8, Math.min(2.4, shipCruiseSpeedMult(state)));
@@ -1849,12 +1646,6 @@ export function flyToSystemCoordinates(
   const coordCheck = validateSystemCoordinates(x, y);
   if (!coordCheck.valid) {
     return { toast: coordCheck.reason || 'Invalid system coordinates.', sound: 'warn' };
-  }
-  if (!isModulePowered(state, 'engines')) {
-    return {
-      toast: 'Helios Sublight Drive is unpowered — reallocate Ship Power Priority.',
-      sound: 'warn',
-    };
   }
   if (isDockedAt(state, state.currentNodeId)) {
     return { toast: 'Undock from station before engaging sublight thrusters.', sound: 'warn' };
@@ -1980,7 +1771,7 @@ export function dockAtStation(state: GameState, nodeId: number, poiId: string, n
     state.dockedStation = { depth: state.sector.depth, nodeId, poiId: poi.id };
     state.currentPoiId = poi.id;
     state.localFlight = null;
-    state.localPosition = { nodeId, ...getStationMoorPosition(poi) };
+    state.localPosition = { nodeId, ...getStationMoorPosition(getOrbitalPoi(node, poi.id, state.calendar.simTimeMs) || poi) };
   }
 
   const cdSec = Math.max(8, INITIAL_PRICES.station.dockCooldownSec - (poi.station.level - 1) * 2);
@@ -2032,7 +1823,7 @@ export function undockFromStation(state: GameState, now = Date.now()): EngineAct
   state.dockedStation = null;
   state.localFlight = null;
   if (stPoi) {
-    state.localPosition = { nodeId: state.currentNodeId, ...getStationUndockPosition(stPoi) };
+    state.localPosition = { nodeId: state.currentNodeId, ...getStationUndockPosition(getOrbitalPoi(node!, stPoi.id, state.calendar.simTimeMs) || stPoi) };
     state.currentPoiId = stPoi.id;
   } else {
     state.currentPoiId = null;
@@ -2274,6 +2065,7 @@ export function setFleetOrder(
 ): EngineActionOutcome {
   const vessel = state.fleet.find((f) => f.id === fleetId);
   if (!vessel) return {};
+  if (order === 'explore') return { toast: 'Automatic exploration is disabled.', sound: 'warn' };
   vessel.order = order;
   vessel.active = vessel.hullHp > 20;
   vessel.cycleStart = now;
@@ -2712,7 +2504,8 @@ export function launchSystemPoiMission(
   }
 
   const origin = getFlagshipLocalPosition(state);
-  const distPx = Math.hypot(poi.x - origin.x, poi.y - origin.y);
+  const livePoi = getOrbitalPoi(node, poi.id, state.calendar.simTimeMs) || poi;
+  const distPx = Math.hypot(livePoi.x - origin.x, livePoi.y - origin.y);
   const distFactor = Math.max(0.5, Math.min(2.2, distPx / 140));
   const baseSec =
     poi.kind === 'deposit'
@@ -2843,11 +2636,6 @@ export function resolveAnomalyChoice(
   if (success && choice.goodReward) {
     const added = addCargoToHold(state, choice.goodReward.id, choice.goodReward.qty);
     cargoText = added > 0 ? `+${added}x ${getGoodDef(choice.goodReward.id).name}` : 'Hold Full';
-  }
-
-  if (success && choice.id === 'decode') {
-    const hidden = state.sector.nodes.find((n) => !n.revealed);
-    if (hidden) hidden.revealed = true;
   }
 
   const title = success ? `${node.anomaly.title} — Success` : `${node.anomaly.title} — Turbulent Surge`;
@@ -3031,21 +2819,19 @@ export function executeSectorJump(state: GameState, now = Date.now()): EngineAct
   state.localPosition = anchorSt
     ? { nodeId: 0, ...getStationUndockPosition(anchorSt) }
     : { nodeId: 0, x: SYSTEM_ENTRY_X, y: SYSTEM_ENTRY_Y, headingDeg: -22 };
-  state.passiveScanProgress = 0;
   state.sectorsByDepth[nextDepth] = dehydrateSector(nextSector);
   state.contracts = [
     ...state.contracts.filter((c) => c.status === 'active'),
     ...generateFactionContracts(nextDepth, nextSector.seed),
   ];
   state.warpCharge = 100;
-  state.lastScanTime = 0;
 
   addFeed(state, `Unlocked Sector ${nextDepth}: ${nextSector.name} (+${dmGain} Dark Matter banked)!`, now);
   emitEvent(state, {
     severity: 'important',
     category: 'exploration',
     title: `Arrived in Sector ${nextDepth}: ${nextSector.name}`,
-    detail: `Only ${nextSector.nodes[0]?.name || 'Anchor'} is revealed; use Radar & Passive Scanners to map this basin.`,
+    detail: `Automatic system discovery is disabled.`,
     realTimeMs: now,
   });
   addDiscovery(
@@ -3128,13 +2914,7 @@ export function warpToSystem(state: GameState, targetNodeId: number, now = Date.
   const target = state.sector.nodes.find((n) => n.id === targetNodeId);
   if (!target) return { toast: 'Destination star system not found.', sound: 'warn' };
   if (!target.revealed) {
-    return { toast: 'Cannot warp into uncharted fog — discover the system with Scanner first.', sound: 'warn' };
-  }
-  if (!isModulePowered(state, 'warpDrive')) {
-    return {
-      toast: 'Warp Drive Lattice is unpowered (shed by Power Network or Reactor offline).',
-      sound: 'warn',
-    };
+    return { toast: 'Cannot warp into uncharted fog — reveal the system through a connected route first.', sound: 'warn' };
   }
 
   const curNode = state.sector.nodes.find((n) => n.id === state.currentNodeId) || state.sector.nodes[0];
@@ -3158,17 +2938,6 @@ export function warpToSystem(state: GameState, targetNodeId: number, now = Date.
     };
   }
 
-  const chargeCost = Math.max(8, Math.round((18 + distLy * 1.6) / specs.chargeEfficiency));
-  const reserveCost = Math.max(3, Math.round(INITIAL_PRICES.prototype.warpJumpReserveCost / specs.energyEfficiency));
-  if (state.warpCharge < chargeCost && state.powerNetwork.reserve.current < reserveCost) {
-    return {
-      toast: `Warp Capacitor (${Math.floor(state.warpCharge)}%) & Reserve insufficient for ${distLy} LY jump.`,
-      sound: 'warn',
-    };
-  }
-
-  state.warpCharge = Math.max(0, state.warpCharge - chargeCost);
-  state.powerNetwork.reserve.current = Math.max(0, Number((state.powerNetwork.reserve.current - reserveCost).toFixed(2)));
   state.currentPoiId = null;
   state.localFlight = null;
   state.dockedStation = null;
@@ -3212,9 +2981,6 @@ export function warpToNeighborSector(state: GameState, markerId: string, now = D
   if (!marker || !marker.discovered) {
     return { toast: 'Outer sector beacon not yet discovered.', sound: 'warn' };
   }
-  if (!isModulePowered(state, 'warpDrive')) {
-    return { toast: 'Warp Drive Lattice is unpowered.', sound: 'warn' };
-  }
   const specs = getWarpDriveSpecs(state);
   if (marker.distanceLy > specs.maxRangeLy) {
     return {
@@ -3252,7 +3018,6 @@ export function warpToNeighborSector(state: GameState, markerId: string, now = D
   state.localPosition = anchorSt
     ? { nodeId: 0, ...getStationUndockPosition(anchorSt) }
     : { nodeId: 0, x: SYSTEM_ENTRY_X, y: SYSTEM_ENTRY_Y, headingDeg: -22 };
-  state.passiveScanProgress = 0;
   state.sectorsByDepth[nextDepth] = dehydrateSector(nextSector);
   state.contracts = [
     ...state.contracts.filter((c) => c.status === 'active'),
@@ -3461,6 +3226,9 @@ export function cancelActivityAction(state: GameState, activityId: string, now =
 }
 
 export function setSimSpeedAction(state: GameState, speed: SimSpeed): EngineActionOutcome {
+  if (speed !== 0 && speed !== 1 && speed !== 2) {
+    return { toast: 'Simulation speed must be 0, 1 or 2.', sound: 'warn' };
+  }
   state.calendar.speed = speed;
   return { toast: speed === 0 ? 'Simulation paused.' : `Simulation speed set to ${speed}×.`, sound: 'click' };
 }
