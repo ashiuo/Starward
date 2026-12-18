@@ -819,6 +819,7 @@ export interface CompactSavePayload {
   missions: ActiveMission[];
   discoveries: DiscoveryEntry[];
   researchReports?: ResearchReportRecord[];
+  npcSurveys?: NpcSurveyRecord[];
   feed: Array<{ time: number; text: string }>;
   sfxEnabled: boolean;
   vfxEnabled: boolean;
@@ -846,6 +847,15 @@ export interface SaveSlotSummary {
   schemaVersion?: number;
   errorMessage?: string;
   storageBackend?: 'indexeddb' | 'memory';
+}
+
+export interface NpcSurveyRecord {
+  sectorSeed: number;
+  depth: number;
+  nodeId: number;
+  poiId: string;
+  faction: 'league' | 'guild';
+  discoveredSimMs: number;
 }
 
 export interface GameState {
@@ -886,6 +896,7 @@ export interface GameState {
   missions: ActiveMission[];
   discoveries: DiscoveryEntry[];
   researchReports: ResearchReportRecord[];
+  npcSurveys: NpcSurveyRecord[];
   feed: Array<{ time: number; text: string }>;
   sfxEnabled: boolean;
   vfxEnabled: boolean;

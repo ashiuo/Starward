@@ -1,5 +1,6 @@
 import { advanceFactionTraffic } from './factionTraffic';
 import { getOrbitalPoi } from './orbits';
+import { advanceNpcSurveys } from './npcSurveys';
 import {
   ACTIVITY_RECIPES,
   advanceActivities,
@@ -775,6 +776,7 @@ export function advanceSimulation(state: GameState, now = Date.now()): EngineAct
       if (simDeltaMs > 0) {
         const prevSim = state.calendar.simTimeMs;
         state.calendar.simTimeMs += simDeltaMs;
+        advanceNpcSurveys(state, prevSim, state.calendar.simTimeMs);
         advanceFactionTraffic(state, prevSim, state.calendar.simTimeMs);
         // Tick dynamic supply-chain markets and grounded industrial production jobs using authoritative Starward Calendar delta
         tickSectorMarkets(state, starwardMsToRealSecAt1x(simDeltaMs), now);
@@ -959,6 +961,7 @@ export function applyOfflineProgress(
     if (state.calendar.pausedByCriticalEvent) break;
     const prevSim = state.calendar.simTimeMs;
     state.calendar.simTimeMs += chunkSimMs;
+    advanceNpcSurveys(state, prevSim, state.calendar.simTimeMs);
     advanceFactionTraffic(state, prevSim, state.calendar.simTimeMs);
     tickSectorMarkets(state, starwardMsToRealSecAt1x(chunkSimMs), now);
     advanceSectorIndustry(state, chunkSimMs, state.calendar.simTimeMs);

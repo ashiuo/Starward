@@ -722,6 +722,7 @@ export function createFreshState(slotId: SaveSlotId = 'slot-1', now = Date.now()
     fleet: [],
     missions: [],
     researchReports: [],
+    npcSurveys: [],
     discoveries: [
       {
         id: 'disc-anchor-1',
@@ -1104,6 +1105,7 @@ export function dehydrateState(state: GameState, now = Date.now()): CompactSaveP
     recruitOffer: state.recruitOffer ? structuredClone(state.recruitOffer) : null,
     fleet: structuredClone(state.fleet),
     missions: structuredClone(state.missions),
+    ...(state.npcSurveys.length ? { npcSurveys: structuredClone(state.npcSurveys) } : {}),
     ...(state.researchReports && state.researchReports.length > 0
       ? { researchReports: structuredClone(state.researchReports) }
       : {}),
@@ -1388,6 +1390,10 @@ export function hydrateState(raw: unknown, slotIdFallback: SaveSlotId = 'slot-1'
       : [],
     missions: Array.isArray(obj.missions) ? structuredClone(obj.missions) : [],
     researchReports: Array.isArray(obj.researchReports) ? structuredClone(obj.researchReports) : [],
+    npcSurveys: Array.isArray(obj.npcSurveys) ? obj.npcSurveys.filter(s =>
+      s && Number.isFinite(s.sectorSeed) && Number.isFinite(s.depth) && Number.isFinite(s.nodeId) &&
+      typeof s.poiId === 'string' && (s.faction === 'league' || s.faction === 'guild') &&
+      Number.isFinite(s.discoveredSimMs)).map(s => ({ ...s })) : [],
     discoveries: Array.isArray(obj.discoveries) ? structuredClone(obj.discoveries.slice(0, 50)) : fresh.discoveries,
     feed: Array.isArray(obj.feed) ? structuredClone(obj.feed.slice(0, 35)) : fresh.feed,
     sfxEnabled: obj.sfxEnabled !== false,

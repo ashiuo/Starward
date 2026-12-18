@@ -1,5 +1,7 @@
 import { escapeHtml } from './html';
 import { EXPLORATION_FOCUS } from './explorationFocus';
+import { formatStarwardDateShort } from '../scripts/calendar';
+import { getKnownNpcSurvey } from '../scripts/npcSurveys';
 import { ACTIVITY_RECIPES, getOutpostCapabilities } from '../scripts/activities';
 import { getShipSkillPools } from '../scripts/cards';
 import {
@@ -835,6 +837,11 @@ function renderSystemPoiPopup(
   const node = state.sector.nodes.find((n) => n.id === nodeId);
   const poi = node?.system?.pois.find((p) => p.id === poiId);
   if (!node || !poi) return { html: '', hasDrawer: false };
+  const npcSurvey = getKnownNpcSurvey(state, nodeId, poi);
+  const surveyCredit = npcSurvey ? `<div class="stat-tile" style="margin:8px 0">
+    <span>Faction survey record</span><b style="color:${FACTIONS_CATALOG[npcSurvey.faction].color}">${escapeHtml(FACTIONS_CATALOG[npcSurvey.faction].name)}</b>
+    <div class="dim">${formatStarwardDateShort(npcSurvey.discoveredSimMs)} · Independent survey</div>
+  </div>` : '';
 
   const busy = isPoiBusy(state, nodeId, poiId);
   const freeProbes = Math.max(0, maxActiveProbes(state) - activeProbeCount(state));
@@ -1045,6 +1052,7 @@ function renderSystemPoiPopup(
           ${heroSummary}
         </div>
       </div>
+      ${surveyCredit}
       ${tabBar}
       ${inner}
     `;
@@ -1390,6 +1398,7 @@ function renderSystemPoiPopup(
           </div>
         </div>
       </div>
+      ${surveyCredit}
       ${body}
     `,
   };
