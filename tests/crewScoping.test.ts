@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createCardSession, getShipSkillPools } from '../src/scripts/cards';
-import { getDynamicMarketPrice } from '../src/scripts/economy';
+import { getDynamicMarketPrice, quoteTrade } from '../src/scripts/economy';
+import type { GoodId } from '../src/scripts/goods';
 import {
   advanceSimulation,
   assignCrewToFacility,
@@ -50,6 +51,7 @@ function makeFleetVessel(overrides: Partial<FleetVessel> & { id: string }): Flee
     commanderId: overrides.commanderId ?? null,
     hullHp: overrides.hullHp ?? 100,
     hullMax: overrides.hullMax ?? 100,
+    cargo: overrides.cargo ? { ...overrides.cargo } : {},
     active: overrides.active ?? true,
     fromNodeId: overrides.fromNodeId ?? 0,
     toNodeId: overrides.toNodeId ?? 1,
@@ -326,7 +328,8 @@ test('fleet vessels use only their assigned commander traits, preserve uncrewed 
     order: FleetVessel['order'],
     commander: CrewMember | null,
     extraShipCrew: CrewMember[],
-  ): { credits: number; data: number; hullHp: number } {
+    opts?: { cargo?: Partial<Record<GoodId, number>>; withBountyContract?: boolean },
+  ): { credits: number; data: number; hullHp: number; cargoLeft: Partial<Record<GoodId, number>> } {
     const { state } = createBaselineState();
     state.crew[0].traits = [];
     for (const c of extraShipCrew) state.crew.push(structuredClone(c));
@@ -337,12 +340,37 @@ test('fleet vessels use only their assigned commander traits, preserve uncrewed 
       state.crew.push(cmdClone);
       cmdId = cmdClone.id;
     }
+    if (opts?.withBountyContract) {
+      state.contracts.push({
+        id: 'funded-bounty-test',
+        factionId: 'syndicate',
+        faction: 'Iron Belt Syndicate',
+        title: 'Escort Bounty',
+        description: 'Funded test bounty contract',
+        kind: 'bounty_hunt',
+        creditCost: 0,
+        dataReward: 0,
+        dmReward: 0,
+        creditReward: 120,
+        repReward: 2,
+        durationSec: 10,
+        status: 'active',
+      });
+    }
+    // Ensure station markets have deterministic reserve liquidity for real trades/funded bounties
+    for (const n of state.sector.nodes) {
+      for (const p of n.system?.pois || []) {
+        if (p.station?.market) p.station.market.creditReserve = 1000;
+        if (p.hub?.market) p.hub.market.creditReserve = 1000;
+      }
+    }
     const vessel = makeFleetVessel({
       id: 'fleet-test',
       order,
       commanderId: cmdId,
       toNodeId: 1,
       hullHp: 100,
+      cargo: opts?.cargo ? { ...opts.cargo } : {},
       cycleStart: NOW,
       cycleEnd: NOW + 1000,
     });
@@ -356,6 +384,7 @@ test('fleet vessels use only their assigned commander traits, preserve uncrewed 
       credits: state.credits - creditsBefore,
       data: state.data - dataBefore,
       hullHp: vessel.hullHp,
+      cargoLeft: { ...(vessel.cargo || {}) },
     };
   }
 
@@ -368,11 +397,21 @@ test('fleet vessels use only their assigned commander traits, preserve uncrewed 
   });
 
   // Uncrewed baseline must ignore ship-assigned bystander traits on all 3 orders
-  for (const order of ['trade', 'bounty', 'explore'] as const) {
-    const cleanUncrewed = runOrder(order, null, []);
-    const pollutedUncrewed = runOrder(order, null, [traitHeavyBystander]);
-    assert.deepEqual(pollutedUncrewed, cleanUncrewed, `uncrewed ${order} fleet vessel must ignore ship crew traits`);
-  }
+  assert.deepEqual(
+    runOrder('trade', null, [traitHeavyBystander], { cargo: { ferronium: 2 } }),
+    runOrder('trade', null, [], { cargo: { ferronium: 2 } }),
+    'uncrewed trade fleet vessel must ignore ship crew traits',
+  );
+  assert.deepEqual(
+    runOrder('bounty', null, [traitHeavyBystander], { withBountyContract: true }),
+    runOrder('bounty', null, [], { withBountyContract: true }),
+    'uncrewed bounty fleet vessel must ignore ship crew traits',
+  );
+  assert.deepEqual(
+    runOrder('explore', null, [traitHeavyBystander]),
+    runOrder('explore', null, []),
+    'uncrewed explore fleet vessel must ignore ship crew traits',
+  );
 
   // Commanded vessel must ignore unrelated bystander traits
   const neutralQuartermaster = makeCrew({ id: 'cmd-qm', role: 'Quartermaster', level: 2, rank: 'Officer', traits: [], morale: 75 });
@@ -381,11 +420,17 @@ test('fleet vessels use only their assigned commander traits, preserve uncrewed 
   const neutralEngineer = makeCrew({ id: 'cmd-eng', role: 'Engineer', level: 2, rank: 'Officer', traits: [], morale: 75 });
 
   // Verify no unapproved new role balance bonuses were introduced (Quartermaster trade, Medic explore data)
-  assert.deepEqual(runOrder('trade', neutralQuartermaster, [traitHeavyBystander]), runOrder('trade', neutralQuartermaster, []));
-  assert.deepEqual(runOrder('trade', neutralQuartermaster, []), runOrder('trade', neutralPilot, []));
+  assert.deepEqual(
+    runOrder('trade', neutralQuartermaster, [traitHeavyBystander], { cargo: { ferronium: 2 } }),
+    runOrder('trade', neutralQuartermaster, [], { cargo: { ferronium: 2 } }),
+  );
+  assert.deepEqual(
+    runOrder('trade', neutralQuartermaster, [], { cargo: { ferronium: 2 } }),
+    runOrder('trade', neutralPilot, [], { cargo: { ferronium: 2 } }),
+  );
   assert.deepEqual(runOrder('explore', neutralMedic, []), runOrder('explore', neutralPilot, []));
 
-  // Verify commander's own traits boost matching fleet orders
+  // Verify commander's broker trait boosts real physical cargo trade revenue without printing goods
   const brokerCmd = makeCrew({ id: 'cmd-broker', role: 'Quartermaster', level: 2, rank: 'Officer', traits: ['broker'], morale: 85 });
   const corsairHullCmd = makeCrew({
     id: 'cmd-corsair',
@@ -397,15 +442,36 @@ test('fleet vessels use only their assigned commander traits, preserve uncrewed 
   });
   const astroCmd = makeCrew({ id: 'cmd-astro', role: 'Medic', level: 2, rank: 'Officer', traits: ['astromancer'], morale: 85 });
 
-  assert.ok(runOrder('trade', brokerCmd, []).credits > runOrder('trade', neutralQuartermaster, []).credits);
-  const bountyWithTraits = runOrder('bounty', corsairHullCmd, []);
-  const bountyNeutral = runOrder('bounty', neutralPilot, []);
-  assert.ok(bountyWithTraits.credits > bountyNeutral.credits);
+  const brokerTrade = runOrder('trade', brokerCmd, [], { cargo: { ferronium: 2 } });
+  const neutralTrade = runOrder('trade', neutralQuartermaster, [], { cargo: { ferronium: 2 } });
+  assert.ok(brokerTrade.credits > 0 && neutralTrade.credits > 0, 'Physical cargo sales pay real Credits from station reserves');
+  assert.notDeepEqual(brokerTrade.credits, neutralTrade.credits, 'Broker commander quote is scoped to assigned commander');
+  assert.deepEqual(brokerTrade.cargoLeft, {}, 'Sold cargo is physically removed from vessel hold');
+  // Verify broker discount applies to buy quotes without allowing same-market flipping profit
+  const { state: quoteState, stationPoi: quotePoi } = createBaselineState();
+  assert.ok(
+    quoteTrade('ferronium', quotePoi, 'buy', quoteState, 4, 2, [brokerCmd]).total <
+      quoteTrade('ferronium', quotePoi, 'buy', quoteState, 4, 2, [neutralQuartermaster]).total,
+    'Broker commander lowers buy quotes strictly within its own crew scope',
+  );
+  assert.ok(
+    brokerTrade.credits < quoteTrade('ferronium', quotePoi, 'buy', quoteState, 4, 2, [brokerCmd]).total,
+    'Anti-flip ceiling holds: sell payout stays strictly below discounted buy price',
+  );
+
+  // Verify funded bounty never prints credits beyond contract value and preserves hullsmith/Engineer wear reduction
+  const bountyWithTraits = runOrder('bounty', corsairHullCmd, [], { withBountyContract: true });
+  const bountyNeutral = runOrder('bounty', neutralPilot, [], { withBountyContract: true });
+  assert.equal(bountyWithTraits.credits, 120, 'Bounty payout cannot exceed funded contract amount');
+  assert.equal(bountyNeutral.credits, 120, 'Neutral bounty payout equals funded contract amount');
   assert.ok(bountyWithTraits.hullHp >= bountyNeutral.hullHp);
-  assert.ok(runOrder('explore', astroCmd, []).data > runOrder('explore', neutralMedic, []).data);
+
+  // Verify explore awards 0 passive Research Data and 0 Credits even with Astromancer commander
+  assert.equal(runOrder('explore', astroCmd, []).data, 0, 'Explore order cannot print passive Research Data');
+  assert.equal(runOrder('explore', astroCmd, []).credits, 0, 'Explore order cannot print passive Credits');
 
   // Verify existing Engineer bounty hull-wear reduction is preserved
-  const bountyEngineer = runOrder('bounty', neutralEngineer, []);
+  const bountyEngineer = runOrder('bounty', neutralEngineer, [], { withBountyContract: true });
   assert.ok(bountyEngineer.hullHp > bountyNeutral.hullHp, 'Engineer commander should still reduce bounty hull wear');
 });
 

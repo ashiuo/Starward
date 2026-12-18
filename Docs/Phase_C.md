@@ -335,8 +335,8 @@ All pre-existing regression suites executed cleanly alongside `tests/phaseC.test
   - `tests/tradeEconomy.test.ts`
   - `tests/uiNavigation.test.ts`
 - **`npm run lint` (`tsc --noEmit`)**: **Passed (0 errors)**.
-- **`npm run build` (`vite build`)**: **Passed (`34 modules transformed`, `dist/` built cleanly)**.
-- **Android Packaging Identity Check:** `capacitor.config.ts`, `android/app/build.gradle` (`com.ashiuo.starward`), `AndroidManifest.xml` (`sensorLandscape`), and `.github/workflows/android-apk.yml` remain completely intact and unmodified. *(Live Gradle/Android SDK compilation and physical Android device testing were not executed inside this container environment.)*
+- **`npm run build` (`vite build`)**: **Passed (clean production bundle)**.
+- **Android Packaging Identity Check:** `capacitor.config.ts`, `android/app/build.gradle` (`com.ashiuo.starward`), `AndroidManifest.xml` (`sensorLandscape`), and `.github/workflows/android-apk.yml` remain completely intact and unmodified. *(Live Capacitor sync, Gradle/Android SDK compilation, and GitHub Actions APK artifact verification were not executed inside this container environment because no Java/Android SDK, `.git` repository, or GitHub credentials exist here.)*
 
 ---
 
@@ -344,11 +344,43 @@ All pre-existing regression suites executed cleanly alongside `tests/phaseC.test
 
 1. **Deferred to Phase D (Production & Extraction Expansion):**
    - Deep planetary extraction gameplay, surface mining rig construction loops, multi-tier extractor maintenance upkeep (`ship_components` / wear), and automated haulers from `facility_out` buffers remain Phase D.
-   - `tickSectorMarkets` retains a bounded `0.20` powered extraction factor on locations containing an active extraction facility until Phase D/E binds NPC extractor outputs directly into local market inflows.
 2. **Deferred to Phase E (Markets & Commerce):**
    - Multi-system NPC trade convoys, faction economic AI, reputation tariff tiers (`-40`..`+25` sliding fees), dynamic inter-station market supply chains, and structured transaction ledgers remain Phase E.
 3. **Deferred to Phase F (Player Industry):**
    - Player construction/deconstruction of new facilities at colonies and frontier stations, custom shipyard assembly, station acquisition progression, and autonomous fleet trading corridors remain Phase F.
 4. **Runtime & VCS Environment Boundaries:**
    - UI interactions are verified via Node (`tsx --test`) mock DOM + HTML assertions rather than live mobile WebView screenshots.
-   - The execution workspace has no `.git` metadata or GitHub credentials, so committing/pushing to `ashiuo/Starward` `main` and running GitHub Actions CI APK packaging require synchronization from an environment with Git credentials.
+   - The execution workspace has no `.git` metadata, GitHub credentials, Java, or Android SDK, so committing/pushing `fix(economy): complete phase C economic integrity` to `ashiuo/Starward` `main` and running GitHub Actions CI APK packaging require execution from an environment with Git/GitHub access.
+   - Note on `Guild Broker` (`broker`) trade pricing: `getUnitPriceAtStock` enforces an airtight anti-flip ceiling (`sell <= buyBack * 0.9`) against the actor's own discounted buy price so same-market flipping is never profitable even with stacked brokers; consequently, `broker` improves buy quotes strictly within crew scope while fleet/player sell payouts remain capped below their discounted buy price.
+
+---
+
+## 21. Phase C Correction & Completion Pass
+
+A follow-up audit and hardening pass closed the remaining synthetic economy leaks identified after the initial Phase C implementation:
+
+### 21.1 Confirmed Corrections Applied
+1. **Removed Synthetic Market Production & Reserve Printing (`src/scripts/economy.ts`):**
+   - Eliminated the generic `0.36 * healthRatio * boost * cycleProgress` stock replenishment formula and the `hasExtractionFacility ? 0.2 : 0` fallback from `tickSectorMarkets()`.
+   - Eliminated artificial `creditReserve` regeneration (`regen = ... * 0.08`) from `tickSectorMarkets()`.
+   - Retained powered NPC consumption (`market.consumes`), draining real available `market.stock[req]` cleanly down to `0` (never negative) only when `locationPower.operational` is true.
+   - Added optional `crewScope?: CrewMember[]` parameter to `getDynamicMarketPrice`, `getUnitPriceAtStock`, and `quoteTrade` so autonomous fleet sales never leak shipboard bystander traits.
+2. **Removed Passive Fleet Research Data & Grounded All Fleet Orders (`src/scripts/engine.ts`):**
+   - **`'explore'`:** Always awards `0` passive Research Data and `0` passive Credits. Performs one-time non-repeatable system detection (`hidden.revealed = true`) with `+1` Guild Rep and XP only when discovering a new system; repeat cycles on fully revealed sectors award `0` Data, `0` CR, `0` Rep, and `0` XP.
+   - **`'trade'`:** Requires real unreserved physical cargo in `vessel.cargo`. Routes to an accessible (non-embargoed `rep > -40`), liquid (`creditReserve > 0`) market with stock room (`maxStockUnits`), quotes with `quoteTrade(..., cmdScope)`, moves exact units from `vessel.cargo` into `market.stock`, deducts exact `order.total` from `market.creditReserve`, credits `state.credits`, and leaves cargo untouched with `0 CR` when the hold is empty, buyers are broke, markets are full, or embargoed.
+   - **`'bounty'`:** Stops draining arbitrary station reserves every cycle. Pays `0 CR` (zero reserve drain, zero rep/goods/hull decay) unless an explicitly active funded `bounty_hunt` contract exists, in which case it settles at most once from a positive station reserve capped at `min(contract.creditReward, reserve)`.
+3. **Closed Repeat Chart/Survey Research Data Farming (`src/scripts/engine.ts`, `src/scripts/initialPrices.ts`):**
+   - `completeSectorMission()` grants Research Data only when `isFirstChart` (`!node.charted`) is true; repeat charting returns `+0 Data`.
+   - `completeSystemMission()` grants Research Data only on first valid survey (`!poi.probeSurveyed` for probes, `poi.lastHarvestedAt === 0` for crew surface surveys); repeat surveys return `+0 Data`.
+   - Zeroed retired dead constant `INITIAL_PRICES.outpost.passiveDataPerMin` (`3.5` -> `0`).
+4. **Physical Fleet Cargo Telemetry UI (`src/ui/popups.ts`):**
+   - Surfaced vessel `Hold used/max u` on Fleet Hangar cards and full physical cargo breakdown in the Escort Telemetry drawer while keeping `Stage 5 Locked` commissioning/order controls honestly disabled.
+
+### 21.2 Final Verification Results (Correction Pass)
+- **`npm test` (`tsx --test tests/*.test.ts`):** **90 / 90 passed, 0 failed** (including 10 tests in `tests/phaseC.test.ts` and updated grounded assertions in `tests/crewScoping.test.ts` and `tests/navigationAndExploration.test.ts`).
+- **`npm run lint` (`tsc --noEmit`) & `lint_applet`:** **Passed (0 errors).**
+- **`npm run build` (`vite build`) & `compile_applet`:** **Passed (clean production build).**
+- **Save Schema:** `SCHEMA_VERSION = 3` and `DB_VERSION = 1` unchanged; existing saves remain fully compatible.
+- **Docs Preservation:** `/Docs/latest_prompt.md` and all 19 files in `/Docs/OLD/` left untouched.
+- **Explicit Phase C Status:** **Codebase Phase C implementation & verification complete (`90/90` tests, `tsc`, `vite build`).** External Git commit/push (`fix(economy): complete phase C economic integrity`) and live GitHub Actions Android APK workflow execution are blocked inside this container solely by missing `.git` metadata, GitHub credentials, Java, and Android SDK.
+

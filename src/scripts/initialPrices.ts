@@ -117,7 +117,7 @@ export const INITIAL_PRICES = {
     settleRations: 2,
     settleWater: 2,
     passiveCreditsPerSec: 0,
-    passiveDataPerMin: 3.5,
+    passiveDataPerMin: 0,
   },
 
   // In-System Points of Interest & Belts

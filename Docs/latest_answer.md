@@ -1,24 +1,44 @@
-Starward **Phase C — Economic Core and Persistence** has been completed, verified against `npm test`, `npm run lint`, and `npm run build`, and documented in `Docs/Phase_C.md`.
+# Starward — Phase C Correction & Completion Pass Report
 
-### 1. Key Phase C Deliverables Implemented & Verified
-- **16 Physical Goods + 3 Non-Cargo Resources (`src/scripts/goods.ts`, `src/scripts/types.ts`):** Authoritative `GOODS_CATALOG` across 5 physical `EconomicClass` values (`raw_resource`, `intermediate_material`, `finished_good`, `consumable`, `component_equipment`) plus `NON_CARGO_RESOURCES_CATALOG` (`credits`, `data`, `darkMatter`), guarded by `assertValidPhysicalGood` and `sanitizePhysicalGoodsMap`.
-- **Deterministic Finite Deposits (`src/scripts/industry.ts`, `src/scripts/procedural.ts`, `src/scripts/engine.ts`):** Seeded per-POI planetary, lunar, and belt `NaturalDeposit` definitions with survey masking, zero repeat-survey farming, and permanent clamped depletion via `consumeDepositUnits` across mining runs and saves.
-- **Facilities, Location Power & 14 Production Recipes (`src/scripts/industry.ts`):** 12 `FacilityType` definitions, discrete per-POI `facilities[]` with `inputBuffer` and `outputBuffer`, `LocationPowerState` demand/brownout throttling (`< 0.25` stalls), all 8 exact §4.5 baseline manufacturing recipes + 5 extractors + powered mineral assay, synchronized to `calendar.simTimeMs` with save/reload idempotency.
-- **Seven Disjoint Inventory Containers (`src/scripts/logistics.ts`, `src/scripts/economy.ts`):** Enforced separation of `ship`, `station` (`owned | leased_storage | withdraw_only | none`), `outpost`, `facility_in`, `facility_out` (`output-only`), `fleet`, and commercial `market.stock` (excluded from private storage); `sellHubGood` warns clearly when goods remain in local storage rather than Ship Cargo Hold.
-- **Unique Research Report Commerce & NPC Solvency (`src/scripts/industry.ts`, `src/scripts/economy.ts`, `src/scripts/engine.ts`):** Global single-sale `ResearchReportRecord`s bought by powered Research/Orbital buyers within finite `creditReserve`; removed zero-input `0.25` market output floor, unbacked `data_buy`/`dm_buy`/`bounty_hunt` contracts, passive Data/Credit generators (`0`), `refineMineralAtStation` instant cash-out, and zero-reserve `resolveFleetCycle` credit printing.
-- **Schema v3 Save Compatibility & Catch-Up (`src/scripts/state.ts`, `src/scripts/engine.ts`):** Preserved `SCHEMA_VERSION = 3` and `starward-frontier-db` (`DB_VERSION = 1`), persisted custom `facilityType` deltas, `depositDeltas`, `researchReports`, and `lastSimulatedSimMs` sector watermarks (`OFFLINE_CAP_REAL_MS` bounded catch-up, zero double-ticking), normalized Helios Anchor to `league` + `leased_storage`, and guarded legacy unclaimed station cargo as `withdraw_only`.
-- **Player-Facing UI (`src/ui/panels.ts`, `src/ui/popups.ts`, `src/ui/shell.ts`):** Added deposit inspectors, interactive facility/power/job cards (`start-facility-job`, `toggle-facility`), Archive Buyer (`sell-research-report`), container permission badges, and Codex report tracking without redesigning navigation or mobile landscape layout.
+## 1. Commit SHA / Git Status
+- **Blocker:** This sandbox workspace (`/app/applet`) has no `.git` directory or GitHub credentials (`git status` returns `fatal: not a git repository`). No commit or push to `ashiuo/Starward` `main` could be performed from this environment.
+- **Intended Commit Message:** `fix(economy): complete phase C economic integrity`
 
-### 2. Documentation State
-- Created **`Docs/Phase_C.md`** with all 20 required §10.2 sections and the §2.2 source verification matrix.
-- Preserved **`Docs/latest_prompt.md`** and all 19 historical documents in **`Docs/OLD/`** untouched.
+## 2. Files Changed
+- `src/scripts/economy.ts`
+- `src/scripts/engine.ts`
+- `src/scripts/initialPrices.ts`
+- `src/ui/popups.ts`
+- `tests/crewScoping.test.ts`
+- `tests/navigationAndExploration.test.ts`
+- `tests/phaseC.test.ts`
+- `Docs/Phase_C.md`
+- `Docs/latest_answer.md`
 
-### 3. Verification Results (Final Run)
-- **`npm test` (`tsx --test tests/*.test.ts`)**: **89 / 89 tests passed, 0 failed** (including 9 new integration tests in `tests/phaseC.test.ts` plus all 80 pre-existing regression tests across `coreCorrections`, `crewScoping`, `flightAndDocking`, `navigationAndExploration`, `postPlaytestStabilization`, `prototypeSystems`, `storage`, `tradeEconomy`, `uiNavigation`, and `androidPackaging`).
-- **`npm run lint` (`tsc --noEmit`)**: **Passed (0 errors)**.
-- **`npm run build` (`vite build`)**: **Passed (`34 modules transformed`, `dist/` built cleanly)**.
-- **Android Packaging Identity:** Preserved `com.ashiuo.starward`, `sensorLandscape`, and `.github/workflows/android-apk.yml` unchanged.
+*(Preserved untouched: `Docs/latest_prompt.md`, all 19 files in `Docs/OLD/`, `capacitor.config.ts`, `android/`, and `.github/workflows/android-apk.yml`.)*
 
-### 4. Remaining Blocker (Container VCS & Scope Boundary)
-- **GitHub Commit & Push (`ashiuo/Starward` `main`):** `git status` reports `fatal: not a git repository (or any of the parent directories): .git` and no GitHub credentials exist in this container sandbox; committing (`feat(economy): implement phase C economic core and persistence`), pushing to `main`, and running the GitHub Actions Android APK workflow must be executed from a synced Git checkout.
-- **Deferred Phases:** Phases D (expanded extraction), E (full market/trade AI), and F (player industrial empire) remain strictly out of scope and unimplemented by design.
+## 3. Confirmed Corrections
+1. **Synthetic market production & reserve printing removed (`src/scripts/economy.ts`):** Removed the generic `0.36 * ...` output formula, `hasExtractionFacility ? 0.2 : 0` fallback, and artificial `creditReserve` regeneration (`regen = ... * 0.08`) from `tickSectorMarkets()`. Markets now only consume real demanded stock down to `0` when powered; stock increases only from actual deliveries/sales, and reserves change only through real funded transactions.
+2. **Passive fleet Research Data & unbacked rewards removed (`src/scripts/engine.ts`):**
+   - `explore`: Always awards `0` Research Data and `0` Credits. Only performs one-time unrevealed system detection (with no repeat rep/XP farming).
+   - `trade`: Moves real unreserved physical goods from `vessel.cargo` into accessible (`rep > -40`), liquid, under-capacity `market.stock`, deducting exact `quoteTrade` payout from `market.creditReserve`. Uses optional `crewScope` parameter on pricing helpers so unrelated shipboard crew traits never leak into fleet vessels. Returns `0 CR` and preserves cargo when empty, broke, full, or embargoed.
+   - `bounty`: Returns `0 CR` with zero reserve drain/rep/goods when no active funded `bounty_hunt` contract exists; settles funded contracts at most once within station reserve liquidity.
+3. **Repeat survey/chart Research Data farming closed (`src/scripts/engine.ts`, `src/scripts/initialPrices.ts`):** `completeSectorMission()` grants Data only on first chart (`!node.charted`), `completeSystemMission()` grants Data only on first probe/surface survey, and dead config `passiveDataPerMin` is now `0`.
+4. **Fleet cargo visibility (`src/ui/popups.ts`):** Added physical cargo capacity/contents display to Fleet Hangar vessel cards and the Escort Telemetry drawer while keeping `Stage 5 Locked` commissioning/order controls honestly disabled.
+
+## 4. Tests and Exact Results
+- **`npm test` (`tsx --test tests/*.test.ts`):** **90 / 90 passed, 0 failed, 0 skipped** (including 10 tests in `tests/phaseC.test.ts` plus updated grounded tests in `tests/crewScoping.test.ts` and `tests/navigationAndExploration.test.ts`).
+- **`npm run lint` (`tsc --noEmit`) & `lint_applet`:** **Passed (0 errors).**
+- **`npm run build` (`vite build`) & `compile_applet`:** **Passed.**
+
+## 5. Android Build Status & 6. APK Artifact Availability
+- **Not executed in this environment:** No Java, Android SDK, `.git`, or GitHub Actions access exists inside this container. Existing packaging config (`com.ashiuo.starward`, `sensorLandscape`, `.github/workflows/android-apk.yml`) remains intact and unmodified.
+- **APK Artifact:** Unavailable from this container; must be built via GitHub Actions after committing and pushing from a connected Git environment.
+
+## 7. Save Compatibility Status
+- **Compatible:** `SCHEMA_VERSION = 3` and `DB_VERSION = 1` remain unchanged. No destructive migration or player-save reset was introduced.
+
+## 8. Remaining Phase C Blockers
+- **Code/simulation blockers:** None remaining in the workspace (90/90 tests, `tsc --noEmit`, and production build pass).
+- **Delivery blockers (environment only):** Pushing `fix(economy): complete phase C economic integrity` to `ashiuo/Starward` `main`, running `npx cap sync android` + Gradle `assembleDebug`, and verifying the `Starward-Android-0.1.0` GitHub Actions artifact require an environment with Git credentials and Android SDK/CI access.
+- **Known deferred note:** `Guild Broker` (`broker`) trade pricing preserves the airtight anti-flip ceiling (`sell <= buyBack * 0.9` at the actor's discounted buy price), so `broker` lowers buy quotes strictly without enabling same-market flipping profit.

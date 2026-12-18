@@ -11,6 +11,7 @@ import {
   dockAtStation,
   executeSectorJump,
   exploreCelestialBody,
+  launchProbeMission,
   quickCollectSmallPoi,
   refineMineralAtStation,
   resolveCardTactic,
@@ -929,4 +930,138 @@ test('Phase C §6: Player-facing UI renders deposits, facility buffers/power, re
   assert.ok(codex);
   assert.match(codex!.html, /Unique Research Reports/);
   assert.equal(codex!.html.includes('Passive Data'), false);
+});
+
+test('Phase C Correction Pass: no synthetic market production, no reserve printing, grounded fleet transactions, and no repeat survey Data farming', () => {
+  const state = createFreshState('slot-1', NOW);
+  const node0 = state.sector.nodes[0];
+  const station = node0.system.pois.find((p) => p.kind === 'base' && p.station)!;
+  const mkt = station.station!.market;
+
+  // 1) Even with FULL inputs and enabled extraction facilities, tickSectorMarkets NEVER synthesizes output or prints creditReserve
+  for (const cid of mkt.consumes) mkt.stock[cid] = 10;
+  const prodId = mkt.produces[0];
+  mkt.stock[prodId] = 2;
+  mkt.creditReserve = 250;
+  station.facilities = [
+    createFacilityInstance(
+      station,
+      'mine',
+      'ext-test-1',
+      { kind: 'faction', id: 'league', label: 'League' },
+      { kind: 'faction', id: 'league', label: 'League' },
+      { enabled: true },
+    ),
+  ];
+  tickSectorMarkets(state, 600, NOW + 600_000);
+  assert.equal(mkt.stock[prodId], 2, 'full-input market with enabled facility must not synthetically raise market.stock');
+  assert.equal(mkt.creditReserve, 250, 'market consumption must not artificially print creditReserve');
+  for (const cid of mkt.consumes) {
+    assert.ok((mkt.stock[cid] ?? 0) < 10 && (mkt.stock[cid] ?? 0) >= 0, 'powered consumption reduces real stock cleanly without negatives');
+  }
+
+  // Consume small fractional stock all the way down to 0 cleanly
+  const firstCons = mkt.consumes[0];
+  mkt.stock[firstCons] = 0.2;
+  tickSectorMarkets(state, 600, NOW + 1_200_000);
+  assert.equal(mkt.stock[firstCons], 0, 'fractional remaining stock drains cleanly to 0');
+
+  // 2) Fleet 'explore' never awards passive Research Data or unbacked Credits across repeated cycles
+  for (const n of state.sector.nodes) n.revealed = true;
+  state.sector.nodes[1].revealed = false;
+  state.fleet.push({
+    id: 'esc-recon',
+    name: 'Scout',
+    classLabel: 'Survey Cutter',
+    commanderId: null,
+    order: 'explore',
+    hullHp: 100,
+    hullMax: 100,
+    cargo: {},
+    fromNodeId: 0,
+    toNodeId: 0,
+    active: true,
+    cycleStart: NOW,
+    cycleEnd: NOW + 1000,
+    totalCredits: 0,
+    totalData: 0,
+    lastReport: '',
+  });
+  state.lastPayrollAt = NOW + 100_000;
+  advanceSimulation(state, NOW + 1_000);
+  assert.equal(state.sector.nodes[1].revealed, true, 'first recon cycle reveals an unrevealed system');
+  assert.equal(state.data, 0, 'recon cannot print passive Research Data');
+  assert.equal(state.credits, 0, 'recon cannot print passive Credits');
+  assert.equal(state.fleet[0].totalData, 0);
+  // Repeat cycle with all systems revealed yields zero rewards and zero repeat rep
+  const guildRepAfterFirst = state.reputation.guild;
+  state.fleet[0].cycleEnd = NOW + 2_000;
+  advanceSimulation(state, NOW + 2_000);
+  assert.equal(state.data, 0);
+  assert.equal(state.credits, 0);
+  assert.equal(state.reputation.guild, guildRepAfterFirst, 'already-revealed sector cannot farm guild rep');
+
+  // 3) Fleet 'trade' moves real physical cargo -> market.stock and deducts buyer creditReserve; empty/broke yields 0 CR
+  state.fleet[0].order = 'trade';
+  state.fleet[0].cargo = {};
+  state.fleet[0].cycleEnd = NOW + 3_000;
+  advanceSimulation(state, NOW + 3_000);
+  assert.equal(state.credits, 0, 'empty-hold trade earns 0 CR');
+  assert.match(state.fleet[0].lastReport, /empty/i);
+
+  // Give vessel physical cargo and set ALL buyer reserves to 0 -> 0 CR & cargo preserved
+  state.fleet[0].cargo = { ferronium: 2 };
+  for (const n of state.sector.nodes) {
+    for (const p of n.system?.pois || []) {
+      if (p.station?.market) p.station.market.creditReserve = 0;
+      if (p.hub?.market) p.hub.market.creditReserve = 0;
+    }
+  }
+  state.fleet[0].cycleEnd = NOW + 4_000;
+  advanceSimulation(state, NOW + 4_000);
+  assert.equal(state.credits, 0, 'broke buyers block trade payout');
+  assert.equal(state.fleet[0].cargo.ferronium, 2, 'cargo remains aboard when trade cannot execute');
+
+  // Fund station reserve and ensure stock room -> exact physical transfer + reserve deduction
+  mkt.creditReserve = 1000;
+  mkt.maxStockUnits = 50;
+  mkt.stock.ferronium = 1;
+  state.fleet[0].cycleEnd = NOW + 5_000;
+  advanceSimulation(state, NOW + 5_000);
+  assert.ok(state.credits > 0, 'physical cargo sale pays credits from funded reserve');
+  assert.equal(state.fleet[0].cargo.ferronium ?? 0, 0, 'sold goods leave vessel.cargo');
+  assert.equal(mkt.stock.ferronium, 3, 'sold goods enter buyer market.stock');
+  assert.equal(mkt.creditReserve, 1000 - state.credits, 'buyer creditReserve drops by exact payout');
+
+  // Fleet popup surfaces physical cargo hold capacity
+  const fleetPopup = renderPopupHtml(state, { type: 'fleet', detailId: 'fleet:esc-recon' }, 'discoveries', [], 1, NOW + 5_000);
+  assert.ok(fleetPopup);
+  assert.match(fleetPopup!.html, /Physical Cargo/);
+  assert.match(fleetPopup!.html, /Hold /);
+
+  // 4) Fleet 'bounty' pays 0 CR and drains 0 reserve when no funded bounty contract exists
+  state.fleet[0].order = 'bounty';
+  const crBeforeBounty = state.credits;
+  const resBeforeBounty = mkt.creditReserve!;
+  state.fleet[0].cycleEnd = NOW + 6_000;
+  advanceSimulation(state, NOW + 6_000);
+  assert.equal(state.credits, crBeforeBounty, 'no unbacked bounty payout without active contract');
+  assert.equal(mkt.creditReserve, resBeforeBounty, 'bounty patrol without contract drains 0 station reserve');
+
+  // 5) Repeat probe/chart missions on already-charted node grant 0 extra Research Data
+  state.missions = [];
+  const targetNode = state.sector.nodes[1];
+  targetNode.revealed = true;
+  targetNode.charted = false;
+  const firstLaunch = launchProbeMission(state, targetNode.id, NOW + 10_000);
+  assert.equal(firstLaunch.sound, 'launch');
+  advanceSimulation(state, NOW + 10_000 + 120_000);
+  const dataAfterFirstChart = state.data;
+  assert.ok(dataAfterFirstChart > 0, 'first chart grants legitimate Research Data');
+
+  state.missions = [];
+  const secondLaunch = launchProbeMission(state, targetNode.id, NOW + 200_000);
+  assert.equal(secondLaunch.sound, 'launch');
+  advanceSimulation(state, NOW + 200_000 + 120_000);
+  assert.equal(state.data, dataAfterFirstChart, 're-charting an already-charted node grants 0 extra Research Data');
 });

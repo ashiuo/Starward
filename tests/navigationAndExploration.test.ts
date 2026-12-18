@@ -716,15 +716,17 @@ test('Economy calendar sync: pause halts market progression, speed scales propor
   assert.equal(hub.hub!.market.stock[prodId], 6);
   assert.equal(hub.hub!.market.creditReserve, 400);
 
-  // 3) 1x vs 4x advance proportionally, reserve & stock remain bounded and finite
+  // 3) 1x vs 4x advance grounded NPC consumption proportionally; never synthesize output stock or print creditReserve
   state.calendar.pausedByCriticalEvent = false;
   state.calendar.speed = 1;
   state.lastTick = NOW + 120_000;
   advanceSimulation(state, NOW + 150_000); // +30s at 1x
   const after1xProd = hub.hub!.market.stock[prodId]!;
+  const after1xCons = hub.hub!.market.stock[consId]!;
   const after1xRes = hub.hub!.market.creditReserve!;
-  assert.ok(after1xProd > 6, '1x sim tick should replenish produced goods');
-  assert.ok(after1xRes > 400, '1x sim tick should replenish credit reserve');
+  assert.ok(after1xCons < 6, '1x sim tick should consume real demanded stock');
+  assert.equal(after1xProd, 6, '1x sim tick must not synthetically manufacture market stock');
+  assert.equal(after1xRes, 400, '1x sim tick must not artificially print credit reserve');
 
   // Compare on separate cloned state at 4x over identical 30s real interval
   const fastState = createFreshState('slot-1', NOW);
@@ -735,29 +737,32 @@ test('Economy calendar sync: pause halts market progression, speed scales propor
   fastState.calendar.speed = 4;
   fastState.lastTick = NOW + 120_000;
   advanceSimulation(fastState, NOW + 150_000); // +30s * 4x = 120s sim
-  assert.ok(fastHub.hub!.market.stock[prodId]! > after1xProd, '4x speed must scale market progression faster than 1x');
+  assert.ok(fastHub.hub!.market.stock[consId]! < after1xCons, '4x speed must scale NPC consumption faster than 1x');
+  assert.equal(fastHub.hub!.market.stock[prodId], 6, '4x speed must not synthetically manufacture market stock');
+  assert.equal(fastHub.hub!.market.creditReserve, 400, '4x speed must not artificially print credit reserve');
 
-  // 4) Offline catch-up respects pause, caps at 24h, stays finite, and avoids double-tick on immediate advanceSimulation
+  // 4) Offline catch-up respects pause, caps at 24h, stays finite/non-negative, and avoids double-tick on immediate advanceSimulation
   const offPaused = createFreshState('slot-1', NOW);
   const offPausedHub = offPaused.sector.nodes[0].system.pois.find((p) => p.kind === 'planet' && p.hub)!;
-  offPausedHub.hub!.market.stock[prodId] = 5;
+  offPausedHub.hub!.market.stock[consId] = 5;
   offPaused.calendar.speed = 0;
   applyOfflineProgress(offPaused, 10_000_000, NOW + 10_000_000);
-  assert.equal(offPausedHub.hub!.market.stock[prodId], 5);
+  assert.equal(offPausedHub.hub!.market.stock[consId], 5);
 
   const offHuge = createFreshState('slot-1', NOW);
   const offHugeHub = offHuge.sector.nodes[0].system.pois.find((p) => p.kind === 'planet' && p.hub)!;
   offHugeHub.hub!.market.stock[prodId] = 2;
+  offHugeHub.hub!.market.stock[consId] = 5;
   offHugeHub.hub!.market.creditReserve = 200;
   applyOfflineProgress(offHuge, 7 * 86_400_000, NOW + 7 * 86_400_000);
-  const capStock = 18 + offHuge.sector.depth * 2;
-  assert.ok((offHugeHub.hub!.market.stock[prodId] ?? 0) <= capStock);
-  assert.ok((offHugeHub.hub!.market.creditReserve ?? 0) <= (offHugeHub.hub!.market.maxCreditReserve ?? 999_999));
+  assert.equal(offHugeHub.hub!.market.stock[prodId], 2, 'offline catch-up cannot synthesize market stock');
+  assert.ok((offHugeHub.hub!.market.stock[consId] ?? 0) >= 0, 'offline consumption cannot go negative');
+  assert.equal(offHugeHub.hub!.market.creditReserve, 200, 'offline catch-up cannot artificially print reserves');
 
-  const stockPostOffline = offHugeHub.hub!.market.stock[prodId];
+  const stockPostOffline = offHugeHub.hub!.market.stock[consId];
   const resPostOffline = offHugeHub.hub!.market.creditReserve;
   advanceSimulation(offHuge, NOW + 7 * 86_400_000);
-  assert.equal(offHugeHub.hub!.market.stock[prodId], stockPostOffline, 'Same-timestamp tick after offline catch-up must not double-tick');
+  assert.equal(offHugeHub.hub!.market.stock[consId], stockPostOffline, 'Same-timestamp tick after offline catch-up must not double-tick');
   assert.equal(offHugeHub.hub!.market.creditReserve, resPostOffline);
 });
 

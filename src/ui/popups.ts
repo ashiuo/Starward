@@ -13,7 +13,9 @@ import { activeProbeCount, isCrewBusy, isNodeBusy, isPoiBusy } from '../scripts/
 import { getGoodDef, goodIconSvg, GOODS_LIST, type GoodId } from '../scripts/goods';
 import { INITIAL_PRICES } from '../scripts/initialPrices';
 import {
+  computeMapCapacityUnits,
   getAvailableQtyAtLocation,
+  getFleetCargoCapacity,
   getLocationInventoryView,
   listAllLocationInventories,
 } from '../scripts/logistics';
@@ -1874,6 +1876,11 @@ function renderFleetPopup(state: GameState, detailId?: string, now = Date.now(),
     const v = state.fleet.find((x) => x.id === fid);
     if (v) {
       const eligible = state.crew.filter((c) => c.rank !== 'Captain' && c.assignment.kind === 'ship' && !isCrewBusy(state, c.id));
+      const cargoCap = getFleetCargoCapacity(v);
+      const cargoUsed = computeMapCapacityUnits(v.cargo);
+      const cargoItems = Object.entries(v.cargo || {})
+        .filter(([, q]) => (q || 0) > 0)
+        .map(([gid, q]) => `${Math.floor(q || 0)}× ${getGoodDef(gid as GoodId).name}`);
       drawerHtml = `
         ${renderDetailCloseHeader('Escort Telemetry')}
         <h3>${escapeHtml(v.name)}</h3>
@@ -1881,6 +1888,10 @@ function renderFleetPopup(state: GameState, detailId?: string, now = Date.now(),
         <div class="stat-grid" style="grid-template-columns:1fr 1fr">
           <div class="stat-tile"><span>Earned Credits</span><b>${formatNum(v.totalCredits)}</b></div>
           <div class="stat-tile"><span>Earned Data</span><b>${formatNum(v.totalData)}</b></div>
+        </div>
+        <div class="stat-tile" style="margin-bottom:8px">
+          <span>Physical Cargo (${cargoUsed}/${cargoCap} u)</span>
+          <div class="dim" style="font-size:0.78rem">${cargoItems.length > 0 ? escapeHtml(cargoItems.join(', ')) : 'Empty hold (load via Logistics for physical trades)'}</div>
         </div>
         <div class="dim" style="font-size:0.8rem;margin-bottom:8px"><b>Last Report:</b> ${escapeHtml(v.lastReport)}</div>
         <div class="popup-kicker">Assign Ship Commander</div>
@@ -1903,12 +1914,14 @@ function renderFleetPopup(state: GameState, detailId?: string, now = Date.now(),
         .map((v: FleetVessel) => {
           const cmd = v.commanderId ? state.crew.find((c) => c.id === v.commanderId) : null;
           const rem = v.active ? Math.max(0, Math.ceil((v.cycleEnd - now) / 1000)) : 0;
+          const cargoUsed = computeMapCapacityUnits(v.cargo);
+          const cargoCap = getFleetCargoCapacity(v);
           return `
             <div class="entity-card" style="margin-top:10px">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
                 <div>
                   <b>${escapeHtml(v.name)}</b> <span class="dim">(${escapeHtml(v.classLabel)})</span>
-                  <div class="dim num" style="font-size:0.78rem">Hull ${v.hullHp}/${v.hullMax} · Cmd: ${cmd ? escapeHtml(cmd.name) : 'AI Autopilot'} · ${v.active ? `${rem}s cycle` : 'Docked (Repair Needed)'}</div>
+                  <div class="dim num" style="font-size:0.78rem">Hull ${v.hullHp}/${v.hullMax} · Hold ${cargoUsed}/${cargoCap}u · Cmd: ${cmd ? escapeHtml(cmd.name) : 'AI Autopilot'} · ${v.active ? `${rem}s cycle` : 'Docked (Repair Needed)'}</div>
                 </div>
                 ${arrowBtn(`fleet:${v.id}`, detailId)}
               </div>

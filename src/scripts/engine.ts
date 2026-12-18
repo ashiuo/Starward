@@ -270,10 +270,9 @@ function completeSectorMission(state: GameState, mission: ActiveMission, now: nu
     roleDataMult += (state.ship.scannerLevel - 1) * 0.22;
   }
 
-  const dataGain = Math.max(
-    4,
-    Math.round((5 + node.riskTier * 4 + state.sector.depth * 2) * roleDataMult * (isFirstChart ? 1.35 : 0.75)),
-  );
+  const dataGain = isFirstChart
+    ? Math.max(4, Math.round((5 + node.riskTier * 4 + state.sector.depth * 2) * roleDataMult * 1.35))
+    : 0;
 
   let dmGain = 0;
   if (isFirstChart && node.dmDeposit > 0) {
@@ -283,7 +282,7 @@ function completeSectorMission(state: GameState, mission: ActiveMission, now: nu
     state.lifetimeDarkMatter += dmGain;
   }
 
-  state.data += dataGain;
+  if (dataGain > 0) state.data += dataGain;
   node.revealed = true;
   node.charted = true;
   node.scansCount += 1;
@@ -319,7 +318,8 @@ function completeSectorMission(state: GameState, mission: ActiveMission, now: nu
   const anomalyText = node.anomaly && !node.anomaly.resolved ? ' · Anomaly detected!' : '';
   const revealText = newlyRevealed.length > 0 ? ` · Revealed ${newlyRevealed.map((n) => n.name).join(', ')}` : '';
 
-  const summary = `${mission.kind === 'crew' && crew ? crew.name : 'Recon Probe'} charted ${node.name} (+${dataGain} Data${dmText})${levelUpText}${anomalyText}`;
+  const dataLabel = dataGain > 0 ? `+${dataGain} Data` : 'already charted · +0 Data';
+  const summary = `${mission.kind === 'crew' && crew ? crew.name : 'Recon Probe'} ${isFirstChart ? 'charted' : 're-visited'} ${node.name} (${dataLabel}${dmText})${levelUpText}${anomalyText}`;
   addFeed(state, summary, now);
   if (isFirstChart) {
     addDiscovery(state, `Charted ${node.name}`, `${node.biome} · Multiplier x${node.rewardMult}${revealText}`, now);
@@ -329,7 +329,7 @@ function completeSectorMission(state: GameState, mission: ActiveMission, now: nu
     toast: summary,
     burstColor: node.color,
     sound: 'success',
-    floatText: `+${dataGain} Data${dmGain > 0 ? ` · +${dmGain} DM` : ''}`,
+    floatText: `${dataGain > 0 ? `+${dataGain} Data` : 'No New Data'}${dmGain > 0 ? ` · +${dmGain} DM` : ''}`,
   };
 }
 
@@ -351,7 +351,8 @@ function completeSystemMission(state: GameState, mission: ActiveMission, now: nu
     roleDataMult += (state.ship.scannerLevel - 1) * 0.2;
   }
 
-  const dataGain = Math.max(2, Math.round(poi.dataBonus * stationMult * roleDataMult));
+  const isFirstSurvey = mission.kind === 'probe' ? !poi.probeSurveyed : poi.lastHarvestedAt === 0;
+  const dataGain = isFirstSurvey ? Math.max(2, Math.round(poi.dataBonus * stationMult * roleDataMult)) : 0;
   let dmGain = 0;
   if (poi.dmBonus > 0 && (!poi.persistent || poi.lastHarvestedAt === 0)) {
     dmGain = poi.dmBonus;
@@ -359,7 +360,7 @@ function completeSystemMission(state: GameState, mission: ActiveMission, now: nu
     state.lifetimeDarkMatter += dmGain;
   }
 
-  state.data += dataGain;
+  if (dataGain > 0) state.data += dataGain;
   poi.lastHarvestedAt = now;
   revealPoiDepositsOnSurvey(poi, mission.kind === 'probe' ? 'probe' : 'surface');
   if (mission.kind === 'probe') {
@@ -411,7 +412,8 @@ function completeSystemMission(state: GameState, mission: ActiveMission, now: nu
     grantCrewXp(crew, 10 + state.sector.depth * 2);
   }
 
-  const summary = `${mission.kind === 'crew' && crew ? crew.name : 'Probe'} surveyed ${poi.name} (+${dataGain} Data${cargoMsg}${dmGain > 0 ? `, +${dmGain} DM` : ''})`;
+  const dataLabel = dataGain > 0 ? `+${dataGain} Data` : 'already surveyed · +0 Data';
+  const summary = `${mission.kind === 'crew' && crew ? crew.name : 'Probe'} surveyed ${poi.name} (${dataLabel}${cargoMsg}${dmGain > 0 ? `, +${dmGain} DM` : ''})`;
   addFeed(state, summary, now);
 
   if (!poi.persistent && poi.kind === 'encounter') {
@@ -428,16 +430,18 @@ function completeSystemMission(state: GameState, mission: ActiveMission, now: nu
     toast: summary,
     burstColor: poi.color,
     sound: 'success',
-    floatText: `+${dataGain} Data${cargoMsg}`,
+    floatText: `${dataGain > 0 ? `+${dataGain} Data` : 'No New Data'}${cargoMsg}`,
   };
 }
 
 function resolveFleetCycle(state: GameState, vessel: FleetVessel, now: number): EngineActionOutcome | null {
   const rng = mulberry32(hashSeed(`fleet-${vessel.id}-${vessel.toNodeId}-${now}`));
   const cmd = vessel.commanderId ? state.crew.find((c) => c.id === vessel.commanderId) : undefined;
-  const cmdBonus = cmd ? 1 + cmd.level * 0.14 + (cmd.rank === 'Officer' ? 0.2 : 0.1) : 1;
-  const traits = aggregateCrewTraitEffects(cmd ? [cmd] : []);
-  const depthScale = 1 + (state.sector.depth - 1) * 0.28;
+  const cmdScope = cmd ? [cmd] : [];
+  const traits = aggregateCrewTraitEffects(cmdScope);
+
+  if (!vessel.cargo) vessel.cargo = {};
+  if (!vessel.cargoReserved) vessel.cargoReserved = {};
 
   const revealedNodes = state.sector.nodes.filter((n) => n.revealed);
   const targetCandidates = revealedNodes.filter((n) => n.id !== vessel.toNodeId);
@@ -451,42 +455,128 @@ function resolveFleetCycle(state: GameState, vessel: FleetVessel, now: number): 
   vessel.cycleEnd = now + INITIAL_PRICES.fleet.orderCycleSec * 1000;
 
   if (vessel.order === 'trade') {
-    const rawCr = Math.round((48 + rng() * 34) * cmdBonus * traits.tradeMult * depthScale);
-    let cr = 0;
-    // Ground autonomous trade profit against entered markets' credit reserves in sector
-    const candidateMarkets = state.sector.nodes
-      .flatMap((n) => n.system?.pois || [])
-      .map((p) => p.station?.market || p.hub?.market)
-      .filter((m): m is NonNullable<typeof m> => Boolean(m && (m.creditReserve ?? 0) > 0));
-    if (candidateMarkets.length > 0) {
-      const m = candidateMarkets[Math.floor(rng() * candidateMarkets.length)];
-      const pay = Math.min(rawCr, Math.floor(m.creditReserve ?? 0));
-      m.creditReserve = Math.max(0, Math.round((m.creditReserve ?? 0) - pay));
-      cr = pay;
+    // Physical cargo only: sell unreserved goods aboard vessel.cargo to an accessible, liquid sector market.
+    const cargoEntries = Object.entries(vessel.cargo)
+      .filter(([id, qty]) => isValidPhysicalGoodId(id) && Math.floor((qty || 0) - (vessel.cargoReserved?.[id as GoodId] || 0)) >= 1)
+      .map(([id, qty]) => ({
+        goodId: id as GoodId,
+        available: Math.floor((qty || 0) - (vessel.cargoReserved?.[id as GoodId] || 0)),
+      }));
+
+    if (cargoEntries.length === 0) {
+      vessel.lastReport = `Trade run to ${nextNode.name}: hold empty — load cargo via Logistics (0 CR).`;
+      addFeed(state, `${vessel.name} [Trade]: ${vessel.lastReport}`, now);
+      return { toast: `${vessel.name}: no cargo aboard to sell (0 CR)`, sound: 'click' };
     }
-    state.credits += cr;
-    state.lifetimeCredits += cr;
-    vessel.totalCredits += cr;
-    shiftReputation(state, 'league', 1);
-    vessel.lastReport = `Traded corridor to ${nextNode.name}: +${cr} CR (+1 League Rep)`;
-    if (cmd) grantCrewXp(cmd, 8);
+
+    const orderedNodes = [
+      nextNode,
+      ...revealedNodes.filter((n) => n.id !== nextNode.id),
+    ];
+    const fleetTradePool = cmd ? cmd.level * 2 : 0;
+
+    let sawBrokeBuyer = false;
+    let sawFullBuyer = false;
+    let sawEmbargo = false;
+
+    for (const nodeCandidate of orderedNodes) {
+      const pois = nodeCandidate.system?.pois || [];
+      for (const poi of pois) {
+        const market = poi.station?.market || poi.hub?.market;
+        if (!market) continue;
+        if (poi.hub && !poi.commercialFacilityDiscovered) continue;
+        const faction = getPoiFaction(poi);
+        if ((state.reputation[faction] || 0) <= -40) {
+          sawEmbargo = true;
+          continue;
+        }
+        const reserve = Math.floor(market.creditReserve ?? 0);
+        if (reserve <= 0) {
+          sawBrokeBuyer = true;
+          continue;
+        }
+        const cap = market.maxStockUnits ?? (18 + state.sector.depth * 2);
+
+        // Prefer goods the market consumes for realistic demand routing
+        const rankedGoods = [...cargoEntries].sort((a, b) => {
+          const aNeed = market.consumes.includes(a.goodId) ? 1 : 0;
+          const bNeed = market.consumes.includes(b.goodId) ? 1 : 0;
+          return bNeed - aNeed;
+        });
+
+        for (const entry of rankedGoods) {
+          const curStock = market.stock[entry.goodId] ?? 0;
+          const freeRoom = Math.floor(cap - curStock);
+          if (freeRoom < 1) {
+            sawFullBuyer = true;
+            continue;
+          }
+          let tryQty = Math.min(entry.available, freeRoom);
+          while (tryQty >= 1) {
+            const order = quoteTrade(entry.goodId, poi, 'sell', state, fleetTradePool, tryQty, cmdScope);
+            if (order.total > 0 && order.total <= reserve) {
+              const remainingHold = Math.max(0, Math.floor((vessel.cargo[entry.goodId] || 0) - tryQty));
+              if (remainingHold > 0) vessel.cargo[entry.goodId] = remainingHold;
+              else delete vessel.cargo[entry.goodId];
+              market.stock[entry.goodId] = Number((curStock + tryQty).toFixed(2));
+              market.creditReserve = Math.max(0, Math.round(reserve - order.total));
+              state.credits += order.total;
+              state.lifetimeCredits += order.total;
+              vessel.totalCredits += order.total;
+              shiftReputation(state, faction, 1);
+              const def = getGoodDef(entry.goodId);
+              vessel.lastReport = `Sold ${tryQty}x ${def.name} from hold to ${poi.name} market: +${order.total} CR paid from station reserve.`;
+              if (cmd) grantCrewXp(cmd, 8);
+              addFeed(state, `${vessel.name} [Trade]: ${vessel.lastReport}`, now);
+              return { toast: `${vessel.name}: sold ${tryQty}x ${def.name} (+${formatNum(order.total)} CR)`, sound: 'click' };
+            }
+            if (order.total > reserve) sawBrokeBuyer = true;
+            tryQty -= 1;
+          }
+        }
+      }
+    }
+
+    const reason = sawBrokeBuyer
+      ? 'buyers lack credit reserve liquidity'
+      : sawFullBuyer
+        ? 'destination markets are at stock capacity'
+        : sawEmbargo
+          ? 'faction embargo blocks market access'
+          : 'no eligible buyer market found';
+    vessel.lastReport = `Trade run to ${nextNode.name}: no sale executed (${reason}, 0 CR).`;
     addFeed(state, `${vessel.name} [Trade]: ${vessel.lastReport}`, now);
-    return { toast: `${vessel.name}: +${formatNum(cr)} CR trade profit`, sound: 'click' };
+    return { toast: `${vessel.name}: no sale (${reason})`, sound: 'click' };
   }
 
   if (vessel.order === 'bounty') {
-    const rawCr = Math.round((62 + rng() * 44) * cmdBonus * traits.bountyMult * depthScale);
-    let cr = 0;
-    const candidateMarkets = state.sector.nodes
-      .flatMap((n) => n.system?.pois || [])
-      .map((p) => p.station?.market)
-      .filter((m): m is NonNullable<typeof m> => Boolean(m && (m.creditReserve ?? 0) > 0));
-    if (candidateMarkets.length > 0) {
-      const m = candidateMarkets[0];
-      const pay = Math.min(rawCr, Math.floor(m.creditReserve ?? 0));
-      m.creditReserve = Math.max(0, Math.round((m.creditReserve ?? 0) - pay));
-      cr = pay;
+    // Only settle explicitly active funded bounty contracts backed by a real station reserve.
+    const contractIdx = state.contracts.findIndex(
+      (c) => c.kind === 'bounty_hunt' && c.status === 'active' && c.creditReward > 0,
+    );
+    if (contractIdx < 0) {
+      vessel.lastReport = `Patrol near ${nextNode.name}: no funded bounty contract active (0 CR).`;
+      addFeed(state, `${vessel.name} [Bounty]: ${vessel.lastReport}`, now);
+      return { toast: `${vessel.name}: no funded bounty contract active (0 CR)`, sound: 'click' };
     }
+
+    const contract = state.contracts[contractIdx];
+    const buyerMarket = state.sector.nodes
+      .flatMap((n) => n.system?.pois || [])
+      .map((p) => ({ poi: p, market: p.station?.market }))
+      .find((entry) => Boolean(entry.market && Math.floor(entry.market.creditReserve ?? 0) > 0));
+
+    if (!buyerMarket?.market) {
+      vessel.lastReport = `Bounty ${contract.title}: issuing station lacks reserve liquidity (0 CR).`;
+      addFeed(state, `${vessel.name} [Bounty]: ${vessel.lastReport}`, now);
+      return { toast: `${vessel.name}: issuing station lacks liquidity (0 CR)`, sound: 'warn' };
+    }
+
+    const reserve = Math.floor(buyerMarket.market.creditReserve ?? 0);
+    const cr = Math.min(contract.creditReward, reserve);
+    buyerMarket.market.creditReserve = Math.max(0, reserve - cr);
+    state.contracts.splice(contractIdx, 1);
+
     state.credits += cr;
     state.lifetimeCredits += cr;
     vessel.totalCredits += cr;
@@ -496,46 +586,30 @@ function resolveFleetCycle(state: GameState, vessel: FleetVessel, now: number): 
     vessel.hullHp = Math.max(15, vessel.hullHp - wear);
     if (vessel.hullHp <= 20) {
       vessel.active = false;
-      vessel.lastReport = `Disabled raider (+${cr} CR) — docked at low hull (${vessel.hullHp} HP)!`;
+      vessel.lastReport = `Completed ${contract.title} (+${cr} CR from ${buyerMarket.poi.name}) — docked at low hull (${vessel.hullHp} HP)!`;
     } else {
-      vessel.lastReport = `Bounty hit near ${nextNode.name}: +${cr} CR`;
+      vessel.lastReport = `Completed ${contract.title} near ${nextNode.name}: +${cr} CR paid by ${buyerMarket.poi.name}.`;
     }
     if (cmd) grantCrewXp(cmd, 12);
     addFeed(state, `${vessel.name} [Bounty]: ${vessel.lastReport}`, now);
-    return { toast: `${vessel.name} claimed +${formatNum(cr)} CR bounty`, sound: 'success' };
+    return { toast: `${vessel.name} settled bounty (+${formatNum(cr)} CR)`, sound: 'success' };
   }
 
-  // 'explore' order
-  const dataGain = Math.round((7 + rng() * 6) * cmdBonus * traits.dataMult * (1 + (state.sector.depth - 1) * 0.2));
-  const rawCr = Math.round((24 + rng() * 18) * depthScale);
-  let cr = 0;
-  const exploreMarkets = state.sector.nodes
-    .flatMap((n) => n.system?.pois || [])
-    .map((p) => p.station?.market)
-    .filter((m): m is NonNullable<typeof m> => Boolean(m && (m.creditReserve ?? 0) > 0));
-  if (exploreMarkets.length > 0) {
-    const m = exploreMarkets[0];
-    const pay = Math.min(rawCr, Math.floor(m.creditReserve ?? 0));
-    m.creditReserve = Math.max(0, Math.round((m.creditReserve ?? 0) - pay));
-    cr = pay;
-  }
-  state.data += dataGain;
-  state.credits += cr;
-  state.lifetimeCredits += cr;
-  vessel.totalData += dataGain;
-  vessel.totalCredits += cr;
-  shiftReputation(state, 'guild', 2);
-
+  // 'explore' order: non-repeatable discovery recon only. NEVER prints passive Research Data or Credits.
   const hidden = state.sector.nodes.find((n) => !n.revealed);
-  let revealMsg = '';
-  if (hidden && rng() < 0.48) {
+  if (hidden) {
     hidden.revealed = true;
-    revealMsg = ` · Revealed ${hidden.name}!`;
+    shiftReputation(state, 'guild', 1);
+    if (cmd) grantCrewXp(cmd, 10);
+    vessel.lastReport = `Recon @ ${nextNode.name}: detected uncharted system ${hidden.name} (0 Data, 0 CR).`;
+    addDiscovery(state, `Detected ${hidden.name}`, `${vessel.name} scouted an uncharted system signature (no passive Data/CR).`, now);
+    addFeed(state, `${vessel.name} [Recon]: ${vessel.lastReport}`, now);
+    return { toast: `${vessel.name} detected ${hidden.name}!`, sound: 'scan' };
   }
-  vessel.lastReport = `Recon @ ${nextNode.name}: +${dataGain} Data, +${cr} CR${revealMsg}`;
-  if (cmd) grantCrewXp(cmd, 10);
+
+  vessel.lastReport = `Recon @ ${nextNode.name}: all sector systems already detected (0 Data, 0 CR).`;
   addFeed(state, `${vessel.name} [Recon]: ${vessel.lastReport}`, now);
-  return { toast: `${vessel.name} relayed +${dataGain} Data${revealMsg}`, sound: 'scan' };
+  return { toast: `${vessel.name}: no new systems to detect (0 Data)`, sound: 'click' };
 }
 
 function discoverNeighborMarkersInRange(state: GameState, originNode: SectorNode, rangeMult = 1.35): number {

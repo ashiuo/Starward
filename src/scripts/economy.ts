@@ -1,8 +1,9 @@
 import { getGoodDef, GOODS_LIST, type GoodId } from './goods';
 import { INITIAL_PRICES } from './initialPrices';
 import { isHeliosAnchorStation } from './state';
-import { aggregateShipTraitEffects } from './traits';
+import { aggregateCrewTraitEffects, aggregateShipTraitEffects } from './traits';
 import type {
+  CrewMember,
   FactionId,
   GameState,
   HubArchetype,
@@ -168,63 +169,17 @@ export function tickSectorMarkets(state: GameState, elapsedSec: number, now = Da
       const market = poi.hub?.market || poi.station?.market;
       if (!market) continue;
 
-      const cap = market.maxStockUnits ?? (18 + state.sector.depth * 2);
       const locationPowered = poi.locationPower ? poi.locationPower.operational : true;
 
-      let starvedInputs = 0;
-      let consumedUnits = 0;
-      for (const req of market.consumes) {
-        const cur = market.stock[req] ?? 0;
-        if (cur < 1) {
-          starvedInputs++;
-        } else if (locationPowered) {
-          const delta = Math.min(cur, 0.18 * cycleProgress);
-          market.stock[req] = Math.max(0, Number((cur - delta).toFixed(2)));
-          consumedUnits += delta;
-        }
-      }
-
-      // Grounded production: 0 synthetic output if all required inputs are starved or location is unpowered
-      const hasExtractionFacility = Boolean(
-        poi.facilities?.some(
-          (f) =>
-            f.enabled &&
-            (f.facilityType === 'mine' || f.facilityType === 'water_extractor' || f.facilityType === 'atmospheric_harvester'),
-        ),
-      );
-      const inputHealth =
-        market.consumes.length > 0
-          ? Math.max(0, 1 - starvedInputs / market.consumes.length)
-          : 1;
-      const healthRatio = !locationPowered
-        ? 0
-        : inputHealth > 0
-          ? inputHealth
-          : hasExtractionFacility
-            ? 0.2
-            : 0;
-
-      let producedUnits = 0;
-      if (healthRatio > 0) {
-        for (const prod of market.produces) {
-          const cur = market.stock[prod] ?? 0;
-          if (cur < cap) {
-            const boost = poi.station?.claimed ? 1.25 : 1;
-            const next = Math.min(cap, Number((cur + 0.36 * healthRatio * boost * cycleProgress).toFixed(2)));
-            producedUnits += Math.max(0, next - cur);
-            market.stock[prod] = next;
+      // Grounded NPC consumption only: remove real stock when powered; never synthesize stock or print reserves.
+      if (locationPowered) {
+        for (const req of market.consumes) {
+          const cur = market.stock[req] ?? 0;
+          if (cur > 0) {
+            const delta = Math.min(cur, 0.18 * cycleProgress);
+            market.stock[req] = Math.max(0, Number((cur - delta).toFixed(2)));
           }
         }
-      }
-
-      // Liquidity recovers only via genuine commercial turnover (consumption + production), capped strictly at maxCreditReserve
-      const defaultMax = poi.station ? (1200 + state.sector.depth * 600) * 3 : (900 + state.sector.depth * 450) * 3;
-      const maxRes = market.maxCreditReserve ?? defaultMax;
-      const curRes = market.creditReserve ?? Math.round(maxRes / 3);
-      if (curRes < maxRes && locationPowered && (consumedUnits > 0 || producedUnits > 0)) {
-        const turnoverFactor = Math.min(1, (consumedUnits + producedUnits) * 0.5);
-        const regen = Math.max(0, (maxRes - curRes) * 0.08 * Math.max(healthRatio, turnoverFactor) * cycleProgress);
-        market.creditReserve = Math.min(maxRes, Math.round(curRes + regen));
       }
 
       market.lastTickAt = now;
@@ -247,6 +202,7 @@ export function getDynamicMarketPrice(
   side: 'buy' | 'sell',
   state: GameState,
   tradePool: number,
+  crewScope?: CrewMember[],
 ): {
   price: number;
   stock: number;
@@ -257,7 +213,7 @@ export function getDynamicMarketPrice(
   const stock = Math.floor(market.stock[goodId] ?? 5);
   const isProd = market.produces.includes(goodId);
   const isCons = market.consumes.includes(goodId);
-  const traits = aggregateShipTraitEffects(state.crew);
+  const traits = crewScope ? aggregateCrewTraitEffects(crewScope) : aggregateShipTraitEffects(state.crew);
 
   const depthScale =
     def.category === 'mineral' ? 1 + (state.sector.depth - 1) * 0.14 : 1 + (state.sector.depth - 1) * 0.08;
@@ -388,11 +344,12 @@ export function getUnitPriceAtStock(
   state: GameState,
   tradePool: number,
   level: number,
+  crewScope?: CrewMember[],
 ): number {
   if (side === 'buy') {
-    return getDynamicMarketPrice(goodId, marketAtStock(market, goodId, level), faction, 'buy', state, tradePool).price;
+    return getDynamicMarketPrice(goodId, marketAtStock(market, goodId, level), faction, 'buy', state, tradePool, crewScope).price;
   }
-  const sellQ = getDynamicMarketPrice(goodId, marketAtStock(market, goodId, level), faction, 'sell', state, tradePool);
+  const sellQ = getDynamicMarketPrice(goodId, marketAtStock(market, goodId, level), faction, 'sell', state, tradePool, crewScope);
   const buyBack = getDynamicMarketPrice(
     goodId,
     marketAtStock(market, goodId, level + 1),
@@ -400,6 +357,7 @@ export function getUnitPriceAtStock(
     'buy',
     state,
     tradePool,
+    crewScope,
   ).price;
   // The monopoly surge is a deliberate reward for cornering a market, so it raises the ceiling too.
   const surge = sellQ.monopolyCornered ? 1.32 : 1;
@@ -430,6 +388,7 @@ export function quoteTrade(
   state: GameState,
   tradePool: number,
   qty: number,
+  crewScope?: CrewMember[],
 ): TradeQuote {
   const market = poi.hub?.market || poi.station?.market;
   const feeRate = getTradeFeeRate(poi);
@@ -443,14 +402,14 @@ export function quoteTrade(
   let firstGross = 0;
   for (let i = 0; i < units; i++) {
     const level = side === 'buy' ? stockFloor - i : stockFloor + i;
-    const unit = getUnitPriceAtStock(goodId, market, faction, side, state, tradePool, level);
+    const unit = getUnitPriceAtStock(goodId, market, faction, side, state, tradePool, level, crewScope);
     if (i === 0) firstGross = unit;
     gross += unit;
   }
   if (units <= 0) {
     // Still show a first-unit price so the UI has something to display.
     const level = stockFloor;
-    firstGross = getUnitPriceAtStock(goodId, market, faction, side, state, tradePool, level);
+    firstGross = getUnitPriceAtStock(goodId, market, faction, side, state, tradePool, level, crewScope);
   }
 
   const total = side === 'buy' ? Math.ceil(gross * (1 + feeRate)) : Math.floor(gross * (1 - feeRate));
