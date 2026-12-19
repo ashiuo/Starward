@@ -2,6 +2,7 @@ import { escapeHtml } from './html';
 import { EXPLORATION_FOCUS } from './explorationFocus';
 import { formatStarwardDateShort } from '../scripts/calendar';
 import { getKnownNpcSurvey } from '../scripts/npcSurveys';
+import { renderPlanetaryScience } from './planetaryScience';
 import { ACTIVITY_RECIPES, getOutpostCapabilities } from '../scripts/activities';
 import { getShipSkillPools } from '../scripts/cards';
 import {
@@ -842,6 +843,7 @@ function renderSystemPoiPopup(
     <span>Faction survey record</span><b style="color:${FACTIONS_CATALOG[npcSurvey.faction].color}">${escapeHtml(FACTIONS_CATALOG[npcSurvey.faction].name)}</b>
     <div class="dim">${formatStarwardDateShort(npcSurvey.discoveredSimMs)} · Independent survey</div>
   </div>` : '';
+  const scienceHtml = renderPlanetaryScience(node, poi, state.sector.seed);
 
   const busy = isPoiBusy(state, nodeId, poiId);
   const freeProbes = Math.max(0, maxActiveProbes(state) - activeProbeCount(state));
@@ -1053,6 +1055,7 @@ function renderSystemPoiPopup(
         </div>
       </div>
       ${surveyCredit}
+      ${scienceHtml}
       ${tabBar}
       ${inner}
     `;
@@ -1399,6 +1402,7 @@ function renderSystemPoiPopup(
         </div>
       </div>
       ${surveyCredit}
+      ${scienceHtml}
       ${body}
     `,
   };

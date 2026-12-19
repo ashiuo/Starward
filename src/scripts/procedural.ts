@@ -483,7 +483,7 @@ export function generateStarSystem(
       persistent: true,
       name: `${nodeName} ${ROMAN[i]}`,
       subtitle: `Unconfirmed ${sub.name}`,
-      description: `Unconfirmed ${sub.name} at fixed coordinates in ${nodeName}. Approach and survey surface sites to reveal pre-existing installations.`,
+      description: `Unconfirmed ${sub.name} orbiting within ${nodeName}. Survey the surface to reveal local conditions and installations.`,
       orbitRadius: orbitR,
       angleDeg: angle,
       x,

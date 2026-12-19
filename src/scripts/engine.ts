@@ -1,6 +1,7 @@
 import { advanceFactionTraffic } from './factionTraffic';
 import { getOrbitalPoi } from './orbits';
 import { advanceNpcSurveys } from './npcSurveys';
+import { getPlanetaryProfile } from './planetaryScience';
 import {
   ACTIVITY_RECIPES,
   advanceActivities,
@@ -331,11 +332,12 @@ function completeSystemMission(state: GameState, mission: ActiveMission, now: nu
   if (mission.kind === 'probe') {
     poi.probeSurveyed = true;
     poi.probeSurveyCount = (poi.probeSurveyCount ?? 0) + 1;
+    const profile = getPlanetaryProfile(state.sector.seed, node, poi);
     ensureResearchReport(state, {
       kind: 'probe_recon',
       node,
       poi,
-      title: `Probe Recon: ${poi.name}`,
+      title: profile ? `${profile.feature.name}: ${poi.name}` : `Probe Recon: ${poi.name}`,
       subjectName: poi.name,
     });
   } else {
@@ -3087,11 +3089,12 @@ export function exploreCelestialBody(
   }
 
   if (firstTime) {
+    const profile = getPlanetaryProfile(state.sector.seed, node, poi);
     ensureResearchReport(state, {
       kind: 'surface_survey',
       node,
       poi,
-      title: `Surface Survey: ${poi.name}`,
+      title: profile ? `${profile.classification} Survey: ${poi.name}` : `Surface Survey: ${poi.name}`,
       subjectName: poi.name,
     });
   }
