@@ -1,32 +1,42 @@
-# Starward
+# STARWARD
 
-Space-sim and ship building in a semi-persistent universe. A browser game written in TypeScript and built with Vite. Saves are stored locally in your browser (IndexedDB).
+An exploration and storytelling space simulation. Begin as a young pilot raised around Anchor's spaceport by Elenar, a mechanic who helped you build your own ship. Explore a living universe that continues beyond the player's actions.
 
-## Run it
+## Design direction
+
+The current handoff lives in [DESIGN](DESIGN/README.md). Start with the story, world and art direction documents, then read the implementation handoff before making changes.
+
+The Anchor district is a standalone prototype. Its homes, walking and terminals are available in the preview. Integration with the main game and save system is still planned.
+
+## Run locally
 
 ```bash
 npm install
-npm run dev      # http://localhost:3000
+npm run dev
 ```
 
-## Scripts
+Open http://localhost:3012 for the game. Open http://localhost:3012/anchor/preview.html for the Anchor preview.
 
-| Command | What it does |
+## Commands
+
+| Command | Purpose |
 | --- | --- |
-| `npm run dev` | Start the dev server |
-| `npm run build` | Production build into `dist/` |
-| `npm run preview` | Preview the production build |
-| `npm run lint` | Type-check with `tsc --noEmit` |
-| `npm test` | Run the test suite (save system, crew scoping) |
+| `npm run generate:anchor` | Regenerate the district preview and art |
+| `npm run build` | Build the game into `dist/` |
+| `npm run preview` | Serve the production build |
+| `npm run lint` | Type-check the TypeScript source |
+| `npm test` | Run the test suite |
 
 ## Project layout
 
-- `src/scripts/` — game logic: engine, economy, procedural generation, saves
-- `src/ui/` — rendering: shell, HUD, star map, popups, styles
-- `tests/` — Node test runner tests
-- `Docs/` — `latest_prompt.md`, `latest_answer.md`, and archived docs in `Docs/OLD/`
-- `android/` — Capacitor 8 native Android project (`com.ashiuo.starward`)
-- `archive/` — older single-file builds and AI Studio notes (not shipped)
+- `src/scripts/` - simulation, game state, generation and saves
+- `src/ui/` - map, HUD, panels and interface
+- `DESIGN/` - current story, world, art and implementation handoff
+- `public/anchor/` - standalone district preview and assets
+- `tools/` - Anchor preview generators
+- `tests/` - automated tests
+- `android/` - Capacitor Android project
+- `archive/` - older single-file builds, excluded from the app
 
 ## Android APK Packaging (Capacitor)
 

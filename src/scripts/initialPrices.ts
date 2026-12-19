@@ -127,7 +127,7 @@ export const INITIAL_PRICES = {
     depositDataYield: 6,
   },
 
-  // Provisional Prototype Parameters (Documented in Docs/OLD/PROTOTYPE_ASSUMPTIONS.md)
+  // Provisional Prototype Parameters
   prototype: {
     startingSectorName: 'Vepster Basin',
     offlineCapHours: 24,
