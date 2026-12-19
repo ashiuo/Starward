@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port=3012 --host=0.0.0.0",
+    "generate:anchor": "node tools/generate-anchor.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist",

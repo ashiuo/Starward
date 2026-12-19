@@ -1,0 +1,225 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { makeAnchorArt } from './anchor-art.mjs';
+import { interiorScript } from './anchor-interiors.mjs';
+import { terminalScript } from './anchor-terminals.mjs';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const out = join(root, 'public', 'anchor');
+mkdirSync(out, { recursive: true });
+const W = 72, H = 50, TILE = 16, COLS = 37;
+const atlas = readFileSync(join(out, 'kenney-city.png'));
+const layers = Object.fromEntries(['Ground', 'Streets', 'Buildings', 'Details'].map(n => [n, Array(W * H).fill(0)]));
+const occupied = Array(W * H).fill(false);
+const put = (layer, x, y, tile) => {
+  if (x >= 0 && y >= 0 && x < W && y < H) layers[layer][y * W + x] = tile + 1;
+};
+const rect = (layer, x, y, w, h, tile) => {
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) put(layer, x + i, y + j, tile);
+};
+const reserve = (x, y, w, h) => {
+  for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) occupied[j * W + i] = true;
+};
+const clear = (x, y, w, h) => {
+  if (x < 0 || y < 0 || x + w > W || y + h > H) return false;
+  for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) if (occupied[j * W + i]) return false;
+  return true;
+};
+let seed = 42017;
+const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+
+// The packed Kenney sheet has 37 columns of 16-pixel tiles.
+for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+  const industrial = x >= 51;
+  put('Ground', x, y, industrial ? 890 + ((x + y) % 2) : 703 + ((x + y) % 3));
+}
+for (const x of [23, 47]) {
+  rect('Ground', x - 1, 0, 6, H, 703);
+  rect('Streets', x, 0, 4, H, 714);
+  for (let y = 0; y < H; y++) if (y % 2 === 0) put('Streets', x + 1, y, 713);
+  reserve(x - 1, 0, 6, H);
+}
+for (const y of [16, 33]) {
+  rect('Ground', 0, y - 1, W, 6, 703);
+  rect('Streets', 0, y, W, 4, 714);
+  for (let x = 0; x < W; x++) if (x % 2 === 0) put('Streets', x, y + 1, 712);
+  for (const x of [23, 47]) rect('Streets', x, y, 4, 4, 714);
+  reserve(0, y - 1, W, 6);
+}
+
+// Composite facades from the roof, wall and foundation strips in the sheet.
+const styles = {
+  brick: { roof: 0, wall: 0 },
+  concrete: { roof: 8, wall: 4 },
+  sand: { roof: 24, wall: 8 },
+  glass: { roof: 8, wall: 12 },
+};
+function building(x, y, w, h, style, shop = false) {
+  const { roof, wall } = styles[style];
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const edge = i === 0 ? 0 : i === w - 1 ? 3 : i % 2 ? 1 : 2;
+    const tile = j < 2 ? j * COLS + roof + edge :
+      j === h - 1 ? 12 * COLS + wall + edge :
+      (5 + (j % 3)) * COLS + wall + edge;
+    put('Buildings', x + i, y + j, tile);
+  }
+  put('Details', x + Math.floor(w / 2), y + h - 1, 580);
+  if (shop) for (let i = 1; i < w - 1; i++) put('Details', x + i, y + 2, i % 2 ? 209 : 210);
+  reserve(x - 1, y - 1, w + 2, h + 2);
+}
+const places = [
+  { id: 'PlayerHome', name: 'Home Alley', x: 3, y: 4, w: 8, h: 6, style: 'brick',
+    story: 'A cramped room above the lower streets. This is where your story begins.' },
+  { id: 'ElenarWorkshop', name: "Elenar's Workshop", x: 3, y: 22, w: 10, h: 7, style: 'concrete',
+    story: 'Elenar raised you here, teaching you to repair engines and build a ship of your own.' },
+  { id: 'Market', name: 'Street Market', x: 30, y: 4, w: 9, h: 6, style: 'sand', shop: true,
+    story: 'Vendors trade spare parts, meals and news from beyond Anchor.' },
+  { id: 'ScrapYard', name: 'Scrap Yard', x: 30, y: 23, w: 10, h: 7, style: 'brick',
+    story: 'Salvaged panels and forgotten machinery wait to be given a second life.' },
+  { id: 'Spaceport', name: 'Spaceport Terminal', x: 54, y: 4, w: 12, h: 7, style: 'glass',
+    story: 'You ran errands and helped repair visiting ships at this terminal.' },
+  { id: 'LaunchPad', name: 'Launch Pad', x: 55, y: 22, w: 12, h: 9, style: null,
+    story: 'Your homemade ship is ready. Elenar is waiting for you to say goodbye.' },
+  { id: 'PortApartment', name: 'Port Apartment', x: 15, y: 4, w: 6, h: 6, style: 'concrete',
+    story: 'A small apartment rented by port workers.' },
+  { id: 'MarketFlat', name: 'Market Flat', x: 31, y: 39, w: 8, h: 6, style: 'sand',
+    story: 'A family apartment above the busy market streets.' },
+];
+for (const p of places) {
+  if (p.style) building(p.x, p.y, p.w, p.h, p.style, p.shop);
+  else {
+    rect('Ground', p.x, p.y, p.w, p.h, 714);
+    for (let i = 0; i < p.w; i++) {
+      put('Details', p.x + i, p.y, 644 + i % 5);
+      put('Details', p.x + i, p.y + p.h - 1, 644 + i % 5);
+    }
+    put('Details', p.x + 5, p.y + 4, 715);
+    reserve(p.x - 1, p.y - 1, p.w + 2, p.h + 2);
+  }
+}
+// Salvage crates beside the yard, and street-level details.
+for (let i = 0; i < 7; i++) put('Details', 31 + i, 30, [569, 570, 573][i % 3]);
+for (const [left, right] of [[1, 21], [29, 45], [53, 70]]) {
+  for (const [top, bottom] of [[1, 14], [21, 31], [38, 48]]) {
+    for (let y = top + 1; y + 5 < bottom; y += 7) for (let x = left + 1; x + 5 < right; x += 7) {
+      if (!clear(x - 1, y - 1, 7, 7)) continue;
+      building(x, y, 5, 5, ['brick', 'concrete', 'sand'][Math.floor(random() * 3)]);
+    }
+  }
+}
+for (let i = 0; i < 260; i++) {
+  const x = Math.floor(random() * W), y = Math.floor(random() * H);
+  if (clear(x, y, 1, 1) && !layers.Buildings[y * W + x] && !layers.Streets[y * W + x]) {
+    const props = [401, 402, 403, 500, 501, 569, 570, 573, 643, 675, 676, 677];
+    put('Details', x, y, props[Math.floor(random() * props.length)]);
+  }
+}
+const objects = places.map((p, i) => ({
+  id: i + 1, name: p.id, type: 'story_location', x: p.x * TILE, y: p.y * TILE,
+  width: p.w * TILE, height: p.h * TILE, rotation: 0, visible: true,
+  properties: [{ name: 'label', type: 'string', value: p.name }, { name: 'story', type: 'string', value: p.story }],
+}));
+const map = {
+  type: 'map', version: '1.10', tiledversion: '1.10.2', orientation: 'orthogonal', renderorder: 'right-down',
+  width: W, height: H, tilewidth: TILE, tileheight: TILE, infinite: false, nextlayerid: 6, nextobjectid: objects.length + 1,
+  tilesets: [{ firstgid: 1, name: 'Kenney Modern City', tilewidth: TILE, tileheight: TILE,
+    tilecount: 1036, columns: COLS, image: 'kenney-city.png', imagewidth: 592, imageheight: 448 }],
+  layers: [
+    ...Object.entries(layers).map(([name, data], i) => ({
+      id: i + 1, name, type: 'tilelayer', width: W, height: H, x: 0, y: 0, opacity: 1, visible: true, data,
+    })),
+    { id: 5, name: 'Story locations', type: 'objectgroup', x: 0, y: 0, opacity: 1, visible: true, objects },
+  ],
+};
+writeFileSync(join(out, 'anchor-district.json'), JSON.stringify(map));
+
+// A self-contained preview opens locally without a server or a Tiled installation.
+const art = makeAnchorArt();
+mkdirSync(join(out, 'art'), { recursive: true });
+for (const [name, svg] of Object.entries(art)) writeFileSync(join(out, 'art', name + '.svg'), svg);
+const artData = Object.fromEntries(Object.entries(art).map(([name, svg]) =>
+  [name, 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64')]));
+const preview = `<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>STARWARD · Anchor district</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#091424;color:#e4efff;font:15px system-ui,sans-serif}
+[hidden]{display:none!important}
+header{padding:14px 20px;border-bottom:1px solid #29405b}h1{font-size:20px;margin:0}header p{color:#a9bfd7;margin:4px 0}
+main{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:14px;padding:14px}
+.map{overflow:auto;border:1px solid #29405b;background:#101b2a;max-height:82vh}
+canvas{display:block;width:100%;height:auto;image-rendering:pixelated;cursor:pointer}
+aside{padding:12px;background:#122239;border-radius:10px}button{display:block;width:100%;text-align:left;margin:5px 0;padding:9px;background:#1b304b;border:1px solid #35516e;color:#e4efff;border-radius:7px;cursor:pointer}
+button:hover,button:focus-visible{border-color:#64f4df}#story{color:#b8cce1;line-height:1.5}
+#scene img{width:100%;image-rendering:pixelated;background:#091424;border-radius:8px}
+#scene{margin:12px 0}#gallery img{width:100%;image-rendering:pixelated}
+#roomView{max-width:900px;margin:18px auto;padding:14px}
+#roomCanvas{width:100%;height:auto;image-rendering:pixelated;border:2px solid #35516e}
+#roomInfo{min-height:2em;color:#b8cce1}
+dialog{background:#122239;color:#e4efff;border:1px solid #35516e;border-radius:12px;width:min(460px,94vw);max-height:90vh}
+dialog::backdrop{background:#030b16b8}
+.terminalTabs{display:flex;gap:4px;flex-wrap:wrap}.terminalTabs button{width:auto;flex:1;text-align:center}
+.terminalTabs button[aria-pressed=true]{border-color:#64f4df;color:#64f4df}
+.terminalRow{padding:10px;border:1px solid #35516e;border-radius:8px;margin:8px 0}
+button:disabled{opacity:.45;cursor:default}
+@media(max-width:720px){main{grid-template-columns:1fr}}
+</style>
+<header><h1>Anchor · Lower Port District</h1><p>District concept preview · Select a numbered location.</p></header>
+<div id="districtView"><main><div class="map"><canvas id="map" width="1152" height="800"></canvas></div>
+<aside><b>Story locations</b><div id="buttons"></div><h3 id="title">Explore Anchor</h3><p id="story">Choose a location to read its story.</p>
+<div id="scene" hidden><img id="sceneImage" alt="Interior concept"></div>
+<button id="enterHome" hidden>Enter home</button>
+<details><summary>Ship gallery</summary><div id="gallery"></div></details></aside></main></div>
+<section id="roomView" hidden><h2 id="roomTitle">Home Alley</h2>
+<p>Move with WASD, arrow keys or tap the floor. Select objects to inspect them. Select the terminal or press E nearby to open it.</p>
+<canvas id="roomCanvas" width="240" height="160" tabindex="0" aria-label="Home interior"></canvas>
+<p id="roomInfo" aria-live="polite">Your old room above the lower streets.</p>
+<button id="leaveHome">Leave home</button>
+<dialog id="terminalDialog" aria-labelledby="terminalTitle">
+<h2 id="terminalTitle">Home terminal</h2>
+<nav class="terminalTabs" aria-label="Terminal sections">
+<button data-terminal-tab="Inventory">Inventory</button>
+<button data-terminal-tab="Research">Research</button>
+<button data-terminal-tab="Production">Production</button>
+<button data-terminal-tab="Notes">Notes</button>
+<button data-terminal-tab="Status">Status</button>
+</nav><div id="terminalBody"></div><button id="closeTerminal">Close terminal</button>
+</dialog></section>
+<script>
+const map=${JSON.stringify(map)};
+const art=${JSON.stringify(artData)};
+const interiors={PlayerHome:'home',PortApartment:'homePort',MarketFlat:'homeMarket',ElenarWorkshop:'workshop',Market:'market',ScrapYard:'workshop',Spaceport:'hangar',LaunchPad:'hangar'};
+for(const [key,label] of [['pilot','Elenar’s rebuilt skiff'],['courier','Courier concept'],['hauler','Hauler concept']]){
+ const p=document.createElement('p');p.textContent=label;
+ const img=document.createElement('img');img.src=art[key];img.alt=label;
+ document.getElementById('gallery').append(p,img);
+}
+const canvas=document.getElementById('map'), ctx=canvas.getContext('2d');
+const places=map.layers.find(l=>l.type==='objectgroup').objects;
+const img=new Image(); img.src='data:image/png;base64,${atlas.toString('base64')}';
+const skiff=new Image();skiff.src=art.pilot;skiff.onload=()=>draw(selectedId);
+let selectedId=0;
+function show(p){document.getElementById('title').textContent=p.properties[0].value;document.getElementById('story').textContent=p.properties[1].value;
+document.getElementById('sceneImage').src=art[interiors[p.name]];document.getElementById('scene').hidden=false;
+document.getElementById('enterHome').hidden=!interiors[p.name]?.startsWith('home');
+selectedHome=interiors[p.name];
+document.getElementById('roomTitle').textContent=p.properties[0].value;
+selectedId=p.id;draw(p.id);}
+function draw(selected=0){if(!img.complete||!img.naturalWidth)return;
+ctx.clearRect(0,0,1152,800);
+for(const l of map.layers.filter(l=>l.type==='tilelayer'))for(let i=0;i<l.data.length;i++){
+const n=l.data[i]-1;if(n<0)continue;
+ctx.drawImage(img,(n%37)*16,Math.floor(n/37)*16,16,16,(i%72)*16,Math.floor(i/72)*16,16,16);}
+if(skiff.complete&&skiff.naturalWidth)ctx.drawImage(skiff,55*16+14,22*16+20,164,93);
+for(const p of places){const x=p.x+p.width/2,y=p.y+8;
+ctx.beginPath();ctx.arc(x,y,9,0,Math.PI*2);ctx.fillStyle=p.id===selected?'#ffca75':'#0c3347';ctx.fill();
+ctx.strokeStyle='#64f4df';ctx.lineWidth=1.5;ctx.stroke();ctx.fillStyle='#fff';ctx.font='bold 11px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(p.id,x,y);}}
+img.onload=()=>draw();
+for(const p of places){const b=document.createElement('button');b.textContent=p.id+'. '+p.properties[0].value;b.onclick=()=>show(p);document.getElementById('buttons').appendChild(b);}
+canvas.onclick=e=>{const r=canvas.getBoundingClientRect(),x=(e.clientX-r.left)*1152/r.width,y=(e.clientY-r.top)*800/r.height;
+const p=places.find(p=>x>=p.x&&x<=p.x+p.width&&y>=p.y&&y<=p.y+p.height);if(p)show(p);};
+${interiorScript}
+${terminalScript}
+</script></html>`;
+writeFileSync(join(out, 'preview.html'), preview);
+console.log('Generated Anchor district: public/anchor/preview.html and anchor-district.json');
