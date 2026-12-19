@@ -6,17 +6,23 @@ export function daylightAt(hour) {
   if(h<17)return 1;
   return (20-h)/3;
 }
+export function morningLight(hour) {
+  const h=((hour%24)+24)%24;
+  return Math.max(0,Math.min((h-5)/2.5,(11-h)/3.5,1));
+}
 
 export const daylightScript = `
 const daylightAt=${daylightAt.toString()};
+const morningLight=${morningLight.toString()};
 const lightCanvas=document.getElementById('lightCanvas');
 const lightCtx=lightCanvas.getContext('2d');
 const hourSlider=document.getElementById('hourSlider');
 const clockLabel=document.getElementById('clockLabel');
 const cycleButton=document.getElementById('cycleButton');
-let solarHour=9,cycling=true,lastLight=performance.now();
+let solarHour=7.5,cycling=true,lastLight=performance.now();
 function lightScene() {
- const darkness=1-daylightAt(solarHour);
+ const morning=morningLight(solarHour);
+ const darkness=(1-daylightAt(solarHour))*(1-morning*0.8);
  lightCtx.clearRect(0,0,1152,800);
  if(darkness>0){
   lightCtx.fillStyle='rgba(8,16,38,'+(darkness*0.72)+')';
@@ -51,6 +57,22 @@ function lightScene() {
     lightCtx.fillText(sign.toUpperCase(),p.x+p.width/2,signY+3,p.width-8);
    }
   }
+ }
+ if(morning>0){
+  // Low sunlight from the upper left casts longer shadows across the streets.
+  const length=22*morning;
+  lightCtx.fillStyle='rgba(24,38,53,'+(0.22*morning)+')';
+  for(const p of places){
+   const floors=p.properties.find(v=>v.name==='floors')?.value||0;
+   if(!floors)continue;
+   const dx=length*floors/3,dy=dx*0.6,x=p.x,y=p.y+p.height;
+   lightCtx.beginPath();lightCtx.moveTo(x,y-2);lightCtx.lineTo(x+p.width,y-2);
+   lightCtx.lineTo(x+p.width+dx,y+dy);lightCtx.lineTo(x+dx,y+dy);lightCtx.closePath();lightCtx.fill();
+  }
+  const sun=lightCtx.createRadialGradient(0,0,20,0,0,1050);
+  sun.addColorStop(0,'rgba(255,207,139,'+(0.20*morning)+')');
+  sun.addColorStop(1,'rgba(255,207,139,0)');
+  lightCtx.fillStyle=sun;lightCtx.fillRect(0,0,1152,800);
  }
  const hours=Math.floor(solarHour),minutes=Math.floor((solarHour-hours)*60);
  const phase=solarHour<5||solarHour>=20?'Night':solarHour<8?'Dawn':solarHour<17?'Day':'Dusk';

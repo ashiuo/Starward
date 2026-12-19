@@ -7,6 +7,7 @@ import { terminalScript } from './anchor-terminals.mjs';
 import { generateDistrict, tileMeters, facadeLayout } from './anchor-world.mjs';
 import { daylightScript } from './anchor-daylight.mjs';
 import { drawStreetDetails, drawFacadeDetails } from './anchor-streets.mjs';
+import { trafficScript } from './anchor-traffic.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'public', 'anchor');
@@ -177,7 +178,7 @@ const preview = `<!doctype html><html lang="en"><meta charset="utf-8">
 header{padding:14px 20px;border-bottom:1px solid #29405b}h1{font-size:20px;margin:0}header p{color:#a9bfd7;margin:4px 0}
 main{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:14px;padding:14px}
 .map{overflow:auto;border:1px solid #29405b;background:#101b2a;max-height:82vh}
-.mapSurface{position:relative}.mapSurface #lightCanvas{position:absolute;inset:0;pointer-events:none;cursor:default}
+.mapSurface{position:relative}.mapSurface #lightCanvas,.mapSurface #trafficCanvas{position:absolute;inset:0;pointer-events:none;cursor:default}
 .cycleControls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 14px;background:#122239}
 .cycleControls button{width:auto}.cycleControls input{flex:1;min-width:100px}
 canvas{display:block;width:100%;height:auto;image-rendering:pixelated;cursor:pointer}
@@ -197,10 +198,12 @@ button:disabled{opacity:.45;cursor:default}
 @media(max-width:720px){main{grid-template-columns:1fr}}
 </style>
 <header><h1>Anchor - Lower Port District</h1><p>District preview | Seed ${requestedSeed} | Select a building or numbered landmark.</p></header>
-<div id="districtView"><div class="cycleControls"><strong id="clockLabel">09:00</strong>
-<input id="hourSlider" aria-label="Local hour" type="range" min="0" max="23.99" step="0.05" value="9">
-<button id="cycleButton">Pause cycle</button></div>
+<div id="districtView"><div class="cycleControls"><strong id="clockLabel">07:30</strong>
+<input id="hourSlider" aria-label="Local hour" type="range" min="0" max="23.99" step="0.05" value="7.5">
+<button id="cycleButton">Pause cycle</button>
+<label><input id="trafficToggle" type="checkbox"> Moving vehicles</label></div>
 <main><div class="map"><div class="mapSurface"><canvas id="map" width="1152" height="800"></canvas>
+<canvas id="trafficCanvas" width="1152" height="800" aria-hidden="true"></canvas>
 <canvas id="lightCanvas" width="1152" height="800" aria-hidden="true"></canvas></div></div>
 <aside><b>Story locations</b><div id="buttons"></div><h3 id="title">Explore Anchor</h3><p id="story">Choose a location to read its story.</p>
 <div id="scene" hidden><img id="sceneImage" alt="Interior concept"></div>
@@ -270,6 +273,7 @@ const p=places.find(p=>x>=p.x&&x<=p.x+p.width&&y>=p.y&&y<=p.y+p.height);if(p)sho
 ${interiorScript}
 ${terminalScript}
 ${daylightScript}
+${trafficScript}
 </script></html>`;
 writeFileSync(join(out, 'preview.html'), preview);
 console.log('Generated Anchor district: public/anchor/preview.html and anchor-district.json');

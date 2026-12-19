@@ -31,6 +31,12 @@ Treat these as starting swatches. Review them together at actual phone size. Lim
 - Use native plants in clusters, with gradual transitions from cultivated gardens to wild growth.
 - Keep labels legible against the scene. Favor consistent pixel scale and nearest-neighbor rendering for pixel art.
 
+## Anchor revision
+
+Use restrained blue-grey ceramic cladding, recessed glazing, rooftop service equipment and thin teal light strips. Keep the settlement practical and worn while making its architecture recognizably futuristic.
+
+Morning light comes from a low sun in the upper left, with a warm gradient and longer building shadows. The preview opens at 07:30 to show this lighting. Small hover vehicles follow street lanes. Their motion can be disabled.
+
 ## Avoid
 
 Avoid rainbow lighting, uniform random clutter, repeated identical rooms and excessive glow. Do not bury interactive objects in decoration.

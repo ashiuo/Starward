@@ -6,7 +6,7 @@
 header{padding:14px 20px;border-bottom:1px solid #29405b}h1{font-size:20px;margin:0}header p{color:#a9bfd7;margin:4px 0}
 main{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:14px;padding:14px}
 .map{overflow:auto;border:1px solid #29405b;background:#101b2a;max-height:82vh}
-.mapSurface{position:relative}.mapSurface #lightCanvas{position:absolute;inset:0;pointer-events:none;cursor:default}
+.mapSurface{position:relative}.mapSurface #lightCanvas,.mapSurface #trafficCanvas{position:absolute;inset:0;pointer-events:none;cursor:default}
 .cycleControls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 14px;background:#122239}
 .cycleControls button{width:auto}.cycleControls input{flex:1;min-width:100px}
 canvas{display:block;width:100%;height:auto;image-rendering:pixelated;cursor:pointer}
@@ -26,10 +26,12 @@ button:disabled{opacity:.45;cursor:default}
 @media(max-width:720px){main{grid-template-columns:1fr}}
 </style>
 <header><h1>Anchor - Lower Port District</h1><p>District preview | Seed 42017 | Select a building or numbered landmark.</p></header>
-<div id="districtView"><div class="cycleControls"><strong id="clockLabel">09:00</strong>
-<input id="hourSlider" aria-label="Local hour" type="range" min="0" max="23.99" step="0.05" value="9">
-<button id="cycleButton">Pause cycle</button></div>
+<div id="districtView"><div class="cycleControls"><strong id="clockLabel">07:30</strong>
+<input id="hourSlider" aria-label="Local hour" type="range" min="0" max="23.99" step="0.05" value="7.5">
+<button id="cycleButton">Pause cycle</button>
+<label><input id="trafficToggle" type="checkbox"> Moving vehicles</label></div>
 <main><div class="map"><div class="mapSurface"><canvas id="map" width="1152" height="800"></canvas>
+<canvas id="trafficCanvas" width="1152" height="800" aria-hidden="true"></canvas>
 <canvas id="lightCanvas" width="1152" height="800" aria-hidden="true"></canvas></div></div>
 <aside><b>Story locations</b><div id="buttons"></div><h3 id="title">Explore Anchor</h3><p id="story">Choose a location to read its story.</p>
 <div id="scene" hidden><img id="sceneImage" alt="Interior concept"></div>
@@ -106,17 +108,43 @@ const drawFacadeDetails=function drawFacadeDetails(ctx,places,layout) {
   ctx.save();
   for(const p of places){
     if(!p.properties.some(v=>v.name==='floors'&&v.value>0))continue;
+    // Ceramic panels, recessed glazing and rooftop equipment cover the
+    // original masonry while retaining the district's building footprints.
+    ctx.fillStyle='#26353f';ctx.fillRect(p.x+1,p.y+2,p.width-2,p.height-3);
+    const tone=p.id%3===0?'#596b70':p.id%3===1?'#495c65':'#526268';
+    ctx.fillStyle=tone;ctx.fillRect(p.x+2,p.y+17,p.width-4,p.height-20);
+    ctx.fillStyle='#35454e';ctx.fillRect(p.x+2,p.y+2,p.width-4,14);
+    ctx.fillStyle='#718185';ctx.fillRect(p.x+3,p.y+3,p.width-6,2);
+    for(let x=p.x+6;x<p.x+p.width-10;x+=15){
+      ctx.fillStyle='#263b47';ctx.fillRect(x,p.y+7,11,7);
+      ctx.fillStyle='#4e707a';ctx.fillRect(x+1,p.y+8,9,5);
+      ctx.fillStyle='#78939a';ctx.fillRect(x+2,p.y+9,3,1);
+    }
+    // Raised service spine and a short roof aerial.
+    ctx.fillStyle='#879598';ctx.fillRect(p.x+5,p.y+4,12,2);
+    ctx.fillStyle='#263b47';ctx.fillRect(p.x+p.width-9,p.y+5,3,9);
+    ctx.fillStyle='#93a9ad';ctx.fillRect(p.x+p.width-8,p.y+3,1,7);
+    const floors=p.properties.find(v=>v.name==='floors').value;
+    const step=Math.max(8,Math.floor((p.height-22)/floors));
+    for(let floor=0;floor<=floors;floor++){
+      const y=p.y+17+floor*step;
+      if(y<p.y+p.height-2){
+        ctx.fillStyle='#33464f';ctx.fillRect(p.x+2,y,p.width-4,2);
+        ctx.fillStyle='#718084';ctx.fillRect(p.x+3,y,p.width-6,1);
+      }
+    }
     const {windows,sign,signY}=layout(p);
     for(const w of windows){
       ctx.fillStyle='#27383f';ctx.fillRect(w.x-1,w.y-1,7,6);
-      ctx.fillStyle='#607d85';ctx.fillRect(w.x,w.y,5,4);
-      ctx.fillStyle='#829b9b';ctx.fillRect(w.x,w.y,2,1);
+      ctx.fillStyle='#4e7986';ctx.fillRect(w.x,w.y,5,4);
+      ctx.fillStyle='#8cabb0';ctx.fillRect(w.x,w.y,4,1);
     }
     if(sign){
       ctx.fillStyle='#24343a';ctx.fillRect(p.x+2,signY-1,p.width-4,8);
       ctx.fillStyle='#d6aa62';ctx.font='bold 6px monospace';ctx.textAlign='center';ctx.textBaseline='middle';
       ctx.fillText(sign.toUpperCase(),p.x+p.width/2,signY+3,p.width-8);
     }
+    ctx.fillStyle='#65a6a5';ctx.fillRect(p.x+2,p.y+19,1,Math.max(2,p.height-23));
   }
   ctx.restore();
 };
@@ -215,6 +243,7 @@ enterHome.onclick=()=>{
 function leaveHome(){
  inHome=false;cancelAnimationFrame(frame);keys.clear();roomView.hidden=true;
  document.getElementById('districtView').hidden=false;enterHome.focus();
+ startTraffic();
 }
 document.getElementById('leaveHome').onclick=leaveHome;
 window.addEventListener('keydown',e=>{
@@ -324,14 +353,19 @@ const daylightAt=function daylightAt(hour) {
   if(h<17)return 1;
   return (20-h)/3;
 };
+const morningLight=function morningLight(hour) {
+  const h=((hour%24)+24)%24;
+  return Math.max(0,Math.min((h-5)/2.5,(11-h)/3.5,1));
+};
 const lightCanvas=document.getElementById('lightCanvas');
 const lightCtx=lightCanvas.getContext('2d');
 const hourSlider=document.getElementById('hourSlider');
 const clockLabel=document.getElementById('clockLabel');
 const cycleButton=document.getElementById('cycleButton');
-let solarHour=9,cycling=true,lastLight=performance.now();
+let solarHour=7.5,cycling=true,lastLight=performance.now();
 function lightScene() {
- const darkness=1-daylightAt(solarHour);
+ const morning=morningLight(solarHour);
+ const darkness=(1-daylightAt(solarHour))*(1-morning*0.8);
  lightCtx.clearRect(0,0,1152,800);
  if(darkness>0){
   lightCtx.fillStyle='rgba(8,16,38,'+(darkness*0.72)+')';
@@ -367,6 +401,22 @@ function lightScene() {
    }
   }
  }
+ if(morning>0){
+  // Low sunlight from the upper left casts longer shadows across the streets.
+  const length=22*morning;
+  lightCtx.fillStyle='rgba(24,38,53,'+(0.22*morning)+')';
+  for(const p of places){
+   const floors=p.properties.find(v=>v.name==='floors')?.value||0;
+   if(!floors)continue;
+   const dx=length*floors/3,dy=dx*0.6,x=p.x,y=p.y+p.height;
+   lightCtx.beginPath();lightCtx.moveTo(x,y-2);lightCtx.lineTo(x+p.width,y-2);
+   lightCtx.lineTo(x+p.width+dx,y+dy);lightCtx.lineTo(x+dx,y+dy);lightCtx.closePath();lightCtx.fill();
+  }
+  const sun=lightCtx.createRadialGradient(0,0,20,0,0,1050);
+  sun.addColorStop(0,'rgba(255,207,139,'+(0.20*morning)+')');
+  sun.addColorStop(1,'rgba(255,207,139,0)');
+  lightCtx.fillStyle=sun;lightCtx.fillRect(0,0,1152,800);
+ }
  const hours=Math.floor(solarHour),minutes=Math.floor((solarHour-hours)*60);
  const phase=solarHour<5||solarHour>=20?'Night':solarHour<8?'Dawn':solarHour<17?'Day':'Dusk';
  clockLabel.textContent=String(hours).padStart(2,'0')+':'+String(minutes).padStart(2,'0')+' · '+phase;
@@ -380,5 +430,77 @@ setInterval(()=>{
  solarHour=(solarHour+dt*24/240)%24;lightScene();
 },500);
 lightScene();
+
+
+const trafficRoute=function trafficRoute(reverse=false) {
+  const corners=reverse
+    ? [[388,276],[388,572],[796,572],[796,276]]
+    : [[412,300],[772,300],[772,548],[412,548]];
+  const points=[];
+  for(let i=0;i<corners.length;i++){
+    const a=corners[(i+corners.length-1)%corners.length],b=corners[i],c=corners[(i+1)%corners.length];
+    const toward=(p)=>{const d=Math.hypot(p[0]-b[0],p[1]-b[1]);return [b[0]+(p[0]-b[0])*15/d,b[1]+(p[1]-b[1])*15/d];};
+    const start=toward(a),end=toward(c);
+    points.push(start);
+    for(let n=1;n<=10;n++){
+      const t=n/10,u=1-t;
+      points.push([u*u*start[0]+2*u*t*b[0]+t*t*end[0],u*u*start[1]+2*u*t*b[1]+t*t*end[1]]);
+    }
+  }
+  points.push(points[0]);
+  const distances=[0];
+  for(let i=1;i<points.length;i++)
+    distances.push(distances[i-1]+Math.hypot(points[i][0]-points[i-1][0],points[i][1]-points[i-1][1]));
+  return {points,distances,length:distances.at(-1)};
+};
+const trafficPosition=function trafficPosition(route,distance) {
+  const d=((distance%route.length)+route.length)%route.length;
+  let i=1;
+  while(i<route.distances.length-1&&route.distances[i]<d)i++;
+  const a=route.points[i-1],b=route.points[i],span=route.distances[i]-route.distances[i-1];
+  const t=span?(d-route.distances[i-1])/span:0;
+  return {x:a[0]+(b[0]-a[0])*t,y:a[1]+(b[1]-a[1])*t,angle:Math.atan2(b[1]-a[1],b[0]-a[0])};
+};
+const trafficCanvas=document.getElementById('trafficCanvas');
+const trafficCtx=trafficCanvas.getContext('2d');
+const trafficToggle=document.getElementById('trafficToggle');
+trafficToggle.checked=!matchMedia('(prefers-reduced-motion: reduce)').matches;
+const routes=[trafficRoute(),trafficRoute(true)];
+const vehicles=Array.from({length:8},(_,i)=>({
+ route:routes[i%2],distance:i*240,speed:30+(i%3)*5,
+ color:['#829da3','#b39c79','#607e8d','#a4a9a0'][i%4],length:i%3===0?19:15
+}));
+function drawTraffic(){
+ trafficCtx.clearRect(0,0,1152,800);
+ for(const v of vehicles){
+  const p=trafficPosition(v.route,v.distance),c=trafficCtx;
+  c.save();c.translate(p.x,p.y);c.rotate(p.angle);
+  c.fillStyle='rgba(24,37,44,0.45)';c.fillRect(-v.length/2-1,-5,v.length+3,12);
+  c.fillStyle='rgba(106,212,207,0.45)';c.fillRect(-v.length/2-3,-3,3,2);c.fillRect(-v.length/2-3,2,3,2);
+  c.fillStyle='#263741';c.beginPath();c.moveTo(-v.length/2,-5);c.lineTo(v.length/2-3,-5);
+  c.lineTo(v.length/2,0);c.lineTo(v.length/2-3,5);c.lineTo(-v.length/2,5);c.closePath();c.fill();
+  c.fillStyle=v.color;c.fillRect(-v.length/2+1,-4,v.length-5,8);
+  c.fillStyle='#355866';c.fillRect(0,-3,4,6);
+  c.fillStyle='#a8c3c4';c.fillRect(1,-3,2,2);
+  c.fillStyle='#f0d6a3';c.fillRect(v.length/2-2,-3,1,2);c.fillRect(v.length/2-2,1,1,2);
+  c.restore();
+ }
+}
+let trafficLast=0,trafficFrameId=0;
+function startTraffic(){
+ if(!trafficFrameId&&trafficToggle.checked&&!document.hidden&&!document.getElementById('districtView').hidden)
+  trafficFrameId=requestAnimationFrame(trafficFrame);
+}
+function trafficFrame(now){
+ trafficFrameId=0;
+ if(document.hidden||!trafficToggle.checked||document.getElementById('districtView').hidden){trafficLast=0;return;}
+ if(trafficLast&&now-trafficLast<50){startTraffic();return;}
+ const dt=trafficLast?Math.min((now-trafficLast)/1000,0.1):0;trafficLast=now;
+ for(const v of vehicles)v.distance+=v.speed*dt;
+ drawTraffic();startTraffic();
+}
+trafficToggle.onchange=()=>{trafficLast=0;startTraffic();};
+document.addEventListener('visibilitychange',()=>{trafficLast=0;startTraffic();});
+drawTraffic();startTraffic();
 
 </script></html>

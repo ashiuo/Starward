@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { generateDistrict, districtSize, streets, tileMeters, landUse, facadeLayout } from '../tools/anchor-world.mjs';
-import { daylightAt } from '../tools/anchor-daylight.mjs';
+import { daylightAt, morningLight } from '../tools/anchor-daylight.mjs';
+import { trafficRoute, trafficPosition } from '../tools/anchor-traffic.mjs';
 
 const map=JSON.parse(readFileSync(new URL('../public/anchor/anchor-district.json',import.meta.url),'utf8'));
 const landmarks=map.layers.find(l=>l.name==='Story locations').objects
@@ -94,6 +95,21 @@ test('facades place windows on every storey within building bounds',()=>{
     for(const w of windows){
       assert.ok(w.x>=p.x&&w.x+5<=p.x+p.width);
       assert.ok(w.y>=p.y&&w.y+4<=p.y+p.height);
+    }
+  }
+});
+
+test('morning sunlight rises and fades, and hover traffic stays on streets',()=>{
+  assert.equal(morningLight(5),0);
+  assert.equal(morningLight(7.5),1);
+  assert.equal(morningLight(11),0);
+  for(const reverse of [false,true]){
+    const route=trafficRoute(reverse);
+    assert.ok(route.length>0);
+    for(let d=0;d<route.length;d+=2){
+      const p=trafficPosition(route,d);
+      assert.ok(isRoad(Math.floor(p.x/16),Math.floor(p.y/16)));
+      assert.ok(Number.isFinite(p.angle));
     }
   }
 });

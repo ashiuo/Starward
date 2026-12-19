@@ -54,6 +54,7 @@ enterHome.onclick=()=>{
 function leaveHome(){
  inHome=false;cancelAnimationFrame(frame);keys.clear();roomView.hidden=true;
  document.getElementById('districtView').hidden=false;enterHome.focus();
+ startTraffic();
 }
 document.getElementById('leaveHome').onclick=leaveHome;
 window.addEventListener('keydown',e=>{
