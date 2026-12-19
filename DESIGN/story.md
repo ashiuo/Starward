@@ -16,6 +16,8 @@ The pilot's name, age, appearance and voice remain open. Elenar's history beyond
 
 ## Starter chapter proposal
 
+The detailed scene sequence, draft dialogue and cinematic guidance live in [Chapter 01](chapter-01.md).
+
 The following sequence is a draft for playtesting. Exact dialogue, objectives, rewards and timing still need approval.
 
 ### 1. Home Alley

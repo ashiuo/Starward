@@ -22,7 +22,8 @@ button:hover,button:focus-visible{border-color:#64f4df}#story{color:#b8cce1;line
 #roomCanvas{width:100%;height:auto;image-rendering:pixelated;border:2px solid #35516e}
 #roomInfo{min-height:2em;color:#b8cce1}
 dialog{background:#122239;color:#e4efff;border:1px solid #35516e;border-radius:12px;width:min(460px,94vw);max-height:90vh}
-dialog::backdrop{background:#030b16b8}
+dialog::backdrop{background:#030b16b8;backdrop-filter:blur(2px)}
+@media(prefers-reduced-transparency:reduce){dialog::backdrop{backdrop-filter:none;background:#030b16e0}}
 .terminalTabs{display:flex;gap:4px;flex-wrap:wrap}.terminalTabs button{width:auto;flex:1;text-align:center}
 .terminalTabs button[aria-pressed=true]{border-color:#64f4df;color:#64f4df}
 .terminalRow{padding:10px;border:1px solid #35516e;border-radius:8px;margin:8px 0}

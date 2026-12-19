@@ -12,6 +12,7 @@ This folder records the exploration and storytelling direction for STARWARD. Sta
 6. [Space](space.md) — space visuals and simulation principles.
 7. [Implementation handoff](implementation.md) — current code, prototype boundaries and next steps.
 8. [Assets](assets.md) — sources, licensing and import guidance.
+9. [Chapter 01](chapter-01.md) — proposed scenes, dialogue, cinematics and interaction flow.
 
 ## How to use this folder
 
