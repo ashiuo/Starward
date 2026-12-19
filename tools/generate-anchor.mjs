@@ -9,12 +9,14 @@ import { daylightScript } from './anchor-daylight.mjs';
 import { drawStreetDetails, drawFacadeDetails } from './anchor-streets.mjs';
 import { trafficScript } from './anchor-traffic.mjs';
 import { districts } from './anchor-districts.mjs';
+import { makeStoryScript } from './anchor-story-ui.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'public', 'anchor');
 mkdirSync(out, { recursive: true });
 const W = 72, H = 50, TILE = 16, COLS = 37;
 const atlas = readFileSync(join(out, 'kenney-city.png'));
+const chapterData=JSON.parse(readFileSync(join(root,'src','story','chapter01.json'),'utf8'));
 const requestedSeed = process.argv[2] === undefined ? 42017 : Number(process.argv[2]);
 if (!Number.isSafeInteger(requestedSeed) || requestedSeed < 0 || requestedSeed > 4294967295)
   throw new Error('Seed must be an unsigned 32-bit integer.');
@@ -198,6 +200,13 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:14px;padding:14p
 .districtNav button{width:auto;text-align:center}.districtNav strong{min-width:140px}
 .districtGrid{display:grid;grid-template-columns:repeat(3,minmax(70px,140px));gap:4px;padding:6px 14px}
 .districtGrid button{width:auto;text-align:center}.districtGrid button[aria-current=true]{border-color:#64f4df;color:#64f4df}
+.storyBar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 14px;background:#192b3d}
+.storyBar button,#storyActions button{width:auto}
+#storyDialog{max-width:540px}#storyFrame{width:100%;height:auto;overflow:hidden}
+#storyActions{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+.panFrame{animation:storyPan linear both}
+@keyframes storyPan{from{transform:scale(1) translateX(0)}to{transform:scale(1.08) translateX(-1%)}}
+@media(prefers-reduced-motion:reduce){.panFrame{animation:none}}
 canvas{display:block;width:100%;height:auto;image-rendering:pixelated;cursor:pointer}
 aside{padding:12px;background:#122239;border-radius:10px}button{display:block;width:100%;text-align:left;margin:5px 0;padding:9px;background:#1b304b;border:1px solid #35516e;color:#e4efff;border-radius:7px;cursor:pointer}
 button:hover,button:focus-visible{border-color:#64f4df}#story{color:#b8cce1;line-height:1.5}
@@ -224,6 +233,11 @@ button:disabled{opacity:.45;cursor:default}
 <button data-dx="1" data-dy="0" aria-label="East district">East →</button>
 <button data-dx="0" data-dy="1" aria-label="South district">South ↓</button></nav>
 <details><summary>District map</summary><div id="districtGrid" class="districtGrid"></div></details>
+<section class="storyBar" aria-label="Chapter progress">
+<strong id="storyObjective">Before the Launch</strong>
+<button id="storyAction">Play scene</button><button id="storySkipVisit" hidden>Skip optional visit</button>
+<button id="storyReset">Restart chapter</button><small id="storySaveStatus" aria-live="polite">Chapter progress is stored locally.</small>
+</section>
 <div class="cycleControls"><strong id="clockLabel">07:30</strong>
 <input id="hourSlider" aria-label="Local hour" type="range" min="0" max="23.99" step="0.05" value="7.5">
 <button id="cycleButton">Pause cycle</button>
@@ -250,6 +264,12 @@ button:disabled{opacity:.45;cursor:default}
 <button data-terminal-tab="Status">Status</button>
 </nav><div id="terminalBody"></div><button id="closeTerminal">Close terminal</button>
 </dialog></section>
+<dialog id="storyDialog" aria-labelledby="storyTitle">
+<h2 id="storyTitle">Before the Launch</h2>
+<canvas id="storyFrame" width="640" height="260" hidden aria-hidden="true"></canvas>
+<div id="storyContent" aria-live="polite"></div>
+<div id="storyActions"></div><button id="storyClose">Close</button>
+</dialog>
 <script>
 const world=${JSON.stringify(world)};
 let activeDistrict=world.find(d=>d.id==='center'),map=activeDistrict.map;
@@ -345,7 +365,7 @@ for(const d of world){
 }
 updateNavigation();
 window.addEventListener('keydown',e=>{
- if(document.getElementById('districtView').hidden||e.target?.matches?.('input,textarea,select'))return;
+ if(document.getElementById('districtView').hidden||document.getElementById('storyDialog').open||e.target?.matches?.('input,textarea,select'))return;
  const delta={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key];
  if(delta){e.preventDefault();moveDistrict(...delta);}
 });
@@ -355,6 +375,7 @@ ${interiorScript}
 ${terminalScript}
 ${daylightScript}
 ${trafficScript}
+${makeStoryScript(chapterData)}
 </script></html>`;
 writeFileSync(join(out, 'preview.html'), preview);
 console.log('Generated Anchor district: public/anchor/preview.html and anchor-district.json');

@@ -1,0 +1,281 @@
+{
+  "chapterId": "chapter_01",
+  "title": "Before the Launch",
+  "scenes": [
+    {
+      "id": "home_morning",
+      "locationId": "PlayerHome",
+      "type": "cinematic",
+      "durationSeconds": 12,
+      "cameraCue": "Slow pan across a cramped room. A worn bunk, a workbench with scattered tools, and a single window showing the industrial haze of Anchor.",
+      "audioCue": "Distant hum of heavy machinery, rhythmic dripping of water, soft ambient synth.",
+      "skippable": true,
+      "nextSceneId": "home_terminal"
+    },
+    {
+      "id": "home_terminal",
+      "locationId": "PlayerHome",
+      "type": "dialogue",
+      "nodes": [
+        {
+          "id": "term_start",
+          "speaker": "Terminal",
+          "text": "[MESSAGE: ELENAR] Fuel cells are primed. Don’t make me come over there and drag you to the pad. I’ve got the coffee on.",
+          "choices": [
+            {
+              "text": "Time to go.",
+              "nextNodeId": "term_exit"
+            }
+          ]
+        },
+        {
+          "id": "term_exit",
+          "speaker": "System",
+          "text": "Terminal powering down.",
+          "effects": [
+            {
+              "type": "setFlag",
+              "key": "left_home",
+              "value": true
+            }
+          ],
+          "endDialogue": true,
+          "nextSceneId": "workshop_intro"
+        }
+      ]
+    },
+    {
+      "id": "workshop_intro",
+      "locationId": "ElenarWorkshop",
+      "type": "dialogue",
+      "nodes": [
+        {
+          "id": "elenar_greet",
+          "speaker": "Elenar",
+          "text": "Look at you. Actually awake before noon. I almost thought you’d changed your mind about leaving this rust-bucket of a town.",
+          "choices": [
+            {
+              "text": "I’m ready, Elenar.",
+              "nextNodeId": "elenar_ready"
+            },
+            {
+              "text": "You really want me to go?",
+              "nextNodeId": "elenar_doubt"
+            }
+          ]
+        },
+        {
+          "id": "elenar_ready",
+          "speaker": "Elenar",
+          "text": "Good. Because I’m tired of looking at that ship taking up my best bay. She’s tight, she’s clean, and she’s yours.",
+          "choices": [
+            {
+              "text": "Check the ship one last time.",
+              "nextNodeId": "ship_inspect"
+            },
+            {
+              "text": "I’ll head to the pad.",
+              "nextNodeId": "workshop_exit"
+            }
+          ]
+        },
+        {
+          "id": "elenar_doubt",
+          "speaker": "Elenar",
+          "text": "Don’t be thick. You’ve spent your whole life fixing other people’s dreams. It’s about time you flew your own.",
+          "choices": [
+            {
+              "text": "Thanks for everything.",
+              "nextNodeId": "elenar_ready"
+            }
+          ]
+        },
+        {
+          "id": "ship_inspect",
+          "speaker": "Elenar",
+          "text": "Check the seals on the thrusters. I noticed a slight vibration during the static test. Tighten the bolt on the left manifold.",
+          "choices": [
+            {
+              "text": "(Tighten the bolt) There. Perfect.",
+              "nextNodeId": "ship_fixed"
+            }
+          ]
+        },
+        {
+          "id": "ship_fixed",
+          "speaker": "Elenar",
+          "text": "That’s my kid. Now get moving before the launch window closes.",
+          "choices": [
+            {
+              "text": "I’m going.",
+              "nextNodeId": "workshop_exit"
+            }
+          ]
+        },
+        {
+          "id": "workshop_exit",
+          "speaker": "Elenar",
+          "text": "Go on. I’ll see you at the pad. Or I’ll see you in the logs when you find something worth reporting.",
+          "effects": [
+            {
+              "type": "setFlag",
+              "key": "met_elenar",
+              "value": true
+            }
+          ],
+          "endDialogue": true,
+          "nextSceneId": "lantern_quarter"
+        }
+      ]
+    },
+    {
+      "id": "lantern_quarter",
+      "locationId": "LanternQuarter",
+      "type": "dialogue",
+      "nodes": [
+        {
+          "id": "shop_greet",
+          "speaker": "Kael",
+          "text": "Leaving, eh? I saw the ship in the bay. Bold lines. A bit too much chrome for my taste, but it’ll do.",
+          "choices": [
+            {
+              "text": "Just passing through, Kael.",
+              "nextNodeId": "kael_advice"
+            },
+            {
+              "text": "You think it’ll hold up?",
+              "nextNodeId": "kael_critique"
+            }
+          ]
+        },
+        {
+          "id": "kael_advice",
+          "speaker": "Kael",
+          "text": "The void is a hungry place. Keep your sensors sharp and your fuel reserves higher than you think you need. Safe travels.",
+          "choices": [
+            {
+              "text": "I will. Goodbye.",
+              "nextNodeId": "kael_exit"
+            }
+          ]
+        },
+        {
+          "id": "kael_critique",
+          "speaker": "Kael",
+          "text": "Elenar built the core, didn’t she? If she touched it, it’ll outlast the stars. Just don’t push the overdrive too hard.",
+          "choices": [
+            {
+              "text": "I’ll keep that in mind.",
+              "nextNodeId": "kael_exit"
+            }
+          ]
+        },
+        {
+          "id": "kael_exit",
+          "speaker": "System",
+          "text": "Kael returns to sorting his scrap.",
+          "effects": [
+            {
+              "type": "setFlag",
+              "key": "spoke_to_kael",
+              "value": true
+            }
+          ],
+          "endDialogue": true,
+          "nextSceneId": "launch_pad"
+        }
+      ]
+    },
+    {
+      "id": "launch_pad",
+      "locationId": "LaunchPad",
+      "type": "dialogue",
+      "nodes": [
+        {
+          "id": "pad_arrival",
+          "speaker": "Elenar",
+          "text": "Here she is. Ready for the jump. You’ve got your coordinates? Your rations?",
+          "choices": [
+            {
+              "text": "I’ve got everything.",
+              "nextNodeId": "elenar_final"
+            },
+            {
+              "text": "I’m actually nervous.",
+              "nextNodeId": "elenar_comfort"
+            }
+          ]
+        },
+        {
+          "id": "elenar_comfort",
+          "speaker": "Elenar",
+          "text": "Good. Nervous means you’re paying attention. Just remember: if it makes a sound it shouldn’t, shut it down and check the wiring.",
+          "choices": [
+            {
+              "text": "I remember. Thanks, Mom.",
+              "nextNodeId": "elenar_final"
+            }
+          ]
+        },
+        {
+          "id": "elenar_final",
+          "speaker": "Elenar",
+          "text": "Go on. Get in the seat. The universe isn’t going to explore itself.",
+          "choices": [
+            {
+              "text": "Launch the ship.",
+              "nextNodeId": "decision_launch"
+            },
+            {
+              "text": "Wait… I’m not ready yet.",
+              "nextNodeId": "decision_stay"
+            }
+          ]
+        },
+        {
+          "id": "decision_launch",
+          "speaker": "System",
+          "text": "Initiating launch sequence.",
+          "effects": [
+            {
+              "type": "setFlag",
+              "key": "launched",
+              "value": true
+            }
+          ],
+          "endDialogue": true,
+          "nextSceneId": "first_flight"
+        },
+        {
+          "id": "decision_stay",
+          "speaker": "Elenar",
+          "text": "Still here? Fine. The ship isn’t going anywhere. Go take a walk, clear your head. I’ll be here when you’re actually ready.",
+          "effects": [
+            {
+              "type": "setFlag",
+              "key": "hesitated",
+              "value": true
+            }
+          ],
+          "endDialogue": true,
+          "nextSceneId": "lantern_quarter"
+        }
+      ]
+    },
+    {
+      "id": "first_flight",
+      "locationId": "Cockpit",
+      "type": "cinematic",
+      "durationSeconds": 15,
+      "cameraCue": "First-person view from the cockpit. The ground of Anchor drops away rapidly, the industrial spires shrinking. The atmosphere thins from orange to deep black, and suddenly, the stars snap into focus.",
+      "audioCue": "Rumble of engines building to a crescendo, then a sudden, heavy silence as the ship hits vacuum. A soft chime of the navigation computer.",
+      "skippable": true,
+      "nextSceneId": "game_start"
+    }
+  ],
+  "reviewNotes": [
+    "The ‘Stay on Anchor’ option loops the player back to the Lantern Quarter to allow exploration before the final launch.",
+    "The relationship between the player and Elenar is established through technical guidance rather than emotional declarations.",
+    "The ‘Mom’ dialogue option is optional to allow the player to define the intimacy of the bond."
+  ]
+}

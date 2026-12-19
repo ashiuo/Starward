@@ -24,9 +24,11 @@ test('preview navigation switches district data and respects boundaries',()=>{
   const context=new Proxy({
     measureText:t=>({width:String(t).length*5}),
     createRadialGradient:()=>({addColorStop(){}}),
+    createLinearGradient:()=>({addColorStop(){}}),
   },{get:(o,k)=>k in o?o[k]:()=>{},set:(o,k,v)=>(o[k]=v,true)});
   class Element {
-    constructor(){this.dataset={};this.style={};this.hidden=false;this.children=[];}
+    constructor(){this.dataset={};this.style={};this.hidden=false;this.children=[];
+      this.classList={add(){},remove(){},contains(){return false;}};}
     getContext(){return context;}
     appendChild(el){this.children.push(el);if(el.dataset.district)gridButtons.push(el);}
     append(...els){els.forEach(el=>this.appendChild(el));}
@@ -34,6 +36,8 @@ test('preview navigation switches district data and respects boundaries',()=>{
     setAttribute(){}
     addEventListener(){}
     focus(){}
+    showModal(){this.open=true;}
+    close(){this.open=false;}
   }
   const document={
     hidden:false,
@@ -45,7 +49,8 @@ test('preview navigation switches district data and respects boundaries',()=>{
   class Image {constructor(){this.complete=true;this.naturalWidth=16;}}
   const sandbox=vm.createContext({document,Image,performance:{now:()=>0},Math,
     window:{addEventListener(){}},matchMedia:()=>({matches:true}),
-    requestAnimationFrame:()=>1,setInterval:()=>1,clearInterval(){}});
+    localStorage:{getItem:()=>null,setItem(){}},
+    requestAnimationFrame:()=>1,setInterval:()=>1,clearInterval(){},setTimeout:()=>1,clearTimeout(){}});
   vm.runInContext(script,sandbox);
   const run=s=>vm.runInContext(s,sandbox);
   assert.equal(run('activeDistrict.id'),'center');
@@ -59,4 +64,9 @@ test('preview navigation switches district data and respects boundaries',()=>{
   assert.equal(run('activeDistrict.id'),'canopy');
   assert.equal(run('places[0].name'),'GardenHomes');
   assert.equal(run("interiors.GardenHomes"),'homePort');
+  run('openStory()');
+  assert.equal(run('activeDistrict.id'),'center');
+  assert.equal(run("document.getElementById('storyDialog').open"),true);
+  run('storyProgress(()=>storyEngine.advance())');
+  assert.equal(run('storyEngine.scene().id'),'home_terminal');
 });

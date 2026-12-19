@@ -22,7 +22,15 @@ The TypeScript game is in `src/scripts/` and the interface in `src/ui/`. Existin
 
 The preview is separate from the main game. Home interiors, terminal state, the district grid and its solar clock are not yet integrated into the main gameplay or save system. The generator exports each block to `public/anchor/districts/` and the central block to `public/anchor/anchor-district.json`. The preview embeds the grid for offline navigation. Terrain-aware ecology and broader world generation remain planned.
 
-## Suggested implementation order
+## Chapter 01 preview
+
+The supplied script is stored in `src/story/chapter01.json`. The preview uses `tools/anchor-story-engine.mjs` for branching and flags and `tools/anchor-story-ui.mjs` for dialogue and cinematic presentation. Open the Anchor preview and select **Play scene**.
+
+The optional Lantern visit can be skipped. Choosing to stay returns control to the player at the launch pad. The external `game_start` reference ends the chapter in the preview. Progress is stored in browser local storage under a separate key, when available.
+
+The cinematic frames use prototype art and simple camera motion. Camera and audio cues remain in the script as production notes. Recorded audio and full cinematic assets are still pending. Chapter progress is separate from the main game's save slots, and the space map does not yet receive launch state from the preview.
+
+## Integration roadmap
 
 1. Review the nine-district preview and confirm the planet name, story beats and palette.
 2. Define stable district, building and interior IDs and a versioned save representation.
