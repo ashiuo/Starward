@@ -8,11 +8,13 @@ The world should look alien through silhouettes, growth patterns and materials. 
 
 ## Neighborhoods
 
-- Lower Port has cramped homes, narrow alleys, patched walls and small pockets of growth.
-- Workshop Row has repair yards, tool benches, parts storage and vegetation along fences.
-- Market Quarter has stalls, apartments, sheltered courtyards and pedestrian routes.
-- Spaceport has landing areas, terminals and industrial lighting with clear access lanes.
-- Forest Edge gradually opens into dense native vegetation and winding paths.
+- Lower Port is the central starter district. It contains Home Alley, Elenar's Workshop, the street market, the spaceport and the launch pad.
+- Canopy Gardens and Glass Garden Quarter emphasize native growth and sheltered homes.
+- Lantern Quarter has shops, dining and apartments. South Port mixes housing with repair services.
+- Old Habitats contains older homes and a neighborhood workshop.
+- Foundry District, North Freight and Cargo Terminal contain industrial and transport sites.
+
+These are the nine blocks in the preview. Their names and landmarks support exploration. The starter story can remain within a short route through the central district and nearby services.
 
 Transition gradually between built and wild areas. Place plants according to soil, shade, available space and human maintenance. Keep doors and routes clear.
 

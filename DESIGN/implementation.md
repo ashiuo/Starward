@@ -24,13 +24,13 @@ The preview is separate from the main game. Home interiors, terminal state, the 
 
 ## Suggested implementation order
 
-1. Review the preview and confirm the planet name, story beats and palette.
+1. Review the nine-district preview and confirm the planet name, story beats and palette.
 2. Define stable district, building and interior IDs and a versioned save representation.
 3. Integrate one authored home and its entry and exit into the game.
 4. Connect one terminal to existing inventory, research and production state. Validate all actions in the engine.
-5. Add the workshop and a short optional starter interaction.
-6. Introduce building families and seeded district placement with route validation.
-7. Add native vegetation and transition rules, then review the space palette.
+5. Integrate the workshop and a short optional starter interaction from the story bible.
+6. Move the preview's building families and seeded district placement into the game with route validation.
+7. Extend native vegetation transitions and review the space palette.
 8. Profile on Android and expand the starter chapter after playtesting.
 
 ## Verification

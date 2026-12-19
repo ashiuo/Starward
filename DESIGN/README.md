@@ -4,7 +4,7 @@ This folder records the exploration and storytelling direction for STARWARD. Sta
 
 ## Read in order
 
-1. [Story](story.md) — premise, characters and starter chapter.
+1. [Story bible](story.md) — authoritative premise, characters, proposed starter chapter and open decisions.
 2. [World](world.md) — Anchor, its ecology and the independent universe.
 3. [Art direction](art-direction.md) — palette, lighting and visual rules.
 4. [District generation](district-generation.md) — curated neighborhoods, buildings and interiors.

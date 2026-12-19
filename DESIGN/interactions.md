@@ -2,7 +2,7 @@
 
 ## Interiors
 
-Selecting a building should reveal a simple entry action. Inside, allow touch movement and keyboard movement, clear furniture collisions, object inspection and an obvious exit. Use small readable prompts. The standalone preview supports these actions for three homes.
+Selecting a home reveals an entry action. Inside, allow touch movement and keyboard movement, clear furniture collisions, object inspection and an obvious exit. Use small readable prompts. The standalone preview supports these actions for authored and generated homes.
 
 ## Terminals
 
