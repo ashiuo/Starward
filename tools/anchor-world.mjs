@@ -7,6 +7,19 @@ export const landUse = {
   industrial:['workshop','industrial'],
 };
 export const streets = { vertical:[23,47], horizontal:[16,33], width:4 };
+// Pixel positions shared by the facade renderer and the night lighting.
+export function facadeLayout(p) {
+  const floors=p.properties.find(v=>v.name==='floors')?.value||1;
+  const sign=p.properties.find(v=>v.name==='sign')?.value||'';
+  const top=p.y+18,step=Math.max(8,Math.floor((p.height-22)/floors));
+  const windows=[];
+  for(let floor=0;floor<floors;floor++){
+    const y=top+floor*step+(floor===floors-1&&sign?9:3);
+    for(let x=p.x+5;x+5<p.x+p.width-3;x+=10)
+      if(y+4<p.y+p.height-2)windows.push({x,y,floor});
+  }
+  return {windows,sign,signY:top+(floors-1)*step+1};
+}
 const families = {
   'Lower Port':['home','home','homePort','shop','workshop'],
   'Market Quarter':['homeMarket','homePort','shop','restaurant'],
@@ -39,7 +52,10 @@ export function generateDistrict(seed, landmarks) {
   }
   function addBuilding(x,y,bw,bh,interior,zone) {
     const id='lot-'+x+'-'+y;
-    buildings.push({id,name:zone+' '+(buildings.length+1),x,y,w:bw,h:bh,
+    const featured=interior==='shop'||interior==='restaurant'||zone==='Port Works';
+    const label=interior==='shop'?'Portside Supply':interior==='restaurant'?'Lantern Kitchen':
+      interior==='industrial'?'East Dock Storage':zone==='Port Works'?'Dock Repair':zone+' '+(buildings.length+1);
+    buildings.push({id,name:label,x,y,w:bw,h:bh,featured,
       style:styles[interior],interior,zone,
       use:Object.keys(landUse).find(k=>landUse[k].includes(interior)),seed:Math.floor(random()*4294967296)});
     mark(used,x-1,y-1,bw+2,bh+2);

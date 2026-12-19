@@ -4,8 +4,9 @@ import { fileURLToPath } from 'node:url';
 import { makeAnchorArt } from './anchor-art.mjs';
 import { interiorScript } from './anchor-interiors.mjs';
 import { terminalScript } from './anchor-terminals.mjs';
-import { generateDistrict, tileMeters } from './anchor-world.mjs';
+import { generateDistrict, tileMeters, facadeLayout } from './anchor-world.mjs';
 import { daylightScript } from './anchor-daylight.mjs';
+import { drawStreetDetails, drawFacadeDetails } from './anchor-streets.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'public', 'anchor');
@@ -116,13 +117,26 @@ for (let i = 0; i < 260; i++) {
     put('Details', x, y, props[Math.floor(random() * props.length)]);
   }
 }
-const objects = [...places, ...district.buildings].map((p, i) => ({
+const landmarkFacades = {
+  PlayerHome:[3,''], ElenarWorkshop:[2,'Elenar Workshop'], Market:[2,'Port Market'],
+  ScrapYard:[0,''], Spaceport:[3,'Anchor Terminal'], LaunchPad:[0,''],
+  PortApartment:[2,''], MarketFlat:[3,''],
+};
+const objects = [...places, ...district.buildings].map((p, i) => {
+  const [floors,sign]=landmarkFacades[p.id]??[
+    p.use==='industrial'?2:p.use==='residential'?2+(p.seed%2):2,
+    p.featured?p.name:'',
+  ];
+  return {
   id: i + 1, name: p.id, type: i < places.length ? 'story_location' : 'generated_location', x: p.x * TILE, y: p.y * TILE,
   width: p.w * TILE, height: p.h * TILE, rotation: 0, visible: true,
   properties: [{ name: 'label', type: 'string', value: p.name },
     { name: 'story', type: 'string', value: p.story ?? ('A '+p.zone+' building.') },
+    {name:'floors',type:'int',value:floors},{name:'sign',type:'string',value:sign},
+    {name:'featured',type:'bool',value:!!p.featured},
     ...(p.interior ? [{name:'interior',type:'string',value:p.interior}] : [])],
-}));
+  };
+});
 const vegetation = district.plants.map((p,i)=>({
   id:objects.length+i+1,name:p.species,type:'native_plant',x:p.x*TILE,y:p.y*TILE,
   width:TILE,height:TILE,rotation:0,visible:true,
@@ -210,6 +224,9 @@ button:disabled{opacity:.45;cursor:default}
 <script>
 const map=${JSON.stringify(map)};
 const art=${JSON.stringify(artData)};
+const facadeLayout=${facadeLayout.toString()};
+const drawStreetDetails=${drawStreetDetails.toString()};
+const drawFacadeDetails=${drawFacadeDetails.toString()};
 const interiors={PlayerHome:'home',PortApartment:'homePort',MarketFlat:'homeMarket',ElenarWorkshop:'workshop',Market:'market',ScrapYard:'workshop',Spaceport:'hangar',LaunchPad:'hangar'};
 for(const [key,label] of [['pilot','Elenar’s rebuilt skiff'],['courier','Courier concept'],['hauler','Hauler concept']]){
  const p=document.createElement('p');p.textContent=label;
@@ -239,14 +256,15 @@ ctx.clearRect(0,0,1152,800);
 for(const l of map.layers.filter(l=>l.type==='tilelayer'))for(let i=0;i<l.data.length;i++){
 const n=l.data[i]-1;if(n<0)continue;
 ctx.drawImage(img,(n%37)*16,Math.floor(n/37)*16,16,16,(i%72)*16,Math.floor(i/72)*16,16,16);}
+drawStreetDetails(ctx);drawFacadeDetails(ctx,places,facadeLayout);
 for(const p of vegetation){const sprite=plants[p.name];if(sprite.complete&&sprite.naturalWidth)ctx.drawImage(sprite,p.x,p.y);}
 if(lampSprite.complete&&lampSprite.naturalWidth)for(const p of lampObjects)ctx.drawImage(lampSprite,p.x,p.y-8);
 if(skiff.complete&&skiff.naturalWidth)ctx.drawImage(skiff,55*16+14,22*16+20,164,93);
-for(const p of places.filter(p=>p.type==='story_location')){const x=p.x+p.width/2,y=p.y+8;
+for(const p of places.filter(p=>p.type==='story_location'||p.properties.some(v=>v.name==='featured'&&v.value))){const x=p.x+p.width/2,y=p.y+8;
 ctx.beginPath();ctx.arc(x,y,9,0,Math.PI*2);ctx.fillStyle=p.id===selected?'#ffca75':'#0c3347';ctx.fill();
 ctx.strokeStyle='#64f4df';ctx.lineWidth=1.5;ctx.stroke();ctx.fillStyle='#fff';ctx.font='bold 11px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(p.id,x,y);}}
 img.onload=()=>draw();
-for(const p of places.filter(p=>p.type==='story_location')){const b=document.createElement('button');b.textContent=p.id+'. '+p.properties[0].value;b.onclick=()=>show(p);document.getElementById('buttons').appendChild(b);}
+for(const p of places.filter(p=>p.type==='story_location'||p.properties.some(v=>v.name==='featured'&&v.value))){const b=document.createElement('button');b.textContent=p.properties[0].value;b.onclick=()=>show(p);document.getElementById('buttons').appendChild(b);}
 canvas.onclick=e=>{const r=canvas.getBoundingClientRect(),x=(e.clientX-r.left)*1152/r.width,y=(e.clientY-r.top)*800/r.height;
 const p=places.find(p=>x>=p.x&&x<=p.x+p.width&&y>=p.y&&y<=p.y+p.height);if(p)show(p);};
 ${interiorScript}

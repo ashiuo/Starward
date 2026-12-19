@@ -18,6 +18,12 @@ The working scale is **2 metres per tile**. The current 72 × 50 tile district c
 
 The preview uses a local 24-hour solar clock compressed into four real minutes. Dawn runs from 05:00 to 08:00 and dusk from 17:00 to 20:00. Lamps and window lights become visible as the scene darkens. The preview clock has pause and time controls for inspection.
 
+## Street blocks and facades
+
+The Market Street block combines Portside Supply, Lantern Kitchen, the market and nearby homes. The Foundry Road and Dock Avenue area contains repair and storage sites. Road markings, curbs and crossings make the street network visible.
+
+Buildings carry a storey count and optional sign. The preview places windows on every storey and lights individual windows at night. Some windows remain dark for variation. Facade details and road markings are preview overlays. The Tiled export retains building metadata for a future renderer.
+
 ## Proposed generation pipeline
 
 1. Define terrain, coast or elevation where relevant, soil suitability and native vegetation density.

@@ -37,10 +37,19 @@ function lightScene() {
    g.addColorStop(1,'rgba(255,193,100,0)');
    lightCtx.fillStyle=g;lightCtx.fillRect(x-r,y-r,r*2,r*2);
   }
-  lightCtx.fillStyle='rgba(255,202,122,'+(darkness*0.85)+')';
+  lightCtx.fillStyle='rgba(255,202,122,'+(darkness*0.9)+')';
   for(const p of places){
-   for(let x=p.x+12;x<p.x+p.width-8;x+=24)
-    lightCtx.fillRect(x,p.y+p.height-12,5,3);
+   if(!p.properties.some(v=>v.name==='floors'&&v.value>0))continue;
+   const {windows,sign,signY}=facadeLayout(p);
+   for(const w of windows){
+    if((p.id+w.floor+Math.floor(w.x/10))%5===0)continue;
+    lightCtx.fillRect(w.x,w.y,5,4);
+   }
+   if(sign){
+    lightCtx.fillStyle='rgba(255,202,122,'+(darkness*0.85)+')';
+    lightCtx.font='bold 6px monospace';lightCtx.textAlign='center';lightCtx.textBaseline='middle';
+    lightCtx.fillText(sign.toUpperCase(),p.x+p.width/2,signY+3,p.width-8);
+   }
   }
  }
  const hours=Math.floor(solarHour),minutes=Math.floor((solarHour-hours)*60);

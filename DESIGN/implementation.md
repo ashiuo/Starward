@@ -12,6 +12,7 @@ The TypeScript game is in `src/scripts/` and the interface in `src/ui/`. Existin
 - `tools/generate-anchor.mjs` exports the district, story markers and preview.
 - `tools/anchor-world.mjs` plans seeded neighborhood lots, access paths and native growth around authored landmarks.
 - `tools/anchor-daylight.mjs` supplies the preview solar cycle and lighting overlay. Street lamps and land-use rules are part of the district plan.
+- `tools/anchor-streets.mjs` draws preview road markings, street labels, signs and facade windows. Storey counts and signs are exported as building properties.
 - `tools/anchor-art.mjs` creates original interior and ship concept art.
 - `tools/anchor-interiors.mjs` provides walking, collision and object inspection in the preview.
 - `tools/anchor-terminals.mjs` provides the preview terminal and its in-memory demonstration state.

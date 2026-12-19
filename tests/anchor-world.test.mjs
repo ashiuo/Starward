@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { generateDistrict, districtSize, streets, tileMeters, landUse } from '../tools/anchor-world.mjs';
+import { generateDistrict, districtSize, streets, tileMeters, landUse, facadeLayout } from '../tools/anchor-world.mjs';
 import { daylightAt } from '../tools/anchor-daylight.mjs';
 
 const map=JSON.parse(readFileSync(new URL('../public/anchor/anchor-district.json',import.meta.url),'utf8'));
@@ -81,4 +81,19 @@ test('market quarter reserves shops and restaurants alongside residential and in
     assert.ok(buildings.some(p=>p.interior===kind&&p.zone==='Market Quarter'));
   assert.ok(buildings.some(p=>p.use==='residential'));
   assert.ok(buildings.some(p=>p.use==='industrial'&&p.zone==='Port Works'));
+});
+
+test('facades place windows on every storey within building bounds',()=>{
+  const locations=map.layers.find(l=>l.name==='Story locations').objects;
+  const tall=locations.filter(p=>p.properties.find(v=>v.name==='floors')?.value>=2);
+  assert.ok(tall.some(p=>p.properties.find(v=>v.name==='floors').value===3));
+  for(const p of tall){
+    const floors=p.properties.find(v=>v.name==='floors').value;
+    const {windows}=facadeLayout(p);
+    assert.equal(new Set(windows.map(w=>w.floor)).size,floors);
+    for(const w of windows){
+      assert.ok(w.x>=p.x&&w.x+5<=p.x+p.width);
+      assert.ok(w.y>=p.y&&w.y+4<=p.y+p.height);
+    }
+  }
 });
