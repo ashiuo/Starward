@@ -54,7 +54,14 @@ export function makeAnchorArt() {
       box(76,79,47,13,metal);box(83,76,25,19,light);box(90,79,12,13,'#35444b');
       for(let x=16;x<53;x+=13) crate(x,118);
       bench(175,116);crate(212,118);
-    } else if(kind==='market') {
+    } else if(kind==='restaurant') {
+      terminal(17,22);bench(43,23);crate(210,23);
+      for(const [x,y] of [[32,65],[87,65],[142,65],[183,108],[52,108]]) {
+        box(x,y,26,19,ink);box(x+2,y+2,22,14,wood);
+        box(x+5,y+4,5,5,gold);box(x+15,y+5,4,4,light);
+        box(x+3,y-5,7,4,metal);box(x+15,y+18,7,4,metal);
+      }
+    } else if(kind==='market'||kind==='shop') {
       for(let x=15;x<205;x+=43) {
         box(x,23,36,24,ink);box(x+1,24,34,7,wood);
         for(let i=0;i<5;i++) box(x+2+i*6,24,3,6,gold);
@@ -105,9 +112,16 @@ export function makeAnchorArt() {
     }
     return svg(16,16);
   }
+  function streetLamp() {
+    shapes=[];
+    box(5,21,7,3,ink);box(7,5,3,17,metal);box(8,4,6,3,metal);
+    box(10,3,6,4,ink);box(11,4,4,2,gold);
+    return svg(16,24);
+  }
   return Object.fromEntries([
-    ...['home','homePort','homeMarket','workshop','market','hangar'].map(k=>[k,room(k)]),
+    ...['home','homePort','homeMarket','workshop','market','shop','restaurant','industrial','hangar'].map(k=>[k,room(k)]),
     ...['pilot','courier','hauler'].map(k=>[k,ship(k)]),
     ...['canopy','frond','pod'].map(k=>[k,plant(k)]),
+    ['streetLamp',streetLamp()],
   ]);
 }

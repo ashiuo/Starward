@@ -1,14 +1,20 @@
 // Seeded district planning. Coordinates are in 16-pixel map tiles.
 export const districtSize = { width:72, height:50 };
+export const tileMeters = 2;
+export const landUse = {
+  residential:['home','homePort','homeMarket'],
+  commercial:['shop','restaurant'],
+  industrial:['workshop','industrial'],
+};
 export const streets = { vertical:[23,47], horizontal:[16,33], width:4 };
 const families = {
-  'Lower Port':['home','home','homePort','workshop'],
-  'Market Quarter':['homeMarket','homeMarket','homePort','market'],
-  'Port Works':['workshop','hangar','homePort'],
+  'Lower Port':['home','home','homePort','shop','workshop'],
+  'Market Quarter':['homeMarket','homePort','shop','restaurant'],
+  'Port Works':['workshop','industrial','industrial'],
 };
 const styles = {
   home:'brick', homePort:'concrete', homeMarket:'sand',
-  workshop:'concrete', market:'sand', hangar:'glass',
+  workshop:'concrete', shop:'sand', restaurant:'brick', industrial:'glass',
 };
 function rng(seed) {
   let state=seed>>>0;
@@ -26,19 +32,39 @@ export function generateDistrict(seed, landmarks) {
   used.set(road);
   for(const p of landmarks)mark(used,p.x-1,p.y-1,p.w+2,p.h+2);
   const buildings=[];
+  function available(x,y,bw,bh) {
+    for(let j=y-1;j<y+bh+1;j++)for(let i=x-1;i<x+bw+1;i++)
+      if(!inside(i,j)||used[j*w+i])return false;
+    return true;
+  }
+  function addBuilding(x,y,bw,bh,interior,zone) {
+    const id='lot-'+x+'-'+y;
+    buildings.push({id,name:zone+' '+(buildings.length+1),x,y,w:bw,h:bh,
+      style:styles[interior],interior,zone,
+      use:Object.keys(landUse).find(k=>landUse[k].includes(interior)),seed:Math.floor(random()*4294967296)});
+    mark(used,x-1,y-1,bw+2,bh+2);
+  }
+  // Reserve street-facing commercial lots in the market quarter.
+  for(const [x,y,interior] of [[41,4,'shop'],[41,39,'restaurant']])
+    if(available(x,y,4,5))addBuilding(x,y,4,5,interior,'Market Quarter');
   for(const [left,right,zone] of [[1,22,'Lower Port'],[29,46,'Market Quarter'],[53,71,'Port Works']]) {
     for(const [top,bottom] of [[1,15],[21,32],[38,49]]) {
       for(let y=top+1;y+5<bottom;y+=7)for(let x=left+1;x+5<right;x+=7) {
         const bw=5,bh=5;
-        let free=true;
-        for(let j=y-1;j<y+bh+1;j++)for(let i=x-1;i<x+bw+1;i++)
-          if(!inside(i,j)||used[j*w+i])free=false;
-        if(!free)continue;
-        const options=families[zone],interior=options[Math.floor(random()*options.length)];
-        const id='lot-'+x+'-'+y;
-        buildings.push({id,name:zone+' '+(buildings.length+1),x,y,w:bw,h:bh,
-          style:styles[interior],interior,zone,seed:Math.floor(random()*4294967296)});
-        mark(used,x-1,y-1,bw+2,bh+2);
+        if(!available(x,y,bw,bh))continue;
+        const options=families[zone];
+        let interior=options[Math.floor(random()*options.length)];
+        const doorX=x+Math.floor(bw/2),doorY=y+bh;
+        const streetDistance=Math.min(
+          ...streets.vertical.map(v=>Math.max(v-doorX,0,doorX-(v+streets.width-1))),
+          ...streets.horizontal.map(v=>Math.max(v-doorY,0,doorY-(v+streets.width-1))),
+        );
+        // Shops and restaurants need visible street access. Large industry
+        // stays in Port Works, while workshops may occupy smaller mixed lots.
+        if(['shop','restaurant'].includes(interior)&&streetDistance>5)
+          interior=zone==='Market Quarter'?'homeMarket':'homePort';
+        if(interior==='industrial'&&streetDistance>8)interior='workshop';
+        addBuilding(x,y,bw,bh,interior,zone);
       }
     }
   }
@@ -81,5 +107,18 @@ export function generateDistrict(seed, landmarks) {
       plants.push({x,y,species});
     }
   }
-  return {seed:seed>>>0,buildings,plants,paths:Array.from(paths)};
+  const lamps=[];
+  function lamp(x,y) {
+    if(!inside(x,y))return;
+    const n=y*w+x;
+    if(used[n]||paths[n]||planted[n])return;
+    lamps.push({x,y});used[n]=1;
+  }
+  for(const x of streets.vertical)for(let y=3;y<h;y+=6){
+    lamp(x-1,y);lamp(x+streets.width,y);
+  }
+  for(const y of streets.horizontal)for(let x=3;x<w;x+=6){
+    lamp(x,y-1);lamp(x,y+streets.width);
+  }
+  return {seed:seed>>>0,buildings,plants,lamps,paths:Array.from(paths)};
 }

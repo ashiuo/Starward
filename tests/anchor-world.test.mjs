@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { generateDistrict, districtSize, streets } from '../tools/anchor-world.mjs';
+import { generateDistrict, districtSize, streets, tileMeters, landUse } from '../tools/anchor-world.mjs';
+import { daylightAt } from '../tools/anchor-daylight.mjs';
 
 const map=JSON.parse(readFileSync(new URL('../public/anchor/anchor-district.json',import.meta.url),'utf8'));
 const landmarks=map.layers.find(l=>l.name==='Story locations').objects
@@ -18,7 +19,7 @@ test('district generation is reproducible and seed-dependent',()=>{
 
 test('buildings, vegetation and access paths stay clear across seeds',()=>{
   for(let seed=0;seed<20;seed++){
-    const {buildings,plants,paths}=generateDistrict(seed,landmarks);
+    const {buildings,plants,lamps,paths}=generateDistrict(seed,landmarks);
     const blocked=new Set();
     for(const p of [...landmarks,...buildings]){
       for(let y=p.y;y<p.y+p.h;y++)for(let x=p.x;x<p.x+p.w;x++){
@@ -34,6 +35,16 @@ test('buildings, vegetation and access paths stay clear across seeds',()=>{
       assert.ok(!blocked.has(p.y*width+p.x));
       assert.ok(!isRoad(p.x,p.y));
       assert.equal(paths[p.y*width+p.x],0);
+    }
+    const plantCells=new Set(plants.map(p=>p.y*width+p.x));
+    for(const p of lamps){
+      const cell=p.y*width+p.x;
+      assert.ok(p.x>=0&&p.y>=0&&p.x<width&&p.y<height);
+      assert.ok(!blocked.has(cell)&&!plantCells.has(cell)&&!paths[cell]&&!isRoad(p.x,p.y));
+    }
+    for(const p of buildings){
+      assert.ok(landUse[p.use].includes(p.interior));
+      if(p.use==='industrial'&&p.interior==='industrial')assert.equal(p.zone,'Port Works');
     }
     // Flood from street cells through the generated paths.
     const reached=new Set(),queue=[];
@@ -52,4 +63,22 @@ test('buildings, vegetation and access paths stay clear across seeds',()=>{
       assert.ok(reached.has((p.y+p.h)*width+p.x+Math.floor(p.w/2)),'entrance disconnected');
     }
   }
+});
+
+test('local solar cycle has continuous dawn and dusk and wraps at midnight',()=>{
+  assert.equal(tileMeters,2);
+  assert.equal(daylightAt(0),0);
+  assert.equal(daylightAt(6.5),0.5);
+  assert.equal(daylightAt(12),1);
+  assert.equal(daylightAt(18.5),0.5);
+  assert.equal(daylightAt(24),daylightAt(0));
+});
+
+test('market quarter reserves shops and restaurants alongside residential and industry',()=>{
+  const {buildings,lamps}=generateDistrict(42017,landmarks);
+  assert.ok(lamps.length>0);
+  for(const kind of ['shop','restaurant'])
+    assert.ok(buildings.some(p=>p.interior===kind&&p.zone==='Market Quarter'));
+  assert.ok(buildings.some(p=>p.use==='residential'));
+  assert.ok(buildings.some(p=>p.use==='industrial'&&p.zone==='Port Works'));
 });

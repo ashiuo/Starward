@@ -4,6 +4,20 @@
 
 Build a curated top-down settlement generator for Anchor. The starter chapter uses hand-placed story landmarks inside a reproducible neighborhood. Individual houses have enterable interiors. Start with a small authored district and expand only after the visual language works.
 
+## Starter district scale
+
+The working scale is **2 metres per tile**. The current 72 × 50 tile district covers **144 × 100 metres** or 1.44 hectares. This is one playable neighborhood around the port, with room to expand into adjacent districts later. A four-tile main street is 8 metres wide. Review these proportions in play before expanding the map.
+
+## Land use
+
+- Residential homes belong in Lower Port and the quieter parts of Market Quarter. Connect entrances to pedestrian paths.
+- Shops and restaurants cluster around Market Quarter and face nearby streets. Reserve visible commercial lots and keep access clear.
+- Small workshops can sit in mixed neighborhoods. Larger industrial buildings belong in Port Works near transport routes.
+- Authored story sites retain their positions, including Elenar's workshop and the launch pad.
+- Street lamps follow road edges and avoid building footprints, plants and access paths.
+
+The preview uses a local 24-hour solar clock compressed into four real minutes. Dawn runs from 05:00 to 08:00 and dusk from 17:00 to 20:00. Lamps and window lights become visible as the scene darkens. The preview clock has pause and time controls for inspection.
+
 ## Proposed generation pipeline
 
 1. Define terrain, coast or elevation where relevant, soil suitability and native vegetation density.
