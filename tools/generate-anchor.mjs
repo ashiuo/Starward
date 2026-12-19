@@ -8,12 +8,17 @@ import { generateDistrict, tileMeters, facadeLayout } from './anchor-world.mjs';
 import { daylightScript } from './anchor-daylight.mjs';
 import { drawStreetDetails, drawFacadeDetails } from './anchor-streets.mjs';
 import { trafficScript } from './anchor-traffic.mjs';
+import { districts } from './anchor-districts.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'public', 'anchor');
 mkdirSync(out, { recursive: true });
 const W = 72, H = 50, TILE = 16, COLS = 37;
 const atlas = readFileSync(join(out, 'kenney-city.png'));
+const requestedSeed = process.argv[2] === undefined ? 42017 : Number(process.argv[2]);
+if (!Number.isSafeInteger(requestedSeed) || requestedSeed < 0 || requestedSeed > 4294967295)
+  throw new Error('Seed must be an unsigned 32-bit integer.');
+function buildDistrict(requestedSeed, profile) {
 const layers = Object.fromEntries(['Ground', 'Streets', 'Buildings', 'Details'].map(n => [n, Array(W * H).fill(0)]));
 const occupied = Array(W * H).fill(false);
 const put = (layer, x, y, tile) => {
@@ -30,9 +35,6 @@ const clear = (x, y, w, h) => {
   for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) if (occupied[j * W + i]) return false;
   return true;
 };
-const requestedSeed = process.argv[2] === undefined ? 42017 : Number(process.argv[2]);
-if (!Number.isSafeInteger(requestedSeed) || requestedSeed < 0 || requestedSeed > 4294967295)
-  throw new Error('Seed must be an unsigned 32-bit integer.');
 let seed = requestedSeed;
 const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
 
@@ -75,7 +77,7 @@ function building(x, y, w, h, style, shop = false) {
   if (shop) for (let i = 1; i < w - 1; i++) put('Details', x + i, y + 2, i % 2 ? 209 : 210);
   reserve(x - 1, y - 1, w + 2, h + 2);
 }
-const places = [
+const places = profile.places ?? [
   { id: 'PlayerHome', name: 'Home Alley', x: 3, y: 4, w: 8, h: 6, style: 'brick',
     story: 'A cramped room above the lower streets. This is where your story begins.' },
   { id: 'ElenarWorkshop', name: "Elenar's Workshop", x: 3, y: 22, w: 10, h: 7, style: 'concrete',
@@ -105,9 +107,9 @@ for (const p of places) {
     reserve(p.x - 1, p.y - 1, p.w + 2, p.h + 2);
   }
 }
-// Salvage crates beside the yard, and street-level details.
-for (let i = 0; i < 7; i++) put('Details', 31 + i, 30, [569, 570, 573][i % 3]);
-const district = generateDistrict(requestedSeed, places);
+// Salvage crates beside the central district's yard.
+if(profile.id==='center')for (let i = 0; i < 7; i++) put('Details', 31 + i, 30, [569, 570, 573][i % 3]);
+const district = generateDistrict(requestedSeed, places, profile);
 for (let y=0;y<H;y++) for(let x=0;x<W;x++)
   if(district.paths[y*W+x]) put('Ground',x,y,709);
 for (const p of district.buildings) building(p.x,p.y,p.w,p.h,p.style,['shop','restaurant'].includes(p.interior));
@@ -123,8 +125,10 @@ const landmarkFacades = {
   ScrapYard:[0,''], Spaceport:[3,'Anchor Terminal'], LaunchPad:[0,''],
   PortApartment:[2,''], MarketFlat:[3,''],
 };
+const landmarkInteriors={PlayerHome:'home',PortApartment:'homePort',MarketFlat:'homeMarket',
+  ElenarWorkshop:'workshop',Market:'market',ScrapYard:'workshop',Spaceport:'hangar',LaunchPad:'hangar'};
 const objects = [...places, ...district.buildings].map((p, i) => {
-  const [floors,sign]=landmarkFacades[p.id]??[
+  const [floors,sign]=p.floors!==undefined?[p.floors,p.sign]:landmarkFacades[p.id]??[
     p.use==='industrial'?2:p.use==='residential'?2+(p.seed%2):2,
     p.featured?p.name:'',
   ];
@@ -135,7 +139,7 @@ const objects = [...places, ...district.buildings].map((p, i) => {
     { name: 'story', type: 'string', value: p.story ?? ('A '+p.zone+' building.') },
     {name:'floors',type:'int',value:floors},{name:'sign',type:'string',value:sign},
     {name:'featured',type:'bool',value:!!p.featured},
-    ...(p.interior ? [{name:'interior',type:'string',value:p.interior}] : [])],
+    ...((p.interior??landmarkInteriors[p.id]) ? [{name:'interior',type:'string',value:p.interior??landmarkInteriors[p.id]}] : [])],
   };
 });
 const vegetation = district.plants.map((p,i)=>({
@@ -162,7 +166,16 @@ const map = {
     { id: 7, name: 'Street lighting', type: 'objectgroup', x: 0, y: 0, opacity: 1, visible: true, objects: lamps },
   ],
 };
+return map;
+}
+const world=districts.map((profile,i)=>({
+  id:profile.id,name:profile.name,x:profile.x,y:profile.y,
+  map:buildDistrict(profile.id==='center'?requestedSeed:(requestedSeed+Math.imul(i+1,7919))>>>0,profile),
+}));
+const map=world.find(p=>p.id==='center').map;
 writeFileSync(join(out, 'anchor-district.json'), JSON.stringify(map));
+mkdirSync(join(out,'districts'),{recursive:true});
+for(const block of world)writeFileSync(join(out,'districts',block.id+'.json'),JSON.stringify(block.map));
 
 // A self-contained preview opens locally without a server or a Tiled installation.
 const art = makeAnchorArt();
@@ -181,6 +194,10 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:14px;padding:14p
 .mapSurface{position:relative}.mapSurface #lightCanvas,.mapSurface #trafficCanvas{position:absolute;inset:0;pointer-events:none;cursor:default}
 .cycleControls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 14px;background:#122239}
 .cycleControls button{width:auto}.cycleControls input{flex:1;min-width:100px}
+.districtNav{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 14px;background:#172b40}
+.districtNav button{width:auto;text-align:center}.districtNav strong{min-width:140px}
+.districtGrid{display:grid;grid-template-columns:repeat(3,minmax(70px,140px));gap:4px;padding:6px 14px}
+.districtGrid button{width:auto;text-align:center}.districtGrid button[aria-current=true]{border-color:#64f4df;color:#64f4df}
 canvas{display:block;width:100%;height:auto;image-rendering:pixelated;cursor:pointer}
 aside{padding:12px;background:#122239;border-radius:10px}button{display:block;width:100%;text-align:left;margin:5px 0;padding:9px;background:#1b304b;border:1px solid #35516e;color:#e4efff;border-radius:7px;cursor:pointer}
 button:hover,button:focus-visible{border-color:#64f4df}#story{color:#b8cce1;line-height:1.5}
@@ -197,15 +214,23 @@ dialog::backdrop{background:#030b16b8}
 button:disabled{opacity:.45;cursor:default}
 @media(max-width:720px){main{grid-template-columns:1fr}}
 </style>
-<header><h1>Anchor - Lower Port District</h1><p>District preview | Seed ${requestedSeed} | Select a building or numbered landmark.</p></header>
-<div id="districtView"><div class="cycleControls"><strong id="clockLabel">07:30</strong>
+<header><h1>Anchor Districts</h1><p>World preview | Seed ${requestedSeed} | Use the arrows to move between blocks.</p></header>
+<div id="districtView">
+<nav class="districtNav" aria-label="District navigation">
+<button data-dx="0" data-dy="-1" aria-label="North district">↑ North</button>
+<button data-dx="-1" data-dy="0" aria-label="West district">← West</button>
+<strong id="districtName" aria-live="polite">Lower Port</strong>
+<button data-dx="1" data-dy="0" aria-label="East district">East →</button>
+<button data-dx="0" data-dy="1" aria-label="South district">South ↓</button></nav>
+<details><summary>District map</summary><div id="districtGrid" class="districtGrid"></div></details>
+<div class="cycleControls"><strong id="clockLabel">07:30</strong>
 <input id="hourSlider" aria-label="Local hour" type="range" min="0" max="23.99" step="0.05" value="7.5">
 <button id="cycleButton">Pause cycle</button>
 <label><input id="trafficToggle" type="checkbox"> Moving vehicles</label></div>
 <main><div class="map"><div class="mapSurface"><canvas id="map" width="1152" height="800"></canvas>
 <canvas id="trafficCanvas" width="1152" height="800" aria-hidden="true"></canvas>
 <canvas id="lightCanvas" width="1152" height="800" aria-hidden="true"></canvas></div></div>
-<aside><b>Story locations</b><div id="buttons"></div><h3 id="title">Explore Anchor</h3><p id="story">Choose a location to read its story.</p>
+<aside><b>Notable locations</b><div id="buttons"></div><h3 id="title">Explore Anchor</h3><p id="story">Choose a location to read its story.</p>
 <div id="scene" hidden><img id="sceneImage" alt="Interior concept"></div>
 <button id="enterHome" hidden>Enter home</button>
 <details><summary>Ship gallery</summary><div id="gallery"></div></details></aside></main></div>
@@ -225,21 +250,22 @@ button:disabled{opacity:.45;cursor:default}
 </nav><div id="terminalBody"></div><button id="closeTerminal">Close terminal</button>
 </dialog></section>
 <script>
-const map=${JSON.stringify(map)};
+const world=${JSON.stringify(world)};
+let activeDistrict=world.find(d=>d.id==='center'),map=activeDistrict.map;
 const art=${JSON.stringify(artData)};
 const facadeLayout=${facadeLayout.toString()};
 const drawStreetDetails=${drawStreetDetails.toString()};
 const drawFacadeDetails=${drawFacadeDetails.toString()};
-const interiors={PlayerHome:'home',PortApartment:'homePort',MarketFlat:'homeMarket',ElenarWorkshop:'workshop',Market:'market',ScrapYard:'workshop',Spaceport:'hangar',LaunchPad:'hangar'};
+const interiors={};
 for(const [key,label] of [['pilot','Elenar’s rebuilt skiff'],['courier','Courier concept'],['hauler','Hauler concept']]){
  const p=document.createElement('p');p.textContent=label;
  const img=document.createElement('img');img.src=art[key];img.alt=label;
  document.getElementById('gallery').append(p,img);
 }
 const canvas=document.getElementById('map'), ctx=canvas.getContext('2d');
-const places=map.layers.find(l=>l.type==='objectgroup').objects;
-const vegetation=map.layers.find(l=>l.name==='Native growth').objects;
-const lampObjects=map.layers.find(l=>l.name==='Street lighting').objects;
+let places=map.layers.find(l=>l.type==='objectgroup').objects;
+let vegetation=map.layers.find(l=>l.name==='Native growth').objects;
+let lampObjects=map.layers.find(l=>l.name==='Street lighting').objects;
 const lampSprite=new Image();lampSprite.src=art.streetLamp;lampSprite.onload=()=>draw(selectedId);
 const plants=Object.fromEntries(['canopy','frond','pod'].map(k=>{
  const sprite=new Image();sprite.src=art[k];sprite.onload=()=>draw(selectedId);return [k,sprite];
@@ -248,7 +274,11 @@ const matureTree=new Image();matureTree.src=art.matureCanopy;matureTree.onload=(
 const img=new Image(); img.src='data:image/png;base64,${atlas.toString('base64')}';
 const skiff=new Image();skiff.src=art.pilot;skiff.onload=()=>draw(selectedId);
 let selectedId=0;
-for(const p of places)if(p.type==='generated_location')interiors[p.name]=p.properties.find(v=>v.name==='interior').value;
+function refreshInteriors(){
+ for(const key of Object.keys(interiors))delete interiors[key];
+ for(const p of places)interiors[p.name]=p.properties.find(v=>v.name==='interior')?.value;
+}
+refreshInteriors();
 function show(p){document.getElementById('title').textContent=p.properties[0].value;document.getElementById('story').textContent=p.properties[1].value;
 document.getElementById('sceneImage').src=art[interiors[p.name]];document.getElementById('scene').hidden=false;
 document.getElementById('enterHome').hidden=!interiors[p.name]?.startsWith('home');
@@ -269,12 +299,55 @@ for(const p of vegetation){
  if(sprite.complete&&sprite.naturalWidth)ctx.drawImage(sprite,p.x,p.y,p.width,p.height);
 }
 if(lampSprite.complete&&lampSprite.naturalWidth)for(const p of lampObjects)ctx.drawImage(lampSprite,p.x,p.y-8);
-if(skiff.complete&&skiff.naturalWidth)ctx.drawImage(skiff,55*16+14,22*16+20,164,93);
+if(activeDistrict.id==='center'&&skiff.complete&&skiff.naturalWidth)ctx.drawImage(skiff,55*16+14,22*16+20,164,93);
 for(const p of places.filter(p=>p.type==='story_location'||p.properties.some(v=>v.name==='featured'&&v.value))){const x=p.x+p.width/2,y=p.y+8;
 ctx.beginPath();ctx.arc(x,y,9,0,Math.PI*2);ctx.fillStyle=p.id===selected?'#ffca75':'#0c3347';ctx.fill();
 ctx.strokeStyle='#64f4df';ctx.lineWidth=1.5;ctx.stroke();ctx.fillStyle='#fff';ctx.font='bold 11px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(p.id,x,y);}}
 img.onload=()=>draw();
-for(const p of places.filter(p=>p.type==='story_location'||p.properties.some(v=>v.name==='featured'&&v.value))){const b=document.createElement('button');b.textContent=p.properties[0].value;b.onclick=()=>show(p);document.getElementById('buttons').appendChild(b);}
+function locationButtons(){
+ const list=document.getElementById('buttons');list.replaceChildren();
+ for(const p of places.filter(p=>p.type==='story_location'||p.properties.some(v=>v.name==='featured'&&v.value))){
+  const b=document.createElement('button');b.textContent=p.properties[0].value;b.onclick=()=>show(p);list.appendChild(b);
+ }
+}
+locationButtons();
+function updateNavigation(){
+ document.getElementById('districtName').textContent=activeDistrict.name;
+ for(const b of document.querySelectorAll('[data-dx]')){
+  b.disabled=!world.some(d=>d.x===activeDistrict.x+Number(b.dataset.dx)&&d.y===activeDistrict.y+Number(b.dataset.dy));
+ }
+ for(const b of document.querySelectorAll('[data-district]'))
+  b.setAttribute('aria-current',String(b.dataset.district===activeDistrict.id));
+}
+function switchDistrict(id){
+ const next=world.find(d=>d.id===id);if(!next||next===activeDistrict)return;
+ activeDistrict=next;map=next.map;
+ places=map.layers.find(l=>l.type==='objectgroup').objects;
+ vegetation=map.layers.find(l=>l.name==='Native growth').objects;
+ lampObjects=map.layers.find(l=>l.name==='Street lighting').objects;
+ selectedId=0;refreshInteriors();locationButtons();updateNavigation();
+ document.getElementById('title').textContent='Explore '+next.name;
+ document.getElementById('story').textContent='Select a building to inspect it.';
+ document.getElementById('scene').hidden=true;document.getElementById('enterHome').hidden=true;
+ draw();lightScene();resetTraffic();
+}
+function moveDistrict(dx,dy){
+ const next=world.find(d=>d.x===activeDistrict.x+dx&&d.y===activeDistrict.y+dy);
+ if(next)switchDistrict(next.id);
+}
+for(const b of document.querySelectorAll('[data-dx]'))
+ b.onclick=()=>moveDistrict(Number(b.dataset.dx),Number(b.dataset.dy));
+for(const d of world){
+ const b=document.createElement('button');b.textContent=d.name;b.dataset.district=d.id;
+ b.style.gridColumn=String(d.x+1);b.style.gridRow=String(d.y+1);
+ b.onclick=()=>switchDistrict(d.id);document.getElementById('districtGrid').appendChild(b);
+}
+updateNavigation();
+window.addEventListener('keydown',e=>{
+ if(document.getElementById('districtView').hidden||e.target?.matches?.('input,textarea,select'))return;
+ const delta={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key];
+ if(delta){e.preventDefault();moveDistrict(...delta);}
+});
 canvas.onclick=e=>{const r=canvas.getBoundingClientRect(),x=(e.clientX-r.left)*1152/r.width,y=(e.clientY-r.top)*800/r.height;
 const p=places.find(p=>x>=p.x&&x<=p.x+p.width&&y>=p.y&&y<=p.y+p.height);if(p)show(p);};
 ${interiorScript}

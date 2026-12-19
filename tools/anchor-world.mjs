@@ -33,7 +33,7 @@ function rng(seed) {
   let state=seed>>>0;
   return ()=>{state=(Math.imul(state,1664525)+1013904223)>>>0;return state/4294967296;};
 }
-export function generateDistrict(seed, landmarks) {
+export function generateDistrict(seed, landmarks, profile={}) {
   const random=rng(seed), {width:w,height:h}=districtSize;
   const used=new Uint8Array(w*h), road=new Uint8Array(w*h);
   const inside=(x,y)=>x>=0&&y>=0&&x<w&&y<h;
@@ -53,21 +53,23 @@ export function generateDistrict(seed, landmarks) {
   function addBuilding(x,y,bw,bh,interior,zone) {
     const id='lot-'+x+'-'+y;
     const featured=interior==='shop'||interior==='restaurant'||zone==='Port Works';
-    const label=interior==='shop'?'Portside Supply':interior==='restaurant'?'Lantern Kitchen':
+    let label=interior==='shop'?'Portside Supply':interior==='restaurant'?'Lantern Kitchen':
       interior==='industrial'?'East Dock Storage':zone==='Port Works'?'Dock Repair':zone+' '+(buildings.length+1);
+    if(profile.id&&profile.id!=='center')label=profile.name+' '+(buildings.length+1);
     buildings.push({id,name:label,x,y,w:bw,h:bh,featured,
       style:styles[interior],interior,zone,
       use:Object.keys(landUse).find(k=>landUse[k].includes(interior)),seed:Math.floor(random()*4294967296)});
     mark(used,x-1,y-1,bw+2,bh+2);
   }
   // Reserve street-facing commercial lots in the market quarter.
-  for(const [x,y,interior] of [[41,4,'shop'],[41,39,'restaurant']])
+  for(const [x,y,interior] of (profile.id&&profile.id!=='center'?[]:[[41,4,'shop'],[41,39,'restaurant']]))
     if(available(x,y,4,5))addBuilding(x,y,4,5,interior,'Market Quarter');
   for(const [left,right,zone] of [[1,22,'Lower Port'],[29,46,'Market Quarter'],[53,71,'Port Works']]) {
     for(const [top,bottom] of [[1,15],[21,32],[38,49]]) {
       for(let y=top+1;y+5<bottom;y+=7)for(let x=left+1;x+5<right;x+=7) {
         const bw=5,bh=5;
         if(!available(x,y,bw,bh))continue;
+        if(profile.density&&profile.density<1&&random()>profile.density)continue;
         const options=families[zone];
         let interior=options[Math.floor(random()*options.length)];
         const doorX=x+Math.floor(bw/2),doorY=y+bh;
@@ -131,7 +133,7 @@ export function generateDistrict(seed, landmarks) {
   }
   const plants=[], planted=new Uint8Array(w*h);
   // Mature native trees occupy several tiles, with clear space around roots.
-  for(let attempt=0;attempt<240;attempt++){
+  for(let attempt=0;attempt<240*(profile.greenery??1);attempt++){
     const size=random()<0.35?3:2;
     const x=attempt<100?Math.floor(random()*(22-size)):Math.floor(random()*(w-size));
     const y=Math.floor(random()*(h-size));

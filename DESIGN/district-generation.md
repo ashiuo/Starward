@@ -8,6 +8,10 @@ Build a curated top-down settlement generator for Anchor. The starter chapter us
 
 The working scale is **2 metres per tile**. The current 72 × 50 tile district covers **144 × 100 metres** or 1.44 hectares. This is one playable neighborhood around the port, with room to expand into adjacent districts later. A four-tile main street is 8 metres wide. Review these proportions in play before expanding the map.
 
+The preview now contains a connected **3 × 3 grid** of nine districts, spanning 432 × 300 metres. Streets meet at matching points on neighboring edges. Start in Lower Port and use the directional arrows or district map to move between blocks. Keyboard arrow keys also navigate while the district view is active.
+
+Canopy Gardens and Glass Garden Quarter emphasize greenery. Lantern Quarter focuses on food and shops. Foundry District, North Freight and Cargo Terminal emphasize industry. Old Habitats and South Port mix housing and local services. Each block has authored landmarks and a reproducible seed.
+
 ## Land use
 
 - Residential homes belong in Lower Port and the quieter parts of Market Quarter. Connect entrances to pedestrian paths.

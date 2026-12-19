@@ -90,6 +90,11 @@ function spawnVehicle(initial=false){
  const v=vehicles.at(-1);
  if(v.stop!==null&&v.distance>=v.stop-30)v.distance=0;
 }
+function resetTraffic(){
+ vehicles.length=0;trafficSeed=93741+activeDistrict.x*101+activeDistrict.y*1009;
+ for(let i=0;i<8;i++)spawnVehicle(true);
+ spawnClock=1;trafficLast=0;drawTraffic();startTraffic();
+}
 for(let i=0;i<8;i++)spawnVehicle(true);
 function drawTraffic(){
  const c=trafficCtx;c.clearRect(0,0,1152,800);

@@ -6,7 +6,7 @@ An exploration and storytelling space simulation. Begin as a young pilot raised 
 
 The current handoff lives in [DESIGN](DESIGN/README.md). Start with the story, world and art direction documents, then read the implementation handoff before making changes.
 
-The Anchor district is a standalone prototype. Its homes, walking and terminals are available in the preview. Integration with the main game and save system is still planned.
+The Anchor district grid is a standalone prototype. Navigate its nine blocks with the arrow controls or district map. Homes, walking, terminals, traffic and daylight are available in the preview. Integration with the main game and save system is still planned.
 
 ## Run locally
 

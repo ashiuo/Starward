@@ -11,6 +11,7 @@ The TypeScript game is in `src/scripts/` and the interface in `src/ui/`. Existin
 - `npm run generate:anchor` generates `public/anchor/anchor-district.json`, `preview.html` and the SVG art.
 - `tools/generate-anchor.mjs` exports the district, story markers and preview.
 - `tools/anchor-world.mjs` plans seeded neighborhood lots, access paths and native growth around authored landmarks.
+- `tools/anchor-districts.mjs` defines the nine-block grid, named landmarks and district profiles.
 - `tools/anchor-daylight.mjs` supplies the preview solar cycle and lighting overlay. Street lamps and land-use rules are part of the district plan.
 - `tools/anchor-streets.mjs` draws preview road markings, street labels, signs and facade windows. Storey counts and signs are exported as building properties.
 - `tools/anchor-traffic.mjs` provides lightweight preview hover traffic. The preview respects reduced-motion preferences and stops traffic animation when hidden.
@@ -19,7 +20,7 @@ The TypeScript game is in `src/scripts/` and the interface in `src/ui/`. Existin
 - `tools/anchor-terminals.mjs` provides the preview terminal and its in-memory demonstration state.
 - The self-contained preview is available at `/anchor/preview.html` during local development.
 
-The preview is separate from the main game. Home interiors, terminal state, the district and its solar clock are not yet integrated into the main gameplay or save system. The generator uses a fixed street layout with seeded lots and plant clusters. Terrain-aware ecology and broader world generation remain planned.
+The preview is separate from the main game. Home interiors, terminal state, the district grid and its solar clock are not yet integrated into the main gameplay or save system. The generator exports each block to `public/anchor/districts/` and the central block to `public/anchor/anchor-district.json`. The preview embeds the grid for offline navigation. Terrain-aware ecology and broader world generation remain planned.
 
 ## Suggested implementation order
 
