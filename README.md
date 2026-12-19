@@ -22,6 +22,7 @@ Open http://localhost:3012 for the game. Open http://localhost:3012/anchor/previ
 | Command | Purpose |
 | --- | --- |
 | `npm run generate:anchor` | Regenerate the district preview and art |
+| `node tools/generate-anchor.mjs 12345` | Generate a district with a specific seed |
 | `npm run build` | Build the game into `dist/` |
 | `npm run preview` | Serve the production build |
 | `npm run lint` | Type-check the TypeScript source |

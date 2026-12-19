@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { makeAnchorArt } from './anchor-art.mjs';
 import { interiorScript } from './anchor-interiors.mjs';
 import { terminalScript } from './anchor-terminals.mjs';
+import { generateDistrict } from './anchor-world.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'public', 'anchor');
@@ -26,7 +27,10 @@ const clear = (x, y, w, h) => {
   for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) if (occupied[j * W + i]) return false;
   return true;
 };
-let seed = 42017;
+const requestedSeed = process.argv[2] === undefined ? 42017 : Number(process.argv[2]);
+if (!Number.isSafeInteger(requestedSeed) || requestedSeed < 0 || requestedSeed > 4294967295)
+  throw new Error('Seed must be an unsigned 32-bit integer.');
+let seed = requestedSeed;
 const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
 
 // The packed Kenney sheet has 37 columns of 16-pixel tiles.
@@ -100,29 +104,33 @@ for (const p of places) {
 }
 // Salvage crates beside the yard, and street-level details.
 for (let i = 0; i < 7; i++) put('Details', 31 + i, 30, [569, 570, 573][i % 3]);
-for (const [left, right] of [[1, 21], [29, 45], [53, 70]]) {
-  for (const [top, bottom] of [[1, 14], [21, 31], [38, 48]]) {
-    for (let y = top + 1; y + 5 < bottom; y += 7) for (let x = left + 1; x + 5 < right; x += 7) {
-      if (!clear(x - 1, y - 1, 7, 7)) continue;
-      building(x, y, 5, 5, ['brick', 'concrete', 'sand'][Math.floor(random() * 3)]);
-    }
-  }
-}
+const district = generateDistrict(requestedSeed, places);
+for (let y=0;y<H;y++) for(let x=0;x<W;x++)
+  if(district.paths[y*W+x]) put('Ground',x,y,709);
+for (const p of district.buildings) building(p.x,p.y,p.w,p.h,p.style,p.interior==='market');
 for (let i = 0; i < 260; i++) {
   const x = Math.floor(random() * W), y = Math.floor(random() * H);
-  if (clear(x, y, 1, 1) && !layers.Buildings[y * W + x] && !layers.Streets[y * W + x]) {
+  if (clear(x, y, 1, 1) && !district.paths[y*W+x] && !layers.Buildings[y * W + x] && !layers.Streets[y * W + x]) {
     const props = [401, 402, 403, 500, 501, 569, 570, 573, 643, 675, 676, 677];
     put('Details', x, y, props[Math.floor(random() * props.length)]);
   }
 }
-const objects = places.map((p, i) => ({
-  id: i + 1, name: p.id, type: 'story_location', x: p.x * TILE, y: p.y * TILE,
+const objects = [...places, ...district.buildings].map((p, i) => ({
+  id: i + 1, name: p.id, type: i < places.length ? 'story_location' : 'generated_location', x: p.x * TILE, y: p.y * TILE,
   width: p.w * TILE, height: p.h * TILE, rotation: 0, visible: true,
-  properties: [{ name: 'label', type: 'string', value: p.name }, { name: 'story', type: 'string', value: p.story }],
+  properties: [{ name: 'label', type: 'string', value: p.name },
+    { name: 'story', type: 'string', value: p.story ?? ('A '+p.zone+' building.') },
+    ...(p.interior ? [{name:'interior',type:'string',value:p.interior}] : [])],
+}));
+const vegetation = district.plants.map((p,i)=>({
+  id:objects.length+i+1,name:p.species,type:'native_plant',x:p.x*TILE,y:p.y*TILE,
+  width:TILE,height:TILE,rotation:0,visible:true,
+  properties:[{name:'species',type:'string',value:p.species}],
 }));
 const map = {
   type: 'map', version: '1.10', tiledversion: '1.10.2', orientation: 'orthogonal', renderorder: 'right-down',
-  width: W, height: H, tilewidth: TILE, tileheight: TILE, infinite: false, nextlayerid: 6, nextobjectid: objects.length + 1,
+  width: W, height: H, tilewidth: TILE, tileheight: TILE, infinite: false, nextlayerid: 7, nextobjectid: objects.length + vegetation.length + 1,
+  properties:[{name:'seed',type:'string',value:String(requestedSeed)}],
   tilesets: [{ firstgid: 1, name: 'Kenney Modern City', tilewidth: TILE, tileheight: TILE,
     tilecount: 1036, columns: COLS, image: 'kenney-city.png', imagewidth: 592, imageheight: 448 }],
   layers: [
@@ -130,6 +138,7 @@ const map = {
       id: i + 1, name, type: 'tilelayer', width: W, height: H, x: 0, y: 0, opacity: 1, visible: true, data,
     })),
     { id: 5, name: 'Story locations', type: 'objectgroup', x: 0, y: 0, opacity: 1, visible: true, objects },
+    { id: 6, name: 'Native growth', type: 'objectgroup', x: 0, y: 0, opacity: 1, visible: true, objects: vegetation },
   ],
 };
 writeFileSync(join(out, 'anchor-district.json'), JSON.stringify(map));
@@ -164,7 +173,7 @@ dialog::backdrop{background:#030b16b8}
 button:disabled{opacity:.45;cursor:default}
 @media(max-width:720px){main{grid-template-columns:1fr}}
 </style>
-<header><h1>Anchor · Lower Port District</h1><p>District concept preview · Select a numbered location.</p></header>
+<header><h1>Anchor - Lower Port District</h1><p>District preview | Seed ${requestedSeed} | Select a building or numbered landmark.</p></header>
 <div id="districtView"><main><div class="map"><canvas id="map" width="1152" height="800"></canvas></div>
 <aside><b>Story locations</b><div id="buttons"></div><h3 id="title">Explore Anchor</h3><p id="story">Choose a location to read its story.</p>
 <div id="scene" hidden><img id="sceneImage" alt="Interior concept"></div>
@@ -196,9 +205,14 @@ for(const [key,label] of [['pilot','Elenar’s rebuilt skiff'],['courier','Couri
 }
 const canvas=document.getElementById('map'), ctx=canvas.getContext('2d');
 const places=map.layers.find(l=>l.type==='objectgroup').objects;
+const vegetation=map.layers.find(l=>l.name==='Native growth').objects;
+const plants=Object.fromEntries(['canopy','frond','pod'].map(k=>{
+ const sprite=new Image();sprite.src=art[k];sprite.onload=()=>draw(selectedId);return [k,sprite];
+}));
 const img=new Image(); img.src='data:image/png;base64,${atlas.toString('base64')}';
 const skiff=new Image();skiff.src=art.pilot;skiff.onload=()=>draw(selectedId);
 let selectedId=0;
+for(const p of places)if(p.type==='generated_location')interiors[p.name]=p.properties.find(v=>v.name==='interior').value;
 function show(p){document.getElementById('title').textContent=p.properties[0].value;document.getElementById('story').textContent=p.properties[1].value;
 document.getElementById('sceneImage').src=art[interiors[p.name]];document.getElementById('scene').hidden=false;
 document.getElementById('enterHome').hidden=!interiors[p.name]?.startsWith('home');
@@ -210,12 +224,13 @@ ctx.clearRect(0,0,1152,800);
 for(const l of map.layers.filter(l=>l.type==='tilelayer'))for(let i=0;i<l.data.length;i++){
 const n=l.data[i]-1;if(n<0)continue;
 ctx.drawImage(img,(n%37)*16,Math.floor(n/37)*16,16,16,(i%72)*16,Math.floor(i/72)*16,16,16);}
+for(const p of vegetation){const sprite=plants[p.name];if(sprite.complete&&sprite.naturalWidth)ctx.drawImage(sprite,p.x,p.y);}
 if(skiff.complete&&skiff.naturalWidth)ctx.drawImage(skiff,55*16+14,22*16+20,164,93);
-for(const p of places){const x=p.x+p.width/2,y=p.y+8;
+for(const p of places.filter(p=>p.type==='story_location')){const x=p.x+p.width/2,y=p.y+8;
 ctx.beginPath();ctx.arc(x,y,9,0,Math.PI*2);ctx.fillStyle=p.id===selected?'#ffca75':'#0c3347';ctx.fill();
 ctx.strokeStyle='#64f4df';ctx.lineWidth=1.5;ctx.stroke();ctx.fillStyle='#fff';ctx.font='bold 11px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(p.id,x,y);}}
 img.onload=()=>draw();
-for(const p of places){const b=document.createElement('button');b.textContent=p.id+'. '+p.properties[0].value;b.onclick=()=>show(p);document.getElementById('buttons').appendChild(b);}
+for(const p of places.filter(p=>p.type==='story_location')){const b=document.createElement('button');b.textContent=p.id+'. '+p.properties[0].value;b.onclick=()=>show(p);document.getElementById('buttons').appendChild(b);}
 canvas.onclick=e=>{const r=canvas.getBoundingClientRect(),x=(e.clientX-r.left)*1152/r.width,y=(e.clientY-r.top)*800/r.height;
 const p=places.find(p=>x>=p.x&&x<=p.x+p.width&&y>=p.y&&y<=p.y+p.height);if(p)show(p);};
 ${interiorScript}

@@ -9,13 +9,14 @@ The TypeScript game is in `src/scripts/` and the interface in `src/ui/`. Existin
 ## Standalone prototype
 
 - `npm run generate:anchor` generates `public/anchor/anchor-district.json`, `preview.html` and the SVG art.
-- `tools/generate-anchor.mjs` builds the fixed district, story markers and deterministic filler.
+- `tools/generate-anchor.mjs` exports the district, story markers and preview.
+- `tools/anchor-world.mjs` plans seeded neighborhood lots, access paths and native growth around authored landmarks.
 - `tools/anchor-art.mjs` creates original interior and ship concept art.
 - `tools/anchor-interiors.mjs` provides walking, collision and object inspection in the preview.
 - `tools/anchor-terminals.mjs` provides the preview terminal and its in-memory demonstration state.
 - The self-contained preview is available at `/anchor/preview.html` during local development.
 
-The preview is separate from the main game. Home interiors, terminal state and the district are not yet integrated into the main gameplay or save system. The preview uses a fixed layout. It does not implement the proposed general generator or native ecology.
+The preview is separate from the main game. Home interiors, terminal state and the district are not yet integrated into the main gameplay or save system. The generator uses a fixed street layout with seeded lots and plant clusters. Terrain-aware ecology and broader world generation remain planned.
 
 ## Suggested implementation order
 

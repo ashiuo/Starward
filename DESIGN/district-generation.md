@@ -38,4 +38,10 @@ Use weighted choices within each family. Vary materials, furniture arrangements,
 - Story landmarks survive generation and remain reachable.
 - Test multiple seeds at phone scale and inspect density and contrast.
 
-The current generator is a fixed district prototype with deterministic filler. A generalized multi-family generator and ecological simulation remain future work.
+The current prototype preserves authored landmarks and generates seeded lots from three neighborhood families. It connects southern entrances to streets with paths and places clustered native plant markers in open space. Generated homes can be entered in the preview. The plant sprites render in the preview, while the Tiled export records their positions and species as objects.
+
+This remains a small district prototype. Terrain-aware ecology, varied lot geometry, general world generation and main-game integration remain future work.
+
+## Try a seed
+
+Run `node tools/generate-anchor.mjs 12345` to replace the local preview and map with a district using that unsigned 32-bit seed. Run `npm run generate:anchor` to restore the default seed. Commit generated outputs only when intentionally changing the shared preview.

@@ -88,8 +88,26 @@ export function makeAnchorArt() {
     if(kind==='hauler') {box(14,31,19,18,ink);box(16,33,15,14,wood);box(87,31,19,18,ink);box(89,33,15,14,wood);}
     return svg(120,68);
   }
+  function plant(kind) {
+    shapes=[];
+    box(5,13,7,2,'#34434c');box(7,9,3,5,'#705d50');
+    if(kind==='canopy') {
+      box(2,5,12,6,'#254a43');box(4,2,8,9,'#356457');
+      box(1,6,5,4,'#356457');box(10,4,5,5,'#254a43');
+      box(5,3,5,3,'#659481');box(3,6,4,2,'#527e6c');box(10,5,3,2,'#527e6c');
+    } else if(kind==='frond') {
+      box(7,5,2,8,'#659481');box(3,4,5,3,'#527e6c');box(1,3,3,3,'#65576d');
+      box(9,3,4,4,'#527e6c');box(12,2,3,3,'#65576d');
+      box(3,8,4,2,'#659481');box(9,8,5,2,'#659481');
+    } else {
+      box(4,7,8,5,'#254a43');box(5,5,6,6,'#65576d');box(6,3,4,3,'#827387');
+      box(6,6,2,2,'#79b9a6');box(10,8,3,3,'#65576d');
+    }
+    return svg(16,16);
+  }
   return Object.fromEntries([
     ...['home','homePort','homeMarket','workshop','market','hangar'].map(k=>[k,room(k)]),
     ...['pilot','courier','hauler'].map(k=>[k,ship(k)]),
+    ...['canopy','frond','pod'].map(k=>[k,plant(k)]),
   ]);
 }
