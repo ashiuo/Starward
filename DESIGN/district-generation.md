@@ -62,6 +62,8 @@ The current prototype preserves authored landmarks and generates seeded lots fro
 
 This remains a small district prototype. Terrain-aware ecology, varied lot geometry, general world generation and main-game integration remain future work.
 
+Lower Port includes smaller residential infill lots. Mature trees occupy two- or three-tile footprints, with smaller plants between them. Plant footprints avoid buildings, roads and access paths.
+
 ## Try a seed
 
 Run `node tools/generate-anchor.mjs 12345` to replace the local preview and map with a district using that unsigned 32-bit seed. Run `npm run generate:anchor` to restore the default seed. Commit generated outputs only when intentionally changing the shared preview.

@@ -84,6 +84,25 @@ export function generateDistrict(seed, landmarks) {
       }
     }
   }
+  // Smaller homes fill leftover residential lots without blocking access.
+  let infill=0;
+  for(let y=2;y<h-5&&infill<7;y++)for(let x=2;x<20&&infill<7;x++){
+    if(!available(x,y,3,4))continue;
+    const doorX=x+1,doorY=y+4;
+    const distance=Math.min(...streets.vertical.map(v=>Math.max(v-doorX,0,doorX-v-3)),
+      ...streets.horizontal.map(v=>Math.max(v-doorY,0,doorY-v-3)));
+    if(distance>6)continue;
+    addBuilding(x,y,3,4,random()<0.5?'home':'homePort','Lower Port');
+    infill++;x+=3;
+  }
+  for(let y=2;y<h-4&&infill<11;y++)for(let x=2;x<20&&infill<11;x++){
+    if(!available(x,y,3,3))continue;
+    const doorX=x+1,doorY=y+3;
+    const distance=Math.min(...streets.vertical.map(v=>Math.max(v-doorX,0,doorX-v-3)),
+      ...streets.horizontal.map(v=>Math.max(v-doorY,0,doorY-v-3)));
+    if(distance>6)continue;
+    addBuilding(x,y,3,3,'home','Lower Port');infill++;x+=3;
+  }
   // Cluster native growth in open soil, emphasizing the settlement's edges.
   const blocked=new Uint8Array(w*h),paths=new Uint8Array(w*h);
   for(const p of [...landmarks,...buildings])mark(blocked,p.x,p.y,p.w,p.h);
@@ -111,6 +130,18 @@ export function generateDistrict(seed, landmarks) {
     if(found!==-1&&!road[start])paths[start]=1;
   }
   const plants=[], planted=new Uint8Array(w*h);
+  // Mature native trees occupy several tiles, with clear space around roots.
+  for(let attempt=0;attempt<240;attempt++){
+    const size=random()<0.35?3:2;
+    const x=attempt<100?Math.floor(random()*(22-size)):Math.floor(random()*(w-size));
+    const y=Math.floor(random()*(h-size));
+    let free=true;
+    for(let j=y;j<y+size;j++)for(let i=x;i<x+size;i++)
+      if(used[j*w+i]||paths[j*w+i]||planted[j*w+i])free=false;
+    if(!free)continue;
+    for(let j=y;j<y+size;j++)for(let i=x;i<x+size;i++)planted[j*w+i]=1;
+    plants.push({x,y,species:'canopy',size});
+  }
   for(let attempt=0;attempt<75;attempt++) {
     const cx=Math.floor(random()*w),cy=Math.floor(random()*h);
     const edge=cx<3||cx>w-5||cy<3||cy>h-5;
@@ -120,7 +151,7 @@ export function generateDistrict(seed, landmarks) {
       const x=cx+Math.floor(random()*5)-2,y=cy+Math.floor(random()*5)-2;
       if(!inside(x,y)||used[y*w+x]||paths[y*w+x]||planted[y*w+x])continue;
       planted[y*w+x]=1;
-      plants.push({x,y,species});
+      plants.push({x,y,species,size:1});
     }
   }
   const lamps=[];

@@ -118,10 +118,25 @@ export function makeAnchorArt() {
     box(10,3,6,4,ink);box(11,4,4,2,gold);
     return svg(16,24);
   }
+  function matureCanopy() {
+    shapes=[];
+    box(17,37,17,8,'#34483f');box(21,27,7,16,'#705d50');
+    box(13,29,11,5,'#705d50');box(25,26,10,5,'#705d50');
+    for(const [x,y,w,h] of [[4,13,15,17],[11,6,20,23],[23,8,19,23],[32,15,13,17],[9,23,21,12],[23,24,16,12]]){
+      box(x,y,w,h,'#254a43');box(x+2,y-2,w-4,h-3,'#356457');
+      box(x+3,y-1,Math.max(3,w-9),3,'#527e6c');
+    }
+    for(const [x,y] of [[12,10],[20,6],[29,11],[7,17],[17,17],[25,16],[35,19],[13,25],[25,25]]){
+      box(x,y,5,3,'#659481');box(x+3,y+3,3,2,'#527e6c');
+    }
+    box(30,29,3,3,'#65576d');box(31,29,1,1,'#79b9a6');
+    return svg(48,48);
+  }
   return Object.fromEntries([
     ...['home','homePort','homeMarket','workshop','market','shop','restaurant','industrial','hangar'].map(k=>[k,room(k)]),
     ...['pilot','courier','hauler'].map(k=>[k,ship(k)]),
     ...['canopy','frond','pod'].map(k=>[k,plant(k)]),
     ['streetLamp',streetLamp()],
+    ['matureCanopy',matureCanopy()],
   ]);
 }

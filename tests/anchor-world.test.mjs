@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { generateDistrict, districtSize, streets, tileMeters, landUse, facadeLayout } from '../tools/anchor-world.mjs';
 import { daylightAt, morningLight } from '../tools/anchor-daylight.mjs';
-import { trafficRoute, trafficPosition } from '../tools/anchor-traffic.mjs';
+import { trafficRoute, trafficPosition, parkedPosition } from '../tools/anchor-traffic.mjs';
 
 const map=JSON.parse(readFileSync(new URL('../public/anchor/anchor-district.json',import.meta.url),'utf8'));
 const landmarks=map.layers.find(l=>l.name==='Story locations').objects
@@ -31,13 +31,13 @@ test('buildings, vegetation and access paths stay clear across seeds',()=>{
         blocked.add(cell);
       }
     }
-    for(const p of plants){
-      assert.ok(p.x>=0&&p.y>=0&&p.x<width&&p.y<height);
-      assert.ok(!blocked.has(p.y*width+p.x));
-      assert.ok(!isRoad(p.x,p.y));
-      assert.equal(paths[p.y*width+p.x],0);
+    const plantCells=new Set();
+    for(const p of plants)for(let y=p.y;y<p.y+p.size;y++)for(let x=p.x;x<p.x+p.size;x++){
+      assert.ok(x>=0&&y>=0&&x<width&&y<height);
+      const cell=y*width+x;
+      assert.ok(!blocked.has(cell)&&!plantCells.has(cell)&&!isRoad(x,y));
+      assert.equal(paths[cell],0);plantCells.add(cell);
     }
-    const plantCells=new Set(plants.map(p=>p.y*width+p.x));
     for(const p of lamps){
       const cell=p.y*width+p.x;
       assert.ok(p.x>=0&&p.y>=0&&p.x<width&&p.y<height);
@@ -103,13 +103,20 @@ test('morning sunlight rises and fades, and hover traffic stays on streets',()=>
   assert.equal(morningLight(5),0);
   assert.equal(morningLight(7.5),1);
   assert.equal(morningLight(11),0);
-  for(const reverse of [false,true]){
-    const route=trafficRoute(reverse);
+  for(let entry=0;entry<8;entry++)for(const crossing of [-1,0,1])for(const turn of [-1,1]){
+    const route=trafficRoute(entry,crossing,turn);
     assert.ok(route.length>0);
-    for(let d=0;d<route.length;d+=2){
+    for(let d=1;d<route.length;d+=2){
       const p=trafficPosition(route,d);
       assert.ok(isRoad(Math.floor(p.x/16),Math.floor(p.y/16)));
       assert.ok(Number.isFinite(p.angle));
     }
+    const start=trafficPosition(route,0),end=trafficPosition(route,route.length);
+    assert.ok(start.x===0||start.x===1152||start.y===0||start.y===800);
+    assert.ok(end.x===0||end.x===1152||end.y===0||end.y===800);
+    const angleChange=Math.abs(Math.sin(end.angle-start.angle));
+    assert.ok(crossing<0?angleChange<0.01:angleChange>0.99);
+    const stop=route.length/2,center=trafficPosition(route,stop),bay=parkedPosition(route,stop,stop);
+    assert.ok(Math.abs(Math.hypot(bay.x-center.x,bay.y-center.y)-10)<0.01);
   }
 });

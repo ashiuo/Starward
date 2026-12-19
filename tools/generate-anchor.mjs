@@ -140,7 +140,7 @@ const objects = [...places, ...district.buildings].map((p, i) => {
 });
 const vegetation = district.plants.map((p,i)=>({
   id:objects.length+i+1,name:p.species,type:'native_plant',x:p.x*TILE,y:p.y*TILE,
-  width:TILE,height:TILE,rotation:0,visible:true,
+  width:TILE*p.size,height:TILE*p.size,rotation:0,visible:true,
   properties:[{name:'species',type:'string',value:p.species}],
 }));
 const lamps = district.lamps.map((p,i)=>({
@@ -244,6 +244,7 @@ const lampSprite=new Image();lampSprite.src=art.streetLamp;lampSprite.onload=()=
 const plants=Object.fromEntries(['canopy','frond','pod'].map(k=>{
  const sprite=new Image();sprite.src=art[k];sprite.onload=()=>draw(selectedId);return [k,sprite];
 }));
+const matureTree=new Image();matureTree.src=art.matureCanopy;matureTree.onload=()=>draw(selectedId);
 const img=new Image(); img.src='data:image/png;base64,${atlas.toString('base64')}';
 const skiff=new Image();skiff.src=art.pilot;skiff.onload=()=>draw(selectedId);
 let selectedId=0;
@@ -260,7 +261,13 @@ for(const l of map.layers.filter(l=>l.type==='tilelayer'))for(let i=0;i<l.data.l
 const n=l.data[i]-1;if(n<0)continue;
 ctx.drawImage(img,(n%37)*16,Math.floor(n/37)*16,16,16,(i%72)*16,Math.floor(i/72)*16,16,16);}
 drawStreetDetails(ctx);drawFacadeDetails(ctx,places,facadeLayout);
-for(const p of vegetation){const sprite=plants[p.name];if(sprite.complete&&sprite.naturalWidth)ctx.drawImage(sprite,p.x,p.y);}
+for(const p of vegetation){
+ const sprite=p.width>16?matureTree:plants[p.name];
+ if(p.width>16){
+  ctx.fillStyle='#40584e';ctx.fillRect(p.x+2,p.y+4,p.width-4,p.height-6);
+ }
+ if(sprite.complete&&sprite.naturalWidth)ctx.drawImage(sprite,p.x,p.y,p.width,p.height);
+}
 if(lampSprite.complete&&lampSprite.naturalWidth)for(const p of lampObjects)ctx.drawImage(lampSprite,p.x,p.y-8);
 if(skiff.complete&&skiff.naturalWidth)ctx.drawImage(skiff,55*16+14,22*16+20,164,93);
 for(const p of places.filter(p=>p.type==='story_location'||p.properties.some(v=>v.name==='featured'&&v.value))){const x=p.x+p.width/2,y=p.y+8;
