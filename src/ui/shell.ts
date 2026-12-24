@@ -1066,13 +1066,16 @@ export class StarwardShell {
     if (!poi) { this.leaveSurface(); return; }
     if (!this.surfaceScene) {
       this.mapEl.innerHTML = `<section class="planet-surface-view" aria-label="Planetary surface">
-        <header><div><div class="popup-kicker">PLANETARY EXPEDITION</div><h1>${escapeHtml(poi.name)}</h1><p>WASD / arrows to walk · click terrain to move</p></div>
+        <header><div><div class="popup-kicker">PLANETARY EXPEDITION</div><h1>${escapeHtml(poi.name)}</h1><p>WASD / arrows · click or tap terrain · drag the touch pad to walk</p></div>
         <button class="primary" data-action="surface-exit">Return to orbit</button></header>
-        <div class="surface-canvas-wrap"><canvas id="planet-surface-canvas" aria-label="Walkable planetary terrain"></canvas></div>
+        <div class="surface-canvas-wrap"><div class="surface-playfield"><canvas id="planet-surface-canvas" aria-label="Scrollable planetary terrain"></canvas>
+          <div class="surface-trackpad" aria-label="Touch movement pad" role="group"><span class="surface-trackpad-knob"></span></div>
+        </div></div>
         <div id="surface-operations" class="surface-operations"></div></section>`;
       const canvas = this.mapEl.querySelector<HTMLCanvasElement>('#planet-surface-canvas');
       if (canvas) this.surfaceScene = new PlanetSurfaceScene(canvas, poi, this.state.sector.seed, () => this.renderSurfaceOperations(), nodeId,
-        this.state.surfaceVisit, (position) => { this.state.surfaceVisit = { nodeId, poiId, ...position }; });
+        this.state.surfaceVisit, (position) => { this.state.surfaceVisit = { nodeId, poiId, ...position }; },
+        this.mapEl.querySelector<HTMLElement>('.surface-trackpad'));
     }
     this.renderSurfaceOperations();
   }

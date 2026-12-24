@@ -244,7 +244,19 @@ h3 {
 @keyframes surface-launch { from { opacity:0; transform:translateY(0); } to { opacity:1; transform:translateY(-3%); } }
 @media(prefers-reduced-motion:reduce) { .planet-surface-view::after, .planet-surface-view::before, .anchor-world-view.anchor-launching::before, .anchor-world-view.anchor-launching::after { animation:none; display:none; } }
 .surface-canvas-wrap { flex:1; min-height:0; display:grid; place-items:center; overflow:hidden; container-type:size; }
-#planet-surface-canvas { width:min(100cqw,calc(100cqh * 16 / 9)); height:auto; aspect-ratio:16/9; image-rendering:pixelated; border:2px solid #456278; outline:none; cursor:crosshair; }
+.surface-playfield { position:relative; width:min(100cqw,calc(100cqh * 16 / 9)); aspect-ratio:16/9; }
+#planet-surface-canvas { display:block; width:100%; height:100%; image-rendering:pixelated; border:2px solid #456278; outline:none; cursor:crosshair; }
+.surface-trackpad { display:none; position:absolute; left:clamp(8px,2%,20px); bottom:clamp(8px,3%,22px);
+  width:clamp(68px,15vw,116px); aspect-ratio:1; border:1px solid #b7e9ed65; border-radius:50%;
+  background:radial-gradient(circle, #6cc8cc20 0 30%, #10273538 31% 62%, #78d9df28 63% 65%, #10273535 66%);
+  box-shadow:inset 0 0 12px #07111e44; touch-action:none; user-select:none; -webkit-user-select:none; }
+.surface-trackpad::before, .surface-trackpad::after { content:""; position:absolute; background:#c5eff14a; pointer-events:none; }
+.surface-trackpad::before { width:1px; height:76%; left:50%; top:12%; }
+.surface-trackpad::after { height:1px; width:76%; top:50%; left:12%; }
+.surface-trackpad-knob { position:absolute; z-index:1; left:35%; top:35%; width:30%; height:30%; border-radius:50%;
+  border:1px solid #bdebef90; background:#7dcbd06b; transform:translate(var(--stick-x,0%),var(--stick-y,0%)); pointer-events:none; }
+.surface-trackpad.active { border-color:#bcf7f5aa; background-color:#4b8d9630; }
+@media (any-pointer:coarse) { .surface-trackpad { display:block; } }
 .surface-operations { max-height:28vh; overflow:auto; padding:8px 12px; border:1px solid #29445a; border-radius:8px; background:#0b1b2a; }
 .surface-site { display:flex; align-items:center; flex-wrap:wrap; gap:8px; border-top:1px solid #29445a; padding:5px 0; }
 .surface-site span { flex:1; }

@@ -1,5 +1,6 @@
 import { createDefaultCalendarState } from './calendar';
 import { createAnchorProgress } from './anchor';
+import { clampSurface, SURFACE_WORLD } from './surfaceWorld';
 import { getShipSkillPools } from './cards';
 import { getGoodDef, GOODS_CATALOG, sanitizePhysicalGoodsMap, type GoodId } from './goods';
 import { getOrbitalPoi } from './orbits';
@@ -1348,7 +1349,7 @@ export function hydrateState(raw: unknown, slotIdFallback: SaveSlotId = 'slot-1'
     ...(obj.surfaceVisit && Number.isInteger(obj.surfaceVisit.nodeId) && typeof obj.surfaceVisit.poiId === 'string' &&
       Number.isFinite(obj.surfaceVisit.x) && Number.isFinite(obj.surfaceVisit.y)
       ? { surfaceVisit: { nodeId: obj.surfaceVisit.nodeId, poiId: obj.surfaceVisit.poiId,
-        x: Math.max(3, Math.min(237, obj.surfaceVisit.x)), y: Math.max(3, Math.min(132, obj.surfaceVisit.y)) } } : {}),
+        x: clampSurface(obj.surfaceVisit.x, 3, SURFACE_WORLD.width - 3), y: clampSurface(obj.surfaceVisit.y, 3, SURFACE_WORLD.height - 3) } } : {}),
     lifetimeCredits: Math.max(0, Number(obj.lifetimeCredits) || 0),
     data: Math.max(0, Number(obj.data) || 0),
     darkMatter: Math.max(0, Math.floor(Number(obj.darkMatter) || 0)),

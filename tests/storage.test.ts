@@ -29,6 +29,7 @@ interface MockStoreOptions {
   failDeleteAbort?: boolean;
   writeDelayMs?: number;
   writeDelayBySlot?: Map<string, number>;
+  holdWrite?: (slotId: string, complete: () => void) => void;
   throwInvalidStateOnTx?: boolean;
 }
 
@@ -208,7 +209,7 @@ class FakeIDBDatabase {
           }
 
           const delay = this.env.opts.writeDelayBySlot?.get(recordKey) ?? this.env.opts.writeDelayMs ?? 0;
-          setTimeout(() => {
+          const completeWrite = () => {
             try {
               if (this.env.opts.failWriteRequest) {
                 const e = new Error('Simulated quota exceeded');
@@ -246,7 +247,9 @@ class FakeIDBDatabase {
                 this.env.endSlotTx(recordKey);
               }
             }
-          }, delay);
+          };
+          if (this.env.opts.holdWrite) this.env.opts.holdWrite(recordKey, completeWrite);
+          else setTimeout(completeWrite, delay);
 
           return req as unknown as IDBRequest;
         },
@@ -465,10 +468,15 @@ test('connection recovers automatically after close, versionchange, or InvalidSt
 
 test('overlapping saveSlot calls serialize per slot, preserve newest state, and do not block other slots', async () => {
   const env = new FakeIndexedDbEnvironment();
-  env.opts.writeDelayBySlot = new Map([
-    ['slot-1', 50],
-    ['slot-2', 5],
-  ]);
+  let releaseFirstWrite: (() => void) | undefined;
+  let notifyStarted!: () => void;
+  const firstWriteStarted = new Promise<void>(resolve => { notifyStarted = resolve; });
+  env.opts.holdWrite = (slot, complete) => {
+    if (slot === 'slot-1' && !releaseFirstWrite) {
+      releaseFirstWrite = complete;
+      notifyStarted();
+    } else queueMicrotask(complete);
+  };
   installFakeIdb(env);
 
   const s1a = createFreshState('slot-1', 50_000);
@@ -483,13 +491,20 @@ test('overlapping saveSlot calls serialize per slot, preserve newest state, and 
 
   const completionOrder: string[] = [];
   const p1 = saveSlot(s1a, 50_000).then(() => completionOrder.push('s1a'));
-  // Yield slightly so p1 enters its async IDB write while overlapping p2/p3 + slot-2 arrive.
-  await new Promise((r) => setTimeout(r, 10));
+  await firstWriteStarted;
   const p2 = saveSlot(s1b, 50_010).then(() => completionOrder.push('s1b'));
   const p3 = saveSlot(s1c, 50_020).then(() => completionOrder.push('s1c'));
   const pOtherSlot = saveSlot(s2, 50_005).then(() => completionOrder.push('s2'));
 
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const otherFinished = await Promise.race([
+    pOtherSlot.then(() => true),
+    new Promise<boolean>(resolve => { timeout = setTimeout(() => resolve(false), 2000); }),
+  ]);
+  clearTimeout(timeout);
+  releaseFirstWrite!();
   await Promise.all([p1, p2, p3, pOtherSlot]);
+  assert.equal(otherFinished, true, 'slot-2 must finish while slot-1 is held');
 
   assert.equal(env.maxConcurrentWritesBySlot.get('slot-1'), 1, 'slot-1 must never run concurrent IDB writes');
   assert.equal(completionOrder[0], 's2', 'slot-2 fast write must finish without waiting for slow slot-1 writes');
