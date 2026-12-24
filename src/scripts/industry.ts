@@ -1,4 +1,5 @@
 import { STARWARD_HOUR_MS } from './calendar';
+import { advanceSurfaceRig } from './surfaceRigSim';
 import {
   getGoodDef,
   isValidPhysicalGoodId,
@@ -1449,6 +1450,7 @@ export function advanceSectorIndustry(
   for (const node of state.sector.nodes) {
     if (!node.system) continue;
     for (const poi of node.system.pois) {
+      if (poi.surfaceRig) advanceSurfaceRig(poi, dtSimMs);
       if (poi.facilities && poi.facilities.length > 0) {
         const res = advancePoiIndustry(poi, dtSimMs, simTimeMs, state);
         completedJobs += res.completedJobs;

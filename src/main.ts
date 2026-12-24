@@ -7,6 +7,11 @@ import { initAndLoadActiveState } from './scripts/storage';
 import { initTextSizePreference } from './ui/displaySettings';
 import { OrientationController } from './ui/orientation';
 import { StarwardShell } from './ui/shell';
+import type { OfflineReturnSummary } from './scripts/types';
+
+function needsOfflineDebrief(summary: OfflineReturnSummary): boolean {
+  return summary.elapsedRealSec >= 300 || summary.completedActivities.length > 0 || summary.cancelledScheduled.length > 0;
+}
 
 function renderBootStorageError(root: HTMLElement, err: unknown, onRetry: () => void): void {
   const message = err instanceof Error ? err.message : String(err ?? 'Unknown storage failure');
@@ -90,6 +95,7 @@ async function bootstrap(): Promise<void> {
   }
 
   applyOfflineProgress(state, state.lastTick || now, now);
+  if (state.pendingOfflineSummary && !needsOfflineDebrief(state.pendingOfflineSummary)) state.pendingOfflineSummary = null;
   const startupOutcomes = advanceSimulation(state, now);
   const shell = new StarwardShell(state);
   shellRef = shell;
@@ -148,7 +154,8 @@ async function bootstrap(): Promise<void> {
           if (t - suspendedAt >= 15000) {
             const summary = applyOfflineProgress(shell.getState(), suspendedAt, t);
             if (getUnacknowledgedCriticalEvents(shell.getState()).length) shell.setInitialPopup({ type: 'criticalAlerts' });
-            else if (summary) shell.setInitialPopup({ type: 'offlineSummary' });
+            else if (summary && needsOfflineDebrief(summary)) shell.setInitialPopup({ type: 'offlineSummary' });
+            else if (summary) shell.getState().pendingOfflineSummary = null;
           }
           else {
             const outcomes = advanceSimulation(shell.getState(), t);

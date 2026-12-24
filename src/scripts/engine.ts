@@ -60,6 +60,7 @@ import {
   setPowerProfile,
 } from './power';
 import {
+  buildHubMeta,
   calculateDistanceLy,
   createRandomSystemPoi,
   ensureNodeSystem,
@@ -1509,9 +1510,10 @@ export function settlePlanetOutpost(
   if (accessErr) return accessErr;
 
   const node = state.sector.nodes.find((n) => n.id === nodeId);
-  const poi = node?.system?.pois.find((p) => p.id === poiId && p.hub);
-  if (!node || !poi || !poi.hub) return {};
-  if (poi.hub.outpostSettled) return { toast: 'Outpost already established on this planet.', sound: 'warn' };
+  const poi = node?.system?.pois.find((p) => p.id === poiId && p.kind === 'planet');
+  if (!node || !poi || poi.subtitle.includes('Gas Giant')) return { toast: 'This body cannot host a surface outpost.', sound: 'warn' };
+  if (!poi.hub && !poi.explored) return { toast: 'Survey the surface before establishing an outpost.', sound: 'warn' };
+  if (poi.hub?.outpostSettled) return { toast: 'Outpost already established on this planet.', sound: 'warn' };
 
   const crCost = INITIAL_PRICES.outpost.settleCredits;
   const ratNeed = INITIAL_PRICES.outpost.settleRations;
@@ -1530,6 +1532,12 @@ export function settlePlanetOutpost(
   consumeShipCargo(state, 'rations', ratNeed);
   consumeShipCargo(state, 'water', watNeed);
 
+  if (!poi.hub) {
+    poi.frontierOutpost = true;
+    poi.hasCommercialInfrastructure = false;
+    poi.hub = buildHubMeta('Frontier', state.sector.depth);
+  }
+
   poi.explored = true;
   poi.installationsRevealed = true;
   poi.hub.outpostSettled = true;
@@ -1541,7 +1549,7 @@ export function settlePlanetOutpost(
   if (!poi.facilities || poi.facilities.length === 0) {
     poi.facilities = generatePoiFacilities(state.sector.depth, nodeId, poi, poi.ownership!);
   }
-  shiftReputation(state, poi.hub.faction, 8);
+  if (!poi.frontierOutpost) shiftReputation(state, poi.hub.faction, 8);
   const msg = `Settled Frontier Outpost on ${poi.name}! Local Outpost Storage & Facilities active.`;
   addFeed(state, msg, now);
   addDiscovery(state, `Outpost Founded: ${poi.name}`, `${poi.hub.archetype} outpost infrastructure commissioned.`, now);
@@ -1634,6 +1642,7 @@ export function flyToSystemCoordinates(
   x: number,
   y: number,
   now = Date.now(),
+  quiet = false,
 ): EngineActionOutcome {
   if (state.shipTravel) {
     return { toast: 'Flagship is in sector warp transit — wait until arrival.', sound: 'warn' };
@@ -1704,7 +1713,8 @@ export function flyToSystemCoordinates(
   const msg = rerouted
     ? `Rerouted sublight course toward ${label}.`
     : `Plotted sublight course toward ${label}.`;
-  addFeed(state, msg, now);
+  if (!quiet) addFeed(state, msg, now);
+  if (quiet) return {};
   return {
     toast: msg,
     sound: 'launch',
@@ -3046,6 +3056,30 @@ export function warpToNeighborSector(state: GameState, markerId: string, now = D
   };
 }
 
+export function canLandOnSurface(state: GameState, nodeId: number, poiId: string): boolean {
+  const poi = state.sector.nodes.find((node) => node.id === nodeId)?.system?.pois.find((item) => item.id === poiId);
+  return Boolean(poi && (poi.kind === 'planet' || poi.kind === 'moon') && !poi.consumed && !poi.subtitle.includes('Gas Giant') &&
+    !rejectUnlessLocalPoiApproach(state, nodeId, poiId, 'land on the surface'));
+}
+
+export function collectSurfaceSample(state: GameState, nodeId: number, poiId: string, depositId: string, now = Date.now()): EngineActionOutcome {
+  const accessErr = rejectUnlessLocalPoiApproach(state, nodeId, poiId, 'collect a surface sample');
+  if (accessErr) return accessErr;
+  const poi = state.sector.nodes.find((node) => node.id === nodeId)?.system?.pois.find((item) => item.id === poiId);
+  const deposit = poi?.deposits?.find((item) => item.id === depositId && item.surveyState === 'surveyed');
+  if (!poi || !['planet', 'moon'].includes(poi.kind) || !deposit || deposit.depleted || deposit.remainingQuantity < 1) {
+    return { toast: 'No surveyed sample remains at this site.', sound: 'warn' };
+  }
+  const fit = Math.floor((maxCargoCapacity(state) - usedCargoWeight(state)) / getGoodDef(deposit.resourceId).weight);
+  if (fit < 1) {
+    return { toast: 'Flagship cargo hold is full.', sound: 'warn' };
+  }
+  const drawn = consumeDepositUnits(deposit, Math.min(fit, state.anchorProgress.life?.equipment === 'survey_kit' ? 2 : 1)).drawn;
+  addCargoToHold(state, deposit.resourceId, drawn);
+  addFeed(state, `Collected ${getGoodDef(deposit.resourceId).name} at ${poi.name}.`, now);
+  return { toast: `Collected ${drawn} ${getGoodDef(deposit.resourceId).name}.`, sound: 'success' };
+}
+
 export function exploreCelestialBody(
   state: GameState,
   nodeId: number,
@@ -3062,6 +3096,7 @@ export function exploreCelestialBody(
   const alreadyCompleted =
     Boolean(poi.explored) &&
     Boolean(poi.installationsRevealed) &&
+    (poi.deposits ?? []).every((deposit) => deposit.surveyState === 'surveyed' || deposit.depleted) &&
     (!poi.hasCommercialInfrastructure || Boolean(poi.commercialFacilityDiscovered));
   if (alreadyCompleted) {
     state.currentPoiId = poi.id;
@@ -3075,8 +3110,9 @@ export function exploreCelestialBody(
   poi.explored = true;
   poi.installationsRevealed = true;
   revealPoiDepositsOnSurvey(poi, 'surface');
-  const discoveredHub = Boolean(poi.kind === 'planet' && (poi.hasCommercialInfrastructure || poi.hub) && !poi.commercialFacilityDiscovered);
-  if (poi.kind === 'planet' && (poi.hasCommercialInfrastructure || poi.hub)) {
+  const hasCommercialHub = poi.kind === 'planet' && (poi.hasCommercialInfrastructure ?? Boolean(poi.hub));
+  const discoveredHub = Boolean(hasCommercialHub && !poi.commercialFacilityDiscovered);
+  if (hasCommercialHub) {
     poi.commercialFacilityDiscovered = true;
     poi.hasCommercialInfrastructure = true;
   }

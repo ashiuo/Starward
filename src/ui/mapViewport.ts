@@ -49,6 +49,7 @@ export class MapViewportController {
   };
   private readonly onStageWheel = (e: WheelEvent) => {
     if (!this.stageEl || !this.stageEl.contains(e.target as Node)) return;
+    if ((e.target as Element | null)?.closest?.('.anchor-world-view, .planet-surface-view')) return;
     e.preventDefault();
     this.cancelLongPress();
     const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
@@ -246,6 +247,7 @@ export class MapViewportController {
 
   private onPointerDown(e: PointerEvent): void {
     const target = e.target as Element | null;
+    if (target?.closest?.('.anchor-world-view, .planet-surface-view')) return;
     if (target?.closest?.('button')) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
 

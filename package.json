@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
+    "verify:android-assets": "node tools/verify-android-assets.mjs",
     "test": "tsx --test tests/*.test.ts && node --test tests/anchor-world.test.mjs tests/anchor-preview.test.mjs tests/anchor-story.test.mjs"
   },
   "dependencies": {

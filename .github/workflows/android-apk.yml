@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - getting-things-done
   workflow_dispatch:
 
 permissions:
@@ -38,7 +39,7 @@ jobs:
       - name: Install required Android SDK platform and build tools
         run: |
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          sdkmanager "platforms;android-36" "build-tools;35.0.0" "build-tools;36.0.0"
 
       - name: Restore shared CI debug keystore
         uses: actions/cache@v4
@@ -63,6 +64,9 @@ jobs:
 
       - name: Sync Capacitor Android project
         run: npx cap sync android
+
+      - name: Verify packaged web assets
+        run: npm run verify:android-assets
 
       - name: Build Android debug APK
         working-directory: android

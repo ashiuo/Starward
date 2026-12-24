@@ -10,6 +10,7 @@ import { drawStreetDetails, drawFacadeDetails } from './anchor-streets.mjs';
 import { trafficScript } from './anchor-traffic.mjs';
 import { districts } from './anchor-districts.mjs';
 import { makeStoryScript } from './anchor-story-ui.mjs';
+import { walkingScript } from './anchor-walking.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'public', 'anchor');
@@ -192,8 +193,15 @@ const preview = `<!doctype html><html lang="en"><meta charset="utf-8">
 [hidden]{display:none!important}
 header{padding:14px 20px;border-bottom:1px solid #29405b}h1{font-size:20px;margin:0}header p{color:#a9bfd7;margin:4px 0}
 main{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:14px;padding:14px}
-.map{overflow:auto;border:1px solid #29405b;background:#101b2a;max-height:82vh}
+.map{position:relative;overflow:hidden;border:1px solid #29405b;background:#101b2a;height:clamp(320px,65vh,800px);min-width:0}
 .mapSurface{position:relative}.mapSurface #lightCanvas,.mapSurface #trafficCanvas{position:absolute;inset:0;pointer-events:none;cursor:default}
+.mapSurface{position:absolute;left:0;top:0;width:1152px;height:800px;transform-origin:0 0}
+.mapSurface canvas{width:1152px;height:800px}
+#mapPlayer{position:absolute;z-index:4;width:15px;height:11px;border:2px solid #102534;border-radius:45% 65% 65% 45%;
+ background:#f5c773;box-shadow:0 0 0 2px #64f4df,0 0 9px #64f4df;pointer-events:none}
+.mapTools{position:absolute;z-index:8;top:8px;left:8px;display:flex;align-items:center;gap:5px;
+ padding:4px 8px;background:#122239;border-radius:8px}.mapTools button{width:auto;padding:5px 9px;margin:0}
+#walkStatus{position:absolute;z-index:8;bottom:8px;left:8px;background:#122239;padding:5px 8px;border-radius:6px;pointer-events:none}
 .cycleControls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 14px;background:#122239}
 .cycleControls button{width:auto}.cycleControls input{flex:1;min-width:100px}
 .districtNav{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 14px;background:#172b40}
@@ -202,6 +210,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:14px;padding:14p
 .districtGrid button{width:auto;text-align:center}.districtGrid button[aria-current=true]{border-color:#64f4df;color:#64f4df}
 .storyBar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 14px;background:#192b3d}
 .storyBar button,#storyActions button{width:auto}
+#storyAction{background:#64f4df;color:#102534;font-weight:bold}
 #storyDialog{max-width:540px}#storyFrame{width:100%;height:auto;overflow:hidden}
 #storyActions{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
 .panFrame{animation:storyPan linear both}
@@ -235,16 +244,19 @@ button:disabled{opacity:.45;cursor:default}
 <details><summary>District map</summary><div id="districtGrid" class="districtGrid"></div></details>
 <section class="storyBar" aria-label="Chapter progress">
 <strong id="storyObjective">Before the Launch</strong>
-<button id="storyAction">Play scene</button><button id="storySkipVisit" hidden>Skip optional visit</button>
+<button id="storyAction">Start / continue chapter</button><button id="storySkipVisit" hidden>Skip optional visit</button>
 <button id="storyReset">Restart chapter</button><small id="storySaveStatus" aria-live="polite">Chapter progress is stored locally.</small>
 </section>
 <div class="cycleControls"><strong id="clockLabel">07:30</strong>
 <input id="hourSlider" aria-label="Local hour" type="range" min="0" max="23.99" step="0.05" value="7.5">
 <button id="cycleButton">Pause cycle</button>
 <label><input id="trafficToggle" type="checkbox"> Moving vehicles</label></div>
-<main><div class="map"><div class="mapSurface"><canvas id="map" width="1152" height="800"></canvas>
+<main><div class="map" id="mapViewport"><div class="mapSurface" id="mapSurface"><canvas id="map" width="1152" height="800"></canvas>
 <canvas id="trafficCanvas" width="1152" height="800" aria-hidden="true"></canvas>
-<canvas id="lightCanvas" width="1152" height="800" aria-hidden="true"></canvas></div></div>
+<canvas id="lightCanvas" width="1152" height="800" aria-hidden="true"></canvas>
+<div id="mapPlayer" aria-label="Player"></div></div>
+<div class="mapTools"><button id="zoomOut" aria-label="Zoom out">−</button><span id="mapZoom">115%</span>
+<button id="zoomIn" aria-label="Zoom in">+</button></div><div id="walkStatus" aria-live="polite">Tap the map to walk</div></div>
 <aside><b>Notable locations</b><div id="buttons"></div><h3 id="title">Explore Anchor</h3><p id="story">Choose a location to read its story.</p>
 <div id="scene" hidden><img id="sceneImage" alt="Interior concept"></div>
 <button id="enterHome" hidden>Enter home</button>
@@ -340,7 +352,7 @@ function updateNavigation(){
  for(const b of document.querySelectorAll('[data-district]'))
   b.setAttribute('aria-current',String(b.dataset.district===activeDistrict.id));
 }
-function switchDistrict(id){
+function switchDistrict(id,fromWalk=false){
  const next=world.find(d=>d.id===id);if(!next||next===activeDistrict)return;
  activeDistrict=next;map=next.map;
  places=map.layers.find(l=>l.type==='objectgroup').objects;
@@ -351,30 +363,33 @@ function switchDistrict(id){
  document.getElementById('story').textContent='Select a building to inspect it.';
  document.getElementById('scene').hidden=true;document.getElementById('enterHome').hidden=true;
  draw();lightScene();resetTraffic();
+ if(!fromWalk)placePlayerInDistrict(next);
 }
 function moveDistrict(dx,dy){
  const next=world.find(d=>d.x===activeDistrict.x+dx&&d.y===activeDistrict.y+dy);
- if(next)switchDistrict(next.id);
+ if(next)walkToBlock(next.id);
 }
 for(const b of document.querySelectorAll('[data-dx]'))
  b.onclick=()=>moveDistrict(Number(b.dataset.dx),Number(b.dataset.dy));
 for(const d of world){
  const b=document.createElement('button');b.textContent=d.name;b.dataset.district=d.id;
  b.style.gridColumn=String(d.x+1);b.style.gridRow=String(d.y+1);
- b.onclick=()=>switchDistrict(d.id);document.getElementById('districtGrid').appendChild(b);
+ b.onclick=()=>walkToBlock(d.id);document.getElementById('districtGrid').appendChild(b);
 }
 updateNavigation();
 window.addEventListener('keydown',e=>{
  if(document.getElementById('districtView').hidden||document.getElementById('storyDialog').open||e.target?.matches?.('input,textarea,select'))return;
  const delta={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key];
- if(delta){e.preventDefault();moveDistrict(...delta);}
+ if(delta&&e.altKey){e.preventDefault();moveDistrict(...delta);}
 });
 canvas.onclick=e=>{const r=canvas.getBoundingClientRect(),x=(e.clientX-r.left)*1152/r.width,y=(e.clientY-r.top)*800/r.height;
-const p=places.find(p=>x>=p.x&&x<=p.x+p.width&&y>=p.y&&y<=p.y+p.height);if(p)show(p);};
+const p=places.find(p=>x>=p.x&&x<=p.x+p.width&&y>=p.y&&y<=p.y+p.height);
+if(p){show(p);walkToLocation(p);}else walkToMapPoint(x,y);};
 ${interiorScript}
 ${terminalScript}
 ${daylightScript}
 ${trafficScript}
+${walkingScript}
 ${makeStoryScript(chapterData)}
 </script></html>`;
 writeFileSync(join(out, 'preview.html'), preview);

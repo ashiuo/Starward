@@ -1,4 +1,5 @@
 import { createDefaultCalendarState } from './calendar';
+import { createAnchorProgress } from './anchor';
 import { getShipSkillPools } from './cards';
 import { getGoodDef, GOODS_CATALOG, sanitizePhysicalGoodsMap, type GoodId } from './goods';
 import { getOrbitalPoi } from './orbits';
@@ -12,6 +13,7 @@ import {
 import { INITIAL_PRICES } from './initialPrices';
 import { createDefaultPowerNetwork } from './power';
 import {
+  buildHubMeta,
   ensureNodeSystem,
   generateCrewCandidates,
   generateFactionContracts,
@@ -652,13 +654,14 @@ export function createFreshState(slotId: SaveSlotId = 'slot-1', now = Date.now()
     schemaVersion: SCHEMA_VERSION,
     slotId,
     credits: INITIAL_PRICES.starterCredits,
+    anchorProgress: createAnchorProgress(),
     lifetimeCredits: INITIAL_PRICES.starterCredits,
     data: INITIAL_PRICES.starterData,
     darkMatter: INITIAL_PRICES.starterDarkMatter,
     lifetimeDarkMatter: INITIAL_PRICES.starterDarkMatter,
     warpCharge: 100,
     lastPayrollAt: now,
-    cargo: Object.fromEntries(Object.keys(GOODS_CATALOG).map((id) => [id, 1])),
+    cargo: Object.fromEntries(Object.keys(GOODS_CATALOG).filter((id) => id !== 'mining_rig').map((id) => [id, 1])),
     shipReservedCargo: {},
     reputation: {
       league: 10,
@@ -844,6 +847,7 @@ export function dehydrateSector(sector: StarSector): SectorDelta {
 
       const dirty =
         poi.consumed ||
+        Boolean(poi.surfaceRig) ||
         poi.lastHarvestedAt > 0 ||
         Boolean(poi.encounter?.resolved) ||
         poi.explored !== basePoi?.explored ||
@@ -884,6 +888,8 @@ export function dehydrateSector(sector: StarSector): SectorDelta {
             ? { marketCreditReserve: marketObj.creditReserve }
             : {}),
           ...(poi.hub?.outpostSettled ? { outpostSettled: true } : {}),
+          ...(poi.frontierOutpost ? { frontierOutpost: true } : {}),
+          ...(poi.surfaceRig ? { surfaceRig: { ...poi.surfaceRig } } : {}),
           ...(poi.hub && poi.hub.outpostLevel > 0 ? { outpostLevel: poi.hub.outpostLevel } : {}),
           ...(poi.hub && poi.hub.outpostCrewId !== null ? { outpostCrewId: poi.hub.outpostCrewId } : {}),
           ...(poi.hub && hasOutpostStorage ? { outpostStorage: { ...poi.hub.outpostStorage } } : {}),
@@ -988,6 +994,17 @@ export function hydrateSector(delta: SectorDelta): StarSector {
     for (const poi of node.system.pois) {
       const pd = nd.poiDeltas?.[poi.id];
       if (pd) {
+        if (pd.surfaceRig && poi.deposits?.some((d) => d.id === pd.surfaceRig?.depositId)) {
+          const rig = pd.surfaceRig;
+          poi.surfaceRig = { depositId: rig.depositId, tier: Math.max(1, Math.min(4, Math.floor(Number(rig.tier) || 1))),
+            enabled: Boolean(rig.enabled), progress: Math.max(0, Math.min(0.999999, Number(rig.progress) || 0)),
+            stored: Math.max(0, Math.min(40, Math.floor(Number(rig.stored) || 0))) };
+        }
+        if (pd.frontierOutpost && poi.kind === 'planet' && !poi.hub) {
+          poi.frontierOutpost = true;
+          poi.hasCommercialInfrastructure = false;
+          poi.hub = buildHubMeta('Frontier', delta.depth);
+        }
         if (pd.lastHarvestedAt) poi.lastHarvestedAt = pd.lastHarvestedAt;
         if (pd.consumed) poi.consumed = true;
         if (pd.encounterResolved && poi.encounter) poi.encounter.resolved = true;
@@ -1050,6 +1067,8 @@ export function hydrateSector(delta: SectorDelta): StarSector {
       if (pd) {
         applyPoiEconomicDeltas(poi, pd);
       }
+      const market = poi.station?.market || (poi.hasCommercialInfrastructure ? poi.hub?.market : undefined);
+      if (market && market.stock.mining_rig === undefined) market.stock.mining_rig = pd?.marketStock && 'mining_rig' in pd.marketStock ? 0 : 2;
       if (!pd?.ownership || isHeliosAnchorStation(delta.depth, node.id, poi.id)) {
         syncPoiOwnershipAndPolicies(delta.depth, node.id, poi);
       }
@@ -1074,6 +1093,8 @@ export function dehydrateState(state: GameState, now = Date.now()): CompactSaveP
     schemaVersion: SCHEMA_VERSION,
     slotId: state.slotId,
     savedAt: now,
+    anchorProgress: structuredClone(state.anchorProgress),
+    ...(state.surfaceVisit ? { surfaceVisit: { ...state.surfaceVisit } } : {}),
     credits: state.credits,
     lifetimeCredits: state.lifetimeCredits,
     data: state.data,
@@ -1323,6 +1344,11 @@ export function hydrateState(raw: unknown, slotIdFallback: SaveSlotId = 'slot-1'
     schemaVersion: SCHEMA_VERSION,
     slotId,
     credits: Math.max(0, Number(obj.credits) || 0),
+    anchorProgress: createAnchorProgress(obj.anchorProgress),
+    ...(obj.surfaceVisit && Number.isInteger(obj.surfaceVisit.nodeId) && typeof obj.surfaceVisit.poiId === 'string' &&
+      Number.isFinite(obj.surfaceVisit.x) && Number.isFinite(obj.surfaceVisit.y)
+      ? { surfaceVisit: { nodeId: obj.surfaceVisit.nodeId, poiId: obj.surfaceVisit.poiId,
+        x: Math.max(3, Math.min(237, obj.surfaceVisit.x)), y: Math.max(3, Math.min(132, obj.surfaceVisit.y)) } } : {}),
     lifetimeCredits: Math.max(0, Number(obj.lifetimeCredits) || 0),
     data: Math.max(0, Number(obj.data) || 0),
     darkMatter: Math.max(0, Math.floor(Number(obj.darkMatter) || 0)),

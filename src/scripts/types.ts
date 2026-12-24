@@ -341,6 +341,14 @@ export interface PlanetHubMeta {
   market: MarketState;
 }
 
+export interface SurfaceMiningRig {
+  depositId: string;
+  tier: number;
+  enabled: boolean;
+  progress: number;
+  stored: number;
+}
+
 export interface SystemPoi {
   id: string;
   kind: SystemPoiKind;
@@ -371,6 +379,8 @@ export interface SystemPoi {
   encounter?: SectorAnomaly | null;
   station?: StationMeta;
   hub?: PlanetHubMeta;
+  frontierOutpost?: boolean;
+  surfaceRig?: SurfaceMiningRig;
   deposits?: NaturalDeposit[];
   facilities?: FacilityInstance[];
   ownership?: LocationOwnership;
@@ -439,6 +449,7 @@ export interface StarSector {
 }
 
 export interface PoiDelta {
+  surfaceRig?: SurfaceMiningRig;
   lastHarvestedAt?: number;
   consumed?: boolean;
   encounterResolved?: boolean;
@@ -457,6 +468,7 @@ export interface PoiDelta {
   marketStock?: Partial<Record<GoodId, number>>;
   marketCreditReserve?: number;
   outpostSettled?: boolean;
+  frontierOutpost?: boolean;
   outpostLevel?: number;
   outpostCrewId?: string | null;
   outpostStorage?: Partial<Record<GoodId, number>>;
@@ -782,7 +794,18 @@ export type PopupKind =
   | { type: 'result'; title: string; summary: string; stats: Array<{ label: string; value: string }> }
   | { type: 'confirm'; title: string; message: string; confirmAction: string; confirmArg?: string; confirmDataAttr?: 'slot' | 'crew' | 'good' };
 
+export interface AnchorProgress {
+  locker: Partial<Record<GoodId, number>>;
+  story: { sceneId: string; nodeId: string | null; flags: Record<string, boolean>; completed: boolean };
+  visit?: { district: string; room: 'home' | 'workshop' | 'building' | null; buildingId?: string; x: number; y: number; outsideX?: number; outsideY?: number };
+  life?: { relationships: Record<string, number>; quest: 'available' | 'accepted' | 'checked' | 'complete'; xp: number;
+    equipment: 'standard' | 'survey_kit'; decor: 'standard' | 'amber' | 'teal'; discoveries?: string[];
+    furniture?: 'none' | 'plant' | 'lamp' | 'rug'; kitUnlocked?: boolean };
+}
+
 export interface CompactSavePayload {
+  anchorProgress?: AnchorProgress;
+  surfaceVisit?: { nodeId: number; poiId: string; x: number; y: number };
   schemaVersion: number;
   slotId: SaveSlotId;
   savedAt: number;
@@ -859,6 +882,8 @@ export interface NpcSurveyRecord {
 }
 
 export interface GameState {
+  anchorProgress: AnchorProgress;
+  surfaceVisit?: { nodeId: number; poiId: string; x: number; y: number };
   schemaVersion: number;
   slotId: SaveSlotId;
   credits: number;

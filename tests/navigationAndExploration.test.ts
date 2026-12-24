@@ -856,7 +856,7 @@ test('Cargo Transfer UI separates connected vs remote/unclaimed targets and pres
   // Docked Helios Anchor starter storage is physically connected while remote outer station is Remote / Locked
   const anchorKey = `station:${state.sector.depth}:0:${anchorStation.id}`;
   const anchorView = renderCargoTransfersPopupHtml(state, undefined, 1);
-  assert.equal((anchorView.html.match(/class="cargo-resource-card /g) || []).length, 16);
+  assert.equal((anchorView.html.match(/class="cargo-resource-card /g) || []).length, 17);
   const dockedDetail = renderCargoTransfersPopupHtml(state, undefined, 1, undefined, 'good:ferronium');
   assert.ok(dockedDetail.html.includes('data-action="transfer-good"'));
   assert.equal(transferCargoBetweenLocationsAction(state, 'ship', anchorKey, 'ferronium', 1, false, NOW).sound, 'click');

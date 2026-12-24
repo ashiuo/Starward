@@ -66,8 +66,8 @@ import { renderPopupHtml } from '@/src/ui/popups';
 
 const NOW = 1_700_000_000_000;
 
-test('Phase C §7.1: 16 physical goods + 3 non-cargo resources separation & inventory rejection', () => {
-  assert.equal(GOODS_LIST.length, 16, 'exactly 16 authoritative physical goods exist');
+test('Phase C §7.1: physical goods and non-cargo resources separation & inventory rejection', () => {
+  assert.equal(GOODS_LIST.length, 17, '17 authoritative physical goods include the mining rig');
 
   const expectedOriginal: GoodId[] = [
     'stardust_ore',
@@ -88,6 +88,7 @@ test('Phase C §7.1: 16 physical goods + 3 non-cargo resources separation & inve
     'precision_alloys',
     'photonic_circuits',
     'ship_components',
+    'mining_rig',
   ];
 
   for (const id of [...expectedOriginal, ...expectedNew]) {

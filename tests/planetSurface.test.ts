@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { canLandOnSurface, collectSurfaceSample, exploreCelestialBody, settlePlanetOutpost } from '../src/scripts/engine';
+import { createFreshState, dehydrateState, hydrateState } from '../src/scripts/state';
+import { INITIAL_PRICES } from '../src/scripts/initialPrices';
+import { surfaceSites } from '../src/ui/planetSurface';
+
+test('surface surveys, samples and frontier outposts use persistent world state', () => {
+  const state = createFreshState('slot-1', 1000);
+  const node = state.sector.nodes[0];
+  const planet = node.system!.pois.find((p) => p.kind === 'planet' && !p.hub && !p.subtitle.includes('Gas Giant'))!;
+  assert.ok(planet);
+  state.localPosition = { nodeId: 0, x: planet.x, y: planet.y, headingDeg: 0 };
+  assert.equal(canLandOnSurface(state, 0, planet.id), true);
+  assert.deepEqual(surfaceSites(planet, state.sector.seed), surfaceSites(planet, state.sector.seed));
+  assert.ok(surfaceSites(planet, state.sector.seed).some((site) => site.kind === 'outpost'));
+  exploreCelestialBody(state, 0, planet.id, 1000);
+  const deposit = planet.deposits![0];
+  const before = deposit.remainingQuantity;
+  state.cargo = {};
+  assert.equal(collectSurfaceSample(state, 0, planet.id, deposit.id, 1001).sound, 'success');
+  assert.equal(deposit.remainingQuantity, before - 1);
+  assert.equal(state.cargo[deposit.resourceId], 1);
+  state.credits = INITIAL_PRICES.outpost.settleCredits;
+  state.cargo.rations = INITIAL_PRICES.outpost.settleRations;
+  state.cargo.water = INITIAL_PRICES.outpost.settleWater;
+  assert.equal(settlePlanetOutpost(state, 0, planet.id, 1002).sound, 'success');
+  assert.equal(planet.frontierOutpost, true);
+  assert.equal(planet.hasCommercialInfrastructure, false);
+  const loaded = hydrateState(dehydrateState(state, 1003), 'slot-1', 1003);
+  const restored = loaded.sector.nodes[0].system!.pois.find((p) => p.id === planet.id)!;
+  assert.equal(restored.hub?.outpostSettled, true);
+  assert.equal(restored.frontierOutpost, true);
+  assert.equal(restored.hasCommercialInfrastructure, false);
+  assert.equal(restored.deposits![0].remainingQuantity, before - 1);
+});

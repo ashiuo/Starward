@@ -26,7 +26,8 @@ export type GoodId =
   | 'industrial_chemicals'
   | 'precision_alloys'
   | 'photonic_circuits'
-  | 'ship_components';
+  | 'ship_components'
+  | 'mining_rig';
 
 export type NonCargoResourceId = 'credits' | 'data' | 'darkMatter';
 
@@ -353,6 +354,13 @@ export const GOODS_CATALOG: Record<GoodId, GoodDef> = {
     refineData: 6,
     refineDm: 0,
   },
+  mining_rig: {
+    id: 'mining_rig', name: 'Surface Mining Rig', category: 'good', economicClass: 'component_equipment',
+    rarity: 'Rare', classification: 'Deployable Equipment', origin: 'Industrial markets',
+    productionMethod: 'Purchased at commercial markets', baseCredits: 280, weight: 3, color: '#e6b66a',
+    description: 'A compact deployable rig for extracting surveyed mineral deposits.',
+    usage: 'Deploy at a surveyed ore site. Upgrade with ship components and precision alloys.', refineData: 0, refineDm: 0,
+  },
 };
 
 export const GOODS_LIST: GoodDef[] = Object.values(GOODS_CATALOG);
@@ -504,6 +512,9 @@ export function goodIconSvg(id: GoodId, size = 16): string {
         <circle cx="12" cy="12" r="4.5" fill="${c}" fill-opacity="0.22" stroke="${c}" stroke-width="1.8"/>
         <path d="M12 3.5V6.5M12 17.5V20.5M3.5 12H6.5M17.5 12H20.5M6 6L8.2 8.2M15.8 15.8L18 18M18 6L15.8 8.2M8.2 15.8L6 18" stroke="${c}" stroke-width="1.8" stroke-linecap="round"/>
       `;
+      break;
+    case 'mining_rig':
+      shape = `<path d="M5 18H19V21H5ZM8 17 10 5H14L16 17ZM9 11H15M10 7H14" fill="${c}" fill-opacity="0.22" stroke="${c}" stroke-width="1.7" stroke-linejoin="round"/>`;
       break;
   }
   return `<svg class="good-icon" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" data-good-icon="${id}">${shape}</svg>`;

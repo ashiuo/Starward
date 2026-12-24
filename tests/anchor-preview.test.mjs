@@ -50,21 +50,26 @@ test('preview navigation switches district data and respects boundaries',()=>{
   const sandbox=vm.createContext({document,Image,performance:{now:()=>0},Math,
     window:{addEventListener(){}},matchMedia:()=>({matches:true}),
     localStorage:{getItem:()=>null,setItem(){}},
-    requestAnimationFrame:()=>1,setInterval:()=>1,clearInterval(){},setTimeout:()=>1,clearTimeout(){}});
+    requestAnimationFrame:()=>1,cancelAnimationFrame(){},setInterval:()=>1,clearInterval(){},setTimeout:()=>1,clearTimeout(){}});
   vm.runInContext(script,sandbox);
   const run=s=>vm.runInContext(s,sandbox);
   assert.equal(run('activeDistrict.id'),'center');
   run('moveDistrict(1,0)');
+  assert.equal(run('activeDistrict.id'),'center');
+  assert.ok(run('walkPoints.length')>0);
+  run('for(let i=1;i<2000&&walkPoints.length;i++)walkTick(i*50)');
   assert.equal(run('activeDistrict.id'),'foundry');
   run('moveDistrict(1,0)');
   assert.equal(run('activeDistrict.id'),'foundry');
-  run('moveDistrict(0,-1)');
+  run("switchDistrict('northfreight')");
   assert.equal(run('activeDistrict.id'),'northfreight');
   run("switchDistrict('canopy')");
   assert.equal(run('activeDistrict.id'),'canopy');
   assert.equal(run('places[0].name'),'GardenHomes');
   assert.equal(run("interiors.GardenHomes"),'homePort');
   run('openStory()');
+  assert.ok(run('walkPoints.length')>0);
+  run('for(let i=1;i<4000&&walkPoints.length;i++)walkTick(i*50)');
   assert.equal(run('activeDistrict.id'),'center');
   assert.equal(run("document.getElementById('storyDialog').open"),true);
   run('storyProgress(()=>storyEngine.advance())');

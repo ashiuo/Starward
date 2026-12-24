@@ -145,6 +145,7 @@ export function renderMapEdgeControls(
 ): string {
   return `
     ${activeSystemNodeId !== null ? '<div class="map-view-navigation"><button type="button" data-action="exit-system">&larr; Sector Map</button></div>' : ''}
+    ${activeSystemNodeId === state.currentNodeId ? '<div class="map-view-navigation flight-key-hint">WASD / arrows · steer</div>' : ''}
     ${activeSystemNodeId === state.currentNodeId && state.localFlight ? '<div class="map-view-navigation"><button type="button" data-action="cancel-local-flight">All Stop</button></div>' : ''}
     <div class="map-sector-label"><span>Sector ${String(state.sector.depth).padStart(2, '0')}</span><strong>${escapeHtml(state.sector.name)}</strong></div>
     <div class="map-zoom-controls" aria-label="Map zoom controls">

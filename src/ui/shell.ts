@@ -12,6 +12,8 @@ import {
   buyHubGood,
   cancelActivityAction,
   cancelLocalFlight,
+  canLandOnSurface,
+  collectSurfaceSample,
   captainDowngradeCard,
   claimSystemStation,
   depositWarehouseGood,
@@ -64,6 +66,9 @@ import {
 } from '../scripts/engine';
 import { fx } from '../scripts/fx';
 import { getGoodDef, type GoodId } from '../scripts/goods';
+import { GOODS_LIST } from '../scripts/goods';
+import { anchorStory, moveAnchorCargo } from '../scripts/anchor';
+import { ANCHOR_NPCS, anchorLifeAction, anchorNpcPositions, type AnchorNpcId } from '../scripts/anchorLife';
 import { MUSIC_TRACKS, musicSynth } from '../scripts/music';
 import {
   clampSystemCoord,
@@ -100,6 +105,12 @@ import { renderNavMenuHtml } from './navMenu';
 import { areAllSectorTargetsMapped, areAllSystemPoisSwept, renderContextDrawerHtml, type EventFilterState } from './panels';
 import { renderPopupHtml, type MarketUiFeedback } from './popups';
 import { renderStarMap } from './starMap';
+import { AnchorDistrictScene, anchorDistrictChoices } from './anchorDistrict';
+import { PlanetSurfaceScene, surfaceSites } from './planetSurface';
+import { escapeHtml } from './html';
+import { INITIAL_PRICES } from '../scripts/initialPrices';
+import { deploySurfaceRig, manageSurfaceRig } from '../scripts/surfaceMining';
+import { RIG_CAPACITY, RIG_RATES } from '../scripts/surfaceRigSim';
 import { UIStateController, type PrimaryInterfaceState } from './uiState';
 
 export class StarwardShell {
@@ -126,6 +137,16 @@ export class StarwardShell {
   private shipRafId = 0;
   private craftRafId = 0;
   private lastShipRafMs = 0;
+  private anchorHomeOpen = false;
+  private anchorScene: AnchorDistrictScene | null = null;
+  private anchorDistrictId = 'center';
+  private anchorPanel: 'terminal' | 'story' | 'npc' | 'customize' | null = null;
+  private anchorNpc: AnchorNpcId = 'elenar';
+  private surfaceView: { nodeId: number; poiId: string } | null = null;
+  private surfaceScene: PlanetSurfaceScene | null = null;
+  private surfaceLaunchTimer = 0;
+  private anchorLaunchTimer = 0;
+  private lastSteerAt = 0;
 
   private appShellEl!: HTMLElement;
   private hudEl!: HTMLElement;
@@ -141,10 +162,11 @@ export class StarwardShell {
   private readonly onRootInput = (ev: Event) => this.handleInput(ev);
   private readonly onRootKeyDown = (ev: KeyboardEvent) => {
     if (ev.key === 'Enter' || ev.key === ' ') {
-      const target = (ev.target as HTMLElement | null)?.closest('[data-action]') as HTMLElement | null;
+      const target = (ev.target as Element | null)?.closest('[data-action]');
       if (target && target.tagName !== 'BUTTON') {
         ev.preventDefault();
-        target.click();
+        if (typeof (target as HTMLElement).click === 'function') (target as HTMLElement).click();
+        else target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
       }
     }
   };
@@ -153,6 +175,32 @@ export class StarwardShell {
   };
 
   private readonly onWindowKeyDown = (ev: KeyboardEvent) => {
+    const directions: Record<string, [number, number]> = { w: [0, -1], a: [-1, 0], s: [0, 1], d: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+    const direction = directions[ev.key.length === 1 ? ev.key.toLowerCase() : ev.key];
+    if (direction && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !this.anchorHomeOpen && !this.surfaceView &&
+      this.activeSystemNodeId === this.state.currentNodeId && this.ui.getActive().kind === 'none' &&
+      this.state.calendar.speed > 0 && !this.state.calendar.pausedByCriticalEvent &&
+      !(ev.target instanceof HTMLElement && ev.target.matches('input, textarea, select, [contenteditable="true"]'))) {
+      ev.preventDefault();
+      const now = Date.now();
+      if (now - this.lastSteerAt >= 1100) {
+        const pos = getFlagshipLocalPosition(this.state);
+        const target = clampSystemCoord(pos.x + direction[0] * 65, pos.y + direction[1] * 65);
+        const outcome = flyToSystemCoordinates(this.state, this.state.currentNodeId, target.x, target.y, now, true);
+        if (outcome.toast) this.showToast(outcome.toast);
+        else { this.lastSteerAt = now; this.ensureShipAnimationLoop(); }
+      }
+      return;
+    }
+    if (this.surfaceView && ev.key === 'Escape') { ev.preventDefault(); this.beginSurfaceLaunch(); return; }
+    if (this.anchorHomeOpen) {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        if (this.anchorPanel) { this.closeAnchorPanel(); return; }
+        this.beginAnchorLaunch();
+        return;
+      }
+    }
     if (ev.key === 'Escape') {
       const changed = this.ui.handleEscape(this.state);
       if (changed) {
@@ -170,6 +218,12 @@ export class StarwardShell {
 
   private readonly onPopState = () => {
     this.historyPushed = false;
+    if (this.surfaceView) { this.leaveSurface(); return; }
+    if (this.anchorHomeOpen) {
+      if (this.anchorPanel) { this.closeAnchorPanel(); this.syncOverlayHistoryState(); }
+      else this.leaveAnchorHome();
+      return;
+    }
     if (this.ui.getActive().kind !== 'none') {
       if (this.ui.isCriticalLocked(this.state)) {
         this.syncOverlayHistoryState();
@@ -189,6 +243,13 @@ export class StarwardShell {
 
   constructor(initialState: GameState) {
     this.state = initialState;
+    this.anchorHomeOpen = Boolean(initialState.anchorProgress?.visit);
+    const visit = initialState.surfaceVisit;
+    if (!this.anchorHomeOpen && visit && visit.nodeId === initialState.currentNodeId &&
+      initialState.sector.nodes.find((node) => node.id === visit.nodeId)?.system?.pois.some((poi) => poi.id === visit.poiId && (poi.kind === 'planet' || poi.kind === 'moon'))) {
+      this.surfaceView = { nodeId: visit.nodeId, poiId: visit.poiId };
+    }
+    this.anchorDistrictId = initialState.anchorProgress?.visit?.district ?? 'center';
     initTextSizePreference();
   }
 
@@ -240,6 +301,12 @@ export class StarwardShell {
   }
 
   destroy(): void {
+    window.clearTimeout(this.surfaceLaunchTimer);
+    this.surfaceLaunchTimer = 0;
+    window.clearTimeout(this.anchorLaunchTimer); this.anchorLaunchTimer = 0;
+    this.surfaceScene?.destroy();
+    this.surfaceScene = null;
+    this.anchorScene?.destroy(); this.anchorScene = null;
     this.stopShipAnimationLoop();
     if (this.craftRafId) window.cancelAnimationFrame(this.craftRafId);
     this.craftRafId = 0;
@@ -283,7 +350,7 @@ export class StarwardShell {
 
   private syncOverlayHistoryState(): void {
     if (typeof window === 'undefined' || !window.history?.pushState) return;
-    const isOverlayOpen = this.ui.getActive().kind !== 'none';
+    const isOverlayOpen = this.anchorHomeOpen || Boolean(this.surfaceView) || this.ui.getActive().kind !== 'none';
     if (isOverlayOpen && !this.historyPushed) {
       try {
         window.history.pushState({ starwardOverlay: true }, '');
@@ -672,6 +739,10 @@ export class StarwardShell {
   }
 
   updateLiveTimers(now = Date.now()): void {
+    this.anchorScene?.refreshEnvironment();
+    const lifeHint = this.mapEl.querySelector<HTMLElement>('#anchor-life-hint');
+    if (lifeHint) lifeHint.textContent = this.anchorLifeHint();
+    this.updateRigReadout();
     const crEl = this.hudEl.querySelector('[data-bind="cr"]');
     const cargoHoldEl = this.hudEl.querySelector('[data-bind="cargo-hold"]');
     const clockEl = this.hudEl.querySelector('[data-bind="sim-clock"]');
@@ -866,9 +937,11 @@ export class StarwardShell {
     const active = this.ui.getActive();
     const selection = this.ui.getActiveContextSelection() || (active.kind !== 'none' ? this.lastMapSelection : null);
 
+    this.hudEl.hidden = this.anchorHomeOpen || Boolean(this.surfaceView);
+    this.mapEdgeEl.hidden = this.anchorHomeOpen || Boolean(this.surfaceView);
     this.hudEl.innerHTML = renderHudBar(this.state, this.activeSystemNodeId, active);
     const bannerHtml = renderImportantBanner(this.state);
-    if (bannerHtml) {
+    if (bannerHtml && !this.anchorHomeOpen && !this.surfaceView) {
       this.bannerEl.hidden = false;
       this.bannerEl.innerHTML = bannerHtml;
     } else {
@@ -876,13 +949,234 @@ export class StarwardShell {
       this.bannerEl.innerHTML = '';
     }
 
-    this.mapEl.innerHTML = renderStarMap(this.state, this.activeSystemNodeId, now, this.viewport.getZoom(), selection);
+    if (this.surfaceView) {
+      this.renderSurface();
+    } else if (this.anchorHomeOpen) {
+      if (!this.anchorScene) {
+        this.mapEl.innerHTML = this.renderAnchorHome();
+        const canvas = this.mapEl.querySelector<HTMLCanvasElement>('#anchor-scene-canvas');
+        if (canvas) this.anchorScene = new AnchorDistrictScene(canvas, (id) => {
+          this.anchorDistrictId = id;
+          this.mapEl.querySelectorAll<HTMLElement>('[data-anchor-district]').forEach((button) => {
+            button.setAttribute('aria-current', String(button.dataset.anchorDistrict === id));
+          });
+          const heading = this.mapEl.querySelector<HTMLElement>('#anchor-district-name');
+          if (heading) heading.textContent = anchorDistrictChoices().find(([districtId]) => districtId === id)?.[1] ?? 'Anchor';
+          const homeButton = this.mapEl.querySelector<HTMLButtonElement>('[data-action="anchor-enter-interior"]');
+          if (homeButton) {
+            homeButton.disabled = id !== 'center';
+            homeButton.textContent = id === 'center' ? (this.anchorScene?.inHome && !this.anchorScene.inWorkshop ? 'Leave Home Alley' : 'Enter Home Alley') : 'Home Alley · Lower Port';
+          }
+          const workshop = this.mapEl.querySelector<HTMLButtonElement>('[data-action="anchor-workshop"]');
+          if (workshop) { workshop.hidden = id !== 'center'; workshop.textContent = this.anchorScene?.inWorkshop ? 'Leave workshop' : 'Enter Elenar’s workshop'; }
+          const terminal = this.mapEl.querySelector<HTMLButtonElement>('[data-action="anchor-terminal"]');
+          if (terminal) terminal.hidden = !this.anchorScene?.inHome;
+          const customize = this.mapEl.querySelector<HTMLButtonElement>('[data-action="anchor-customize"]');
+          if (customize) customize.hidden = !this.anchorScene?.inHome || Boolean(this.anchorScene?.inWorkshop);
+          this.syncAnchorBuildingControls();
+          this.updateAnchorInteriorHeading();
+        }, (message) => {
+          if (message === 'terminal') { this.anchorPanel = 'terminal'; this.renderAnchorPanel(); }
+          else if (message.startsWith('npc:') && Object.hasOwn(ANCHOR_NPCS, message.slice(4))) {
+            this.anchorNpc = message.slice(4) as AnchorNpcId;
+            anchorLifeAction(this.state, 'talk', this.anchorNpc);
+            void this.persistState();
+            this.anchorPanel = 'npc'; this.renderAnchorPanel();
+          }
+          else if (message === 'workshop-check') {
+            this.showToast(anchorLifeAction(this.state, 'inspect')); void this.persistState();
+          }
+          else if (message.startsWith('discovery:') && message.slice(10) === this.anchorDistrictId) {
+            this.showToast(anchorLifeAction(this.state, `discover:${this.anchorDistrictId}`)); void this.persistState();
+          }
+          else if (message === 'enter-home' || message === 'enter-workshop') {
+            const action = message === 'enter-home' ? 'anchor-enter-interior' : 'anchor-workshop';
+            this.mapEl.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)?.click();
+          }
+          else if (message.startsWith('enter-place:')) {
+            if (this.anchorScene?.enterBuilding(message.slice(12))) { this.syncAnchorBuildingControls(); this.updateAnchorInteriorHeading(); }
+          }
+          else this.showToast(message);
+        }, (visit) => { this.state.anchorProgress.visit = visit; }, this.state.anchorProgress.visit,
+        () => ({ time: this.state.calendar.simTimeMs, decor: this.state.anchorProgress.life?.decor ?? 'standard',
+          furniture: this.state.anchorProgress.life?.furniture ?? 'none' }));
+      }
+    } else {
+      this.anchorScene?.destroy();
+      this.anchorScene = null;
+      this.mapEl.innerHTML = renderStarMap(this.state, this.activeSystemNodeId, now, this.viewport.getZoom(), selection);
+    }
     this.mapEdgeEl.innerHTML = renderMapEdgeControls(this.state, this.activeSystemNodeId, this.viewport.getZoom());
     this.viewport.applyToStage();
     this.syncVisualShipFromState(false);
     this.ensureShipAnimationLoop();
     this.ensureCraftAnimationLoop();
     this.renderOverlayLayer(now);
+  }
+
+  private renderAnchorHome(): string {
+    return `<section class="anchor-world-view" aria-label="Anchor district">
+      <header class="anchor-world-header"><div><div class="popup-kicker">ANCHOR · LOWER PORT</div><h1 id="anchor-district-name">Lower Port</h1><p>Walk through the port settlement. Choose a district or move with WASD / arrow keys.</p></div>
+        <button type="button" class="primary" data-action="leave-anchor-home">Return to space</button></header>
+      <nav class="anchor-district-choices" aria-label="Anchor districts">${anchorDistrictChoices().map(([id, name]) => `<button type="button" data-action="anchor-select-district" data-anchor-district="${id}" aria-current="${id === this.anchorDistrictId}">${name}</button>`).join('')}</nav>
+      <div id="anchor-life-hint" class="anchor-life-hint">${this.anchorLifeHint()}</div>
+      <div class="anchor-world-canvas-wrap"><canvas id="anchor-scene-canvas" aria-label="Walkable Anchor district. Use arrow keys or WASD to move, tap to walk."></canvas></div>
+      <footer class="anchor-world-footer"><span>WASD / arrows · click to walk · E to enter</span><div><button type="button" class="primary" data-action="anchor-enter-interior">Enter Home Alley</button> <button type="button" data-action="anchor-workshop">Enter Elenar’s workshop</button> <button type="button" data-action="anchor-leave-building" hidden>Leave building</button> <button type="button" data-action="anchor-terminal" hidden>Home terminal</button> <button type="button" data-action="anchor-customize" hidden>Customize home</button> <button type="button" data-action="anchor-story">Chapter 01</button></div></footer>
+      <div id="anchor-panel" class="anchor-panel" role="dialog" aria-modal="true" aria-label="Anchor interaction" hidden></div>
+    </section>`;
+  }
+
+  private anchorLifeHint(): string {
+    const quest = this.state.anchorProgress.life?.quest;
+    const elenar = anchorNpcPositions(this.state.calendar.simTimeMs).find(npc => npc.id === 'elenar');
+    const district = anchorDistrictChoices().find(([id]) => id === elenar?.district)?.[1] ?? 'Lower Port';
+    if (quest === 'accepted') return 'Workshop check · Inspect the assembly bench in Elenar’s workshop.';
+    if (quest === 'checked') return `Workshop check · Report to Elenar in ${district}.`;
+    if (quest === 'complete') return `Workshop check complete · Elenar is in ${district}.`;
+    return `Elenar is in ${district} · Click a person or press E nearby to talk.`;
+  }
+
+  private closeAnchorPanel(): void {
+    this.anchorPanel = null;
+    const panel = this.mapEl.querySelector<HTMLElement>('#anchor-panel');
+    if (panel) { panel.hidden = true; panel.innerHTML = ''; }
+    this.mapEl.querySelector<HTMLCanvasElement>('#anchor-scene-canvas')?.focus();
+  }
+
+  private updateAnchorInteriorHeading(): void {
+    const heading = this.mapEl.querySelector<HTMLElement>('#anchor-district-name');
+    if (heading) heading.textContent = this.anchorScene?.buildingLabel ?? (this.anchorScene?.inWorkshop ? 'Elenar’s Workshop' : this.anchorScene?.inHome ? 'Home Alley' : anchorDistrictChoices().find(([id]) => id === this.anchorDistrictId)?.[1] ?? 'Anchor');
+  }
+
+  private syncAnchorBuildingControls(): void {
+    const inside = Boolean(this.anchorScene?.buildingLabel);
+    for (const action of ['anchor-enter-interior', 'anchor-workshop', 'anchor-terminal', 'anchor-leave-building']) {
+      const button = this.mapEl.querySelector<HTMLButtonElement>(`[data-action="${action}"]`);
+      if (!button) continue;
+      if (action === 'anchor-leave-building') button.hidden = !inside;
+      else if (inside) button.hidden = true;
+      else if (action === 'anchor-enter-interior') button.hidden = false;
+    }
+  }
+
+  private renderSurface(): void {
+    if (!this.surfaceView) return;
+    const { nodeId, poiId } = this.surfaceView;
+    const poi = this.state.sector.nodes.find((node) => node.id === nodeId)?.system?.pois.find((item) => item.id === poiId);
+    if (!poi) { this.leaveSurface(); return; }
+    if (!this.surfaceScene) {
+      this.mapEl.innerHTML = `<section class="planet-surface-view" aria-label="Planetary surface">
+        <header><div><div class="popup-kicker">PLANETARY EXPEDITION</div><h1>${escapeHtml(poi.name)}</h1><p>WASD / arrows to walk · click terrain to move</p></div>
+        <button class="primary" data-action="surface-exit">Return to orbit</button></header>
+        <div class="surface-canvas-wrap"><canvas id="planet-surface-canvas" aria-label="Walkable planetary terrain"></canvas></div>
+        <div id="surface-operations" class="surface-operations"></div></section>`;
+      const canvas = this.mapEl.querySelector<HTMLCanvasElement>('#planet-surface-canvas');
+      if (canvas) this.surfaceScene = new PlanetSurfaceScene(canvas, poi, this.state.sector.seed, () => this.renderSurfaceOperations(), nodeId,
+        this.state.surfaceVisit, (position) => { this.state.surfaceVisit = { nodeId, poiId, ...position }; });
+    }
+    this.renderSurfaceOperations();
+  }
+
+  private renderSurfaceOperations(): void {
+    if (!this.surfaceView || !this.surfaceScene) return;
+    const { nodeId, poiId } = this.surfaceView;
+    const poi = this.state.sector.nodes.find((node) => node.id === nodeId)?.system?.pois.find((item) => item.id === poiId);
+    const panel = this.mapEl.querySelector<HTMLElement>('#surface-operations');
+    if (!poi || !panel) return;
+    const known = surfaceSites(poi, this.state.sector.seed, nodeId).filter((site) => site.kind === 'outpost' ? Boolean(poi.explored) :
+      poi.deposits?.some((deposit) => deposit.id === site.id && ((deposit.surveyState === 'surveyed' && !deposit.depleted) || poi.surfaceRig?.depositId === deposit.id)));
+    this.surfaceScene.setSites(known);
+    const needsScan = !poi.explored || (poi.deposits ?? []).some((deposit) => !deposit.depleted && deposit.surveyState !== 'surveyed');
+    panel.innerHTML = `<div class="surface-operations-head"><strong>Surface scanner</strong><button class="primary" data-action="surface-scan" ${needsScan ? '' : 'disabled'}>${needsScan ? 'Scan terrain' : 'Scan complete'}</button></div>
+      ${known.length ? known.map((site) => {
+        const deposit = poi.deposits?.find((item) => item.id === site.id);
+        const label = site.kind === 'outpost' ? (poi.hub?.outpostSettled ? 'Your outpost' : poi.hasCommercialInfrastructure ? 'Commercial hub · outpost site' : 'Unclaimed outpost site') : `${getGoodDef(deposit!.resourceId).name} · ${deposit!.remainingQuantity} units`;
+        const near = this.surfaceScene!.isNear(site.id);
+        return `<div class="surface-site"><span>${escapeHtml(label)}</span><button data-action="surface-walk" data-site="${escapeHtml(site.id)}">Walk to site</button>
+          ${near && site.kind === 'deposit' ? `<button class="primary" data-action="surface-collect" data-site="${escapeHtml(site.id)}">Collect sample</button>` : ''}
+          ${near && deposit && !poi.surfaceRig && deposit.suitableFacilityTypes.includes('mine') ? `<button class="primary" data-action="rig-deploy" data-site="${escapeHtml(site.id)}">Deploy mining rig</button><small>Requires a Surface Mining Rig in ship cargo.</small>` : ''}
+          ${poi.surfaceRig?.depositId === site.id ? `<small data-rig-readout></small>${near ? `<button data-action="rig-toggle">${poi.surfaceRig.enabled ? 'Pause rig' : 'Resume rig'}</button>
+            <button data-action="rig-upgrade" ${poi.surfaceRig.tier >= 4 ? 'disabled' : ''}>Upgrade rig</button>
+            <button class="primary" data-action="rig-collect">Collect output</button><button data-action="rig-recover">Recover rig</button><small>Recovery loses upgrades and partial progress.</small>` : ''}` : ''}
+          ${near && site.kind === 'outpost' && !poi.hub?.outpostSettled ? `<button class="primary" data-action="surface-settle">Settle outpost</button><small>${INITIAL_PRICES.outpost.settleCredits} CR · ${INITIAL_PRICES.outpost.settleRations} rations · ${INITIAL_PRICES.outpost.settleWater} water</small>` : ''}</div>`;
+      }).join('') : `<p>${needsScan ? 'Scan to locate mineral deposits and settlement sites.' : 'No active sites detected.'}</p>`}`;
+    this.updateRigReadout();
+  }
+
+  private updateRigReadout(): void {
+    if (!this.surfaceView) return;
+    const { nodeId, poiId } = this.surfaceView;
+    const rig = this.state.sector.nodes.find((n) => n.id === nodeId)?.system?.pois.find((p) => p.id === poiId)?.surfaceRig;
+    const label = this.mapEl.querySelector<HTMLElement>('[data-rig-readout]');
+    if (rig && label) label.textContent = `Tier ${rig.tier} · ${RIG_RATES[rig.tier]} u / 60s · ${rig.stored}/${RIG_CAPACITY} stored · ${Math.floor(rig.progress * 100)}% next unit${rig.enabled ? '' : ' · stopped'}${rig.stored >= RIG_CAPACITY ? ' · storage full' : ''}`;
+  }
+
+  private leaveSurface(): void {
+    window.clearTimeout(this.surfaceLaunchTimer); this.surfaceLaunchTimer = 0;
+    delete this.state.surfaceVisit;
+    void this.persistState();
+    this.surfaceScene?.destroy(); this.surfaceScene = null; this.surfaceView = null;
+    this.renderAll();
+  }
+
+  private beginSurfaceLaunch(): void {
+    if (!this.surfaceView || this.surfaceLaunchTimer) return;
+    const view = this.mapEl.querySelector<HTMLElement>('.planet-surface-view');
+    if (!view || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { this.leaveSurface(); return; }
+    view.classList.add('surface-launching');
+    this.surfaceLaunchTimer = window.setTimeout(() => this.leaveSurface(), 650);
+  }
+
+  private renderAnchorPanel(): void {
+    const panel = this.mapEl.querySelector<HTMLElement>('#anchor-panel');
+    if (!panel || !this.anchorPanel) return;
+    const escape = (value: string) => value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] || c);
+    let body = '';
+    if (this.anchorPanel === 'terminal') {
+      body = `<h2>Home terminal</h2><p>Flagship cargo and home locker</p><div class="anchor-inventory">${GOODS_LIST.map((good) => {
+        const cargo = this.state.cargo[good.id] || 0, locker = this.state.anchorProgress.locker[good.id] || 0;
+        const free = cargo - (this.state.shipReservedCargo[good.id] || 0);
+        if (!cargo && !locker) return '';
+        return `<div class="anchor-inventory-row"><span><strong>${escape(good.name)}</strong><small>Ship ${cargo} · Locker ${locker}</small></span><button data-action="anchor-store" data-good="${good.id}" ${free < 1 ? 'disabled' : ''}>Store 1</button><button data-action="anchor-retrieve" data-good="${good.id}" ${locker < 1 ? 'disabled' : ''}>Retrieve 1</button></div>`;
+      }).join('') || '<p>No cargo in either location.</p>'}</div><h3>Local notes</h3><p>Keep your parts dry. Check the seals before launch. And come back with a story.</p>`;
+    } else if (this.anchorPanel === 'npc') {
+      const npc = ANCHOR_NPCS[this.anchorNpc], life = this.state.anchorProgress.life!;
+      body = `<h2>${npc.name}</h2><p>Relationship · ${life.relationships[this.anchorNpc] ?? 0}</p><p>${npc.lines[this.anchorNpc === 'elenar' && life.quest === 'checked' ? 1 : 0]}</p>`;
+      if (this.anchorNpc === 'elenar' && life.quest === 'available') body += '<button class="primary" data-action="anchor-life" data-life="accept">Accept workshop check</button>';
+      if (this.anchorNpc === 'elenar' && life.quest === 'checked') body += '<button class="primary" data-action="anchor-life" data-life="report">Report · 75 CR + Survey Kit</button> <button data-action="anchor-life" data-life="report_cash">Report · 125 CR</button>';
+      if (life.quest === 'accepted') body += '<p>Inspect the assembly bench in Elenar’s workshop.</p>';
+    } else if (this.anchorPanel === 'customize') {
+      const life = this.state.anchorProgress.life!;
+      body = `<h2>Home furnishings</h2><p>Level ${1 + Math.floor(life.xp / 100)} · ${life.xp} XP</p><div class="anchor-story-choices">${(['standard', 'amber', 'teal'] as const).map(decor => `<button data-action="anchor-life" data-life="${decor}" ${life.decor === decor ? 'disabled' : ''}>${decor} furnishings</button>`).join('')}</div>`;
+      body += `<h3>Floor furnishings</h3><div class="anchor-story-choices">${(['none', 'plant', 'lamp', 'rug'] as const).map(item => `<button data-action="anchor-life" data-life="${item}" ${(life.furniture ?? 'none') === item ? 'disabled' : ''}>${item}</button>`).join('')}</div>`;
+      if (life.quest === 'complete') body += `<p>Equipment · ${life.equipment === 'survey_kit' ? 'Survey Kit equipped' : 'Standard gear'}</p>${life.kitUnlocked ? '<button data-action="anchor-life" data-life="equip">Switch equipment</button>' : '<button data-action="anchor-life" data-life="buy_kit">Buy Survey Kit · 100 CR</button>'}<p>Survey Kit doubles surface samples.</p>`;
+    } else {
+      const story = anchorStory(this.state), scene = story.scene(), node = story.node();
+      if (this.state.anchorProgress.story.completed) body = '<h2>Before the Launch</h2><p>Chapter 01 complete. Your flagship is ready for spaceflight.</p>';
+      else if (scene.type === 'cinematic') body = `<div class="popup-kicker">Chapter 01 · ${escape(scene.locationId)}</div><h2>Before the Launch</h2><p>${escape(scene.cameraCue || '')}</p><button class="primary" data-action="anchor-story-next">Continue</button> <button data-action="anchor-story-next">Skip scene</button>`;
+      else if (node) body = `<div class="popup-kicker">Chapter 01 · ${escape(scene.locationId)}</div><h2>${escape(node.speaker)}</h2><p>${escape(node.text)}</p><div class="anchor-story-choices">${node.choices?.length ? node.choices.map((choice: { text: string }, index: number) => `<button data-action="anchor-story-choice" data-choice="${index}">${escape(choice.text)}</button>`).join('') : '<button class="primary" data-action="anchor-story-next">Continue</button>'}</div>`;
+      if (scene.id === 'lantern_quarter' && !this.state.anchorProgress.story.completed) body += '<button data-action="anchor-story-skip">Skip optional visit</button>';
+    }
+    panel.innerHTML = `<div class="anchor-panel-card"><button class="anchor-panel-close" data-action="anchor-panel-close" aria-label="Close panel">Close</button>${body}</div>`;
+    panel.hidden = false;
+    panel.querySelector<HTMLButtonElement>('button')?.focus();
+  }
+
+  private leaveAnchorHome(): void {
+    window.clearTimeout(this.anchorLaunchTimer); this.anchorLaunchTimer = 0;
+    this.closeAnchorPanel();
+    this.anchorHomeOpen = false;
+    delete this.state.anchorProgress.visit;
+    void this.persistState();
+    this.renderAll();
+  }
+
+  private beginAnchorLaunch(): void {
+    if (this.anchorLaunchTimer) return;
+    const view = this.mapEl.querySelector<HTMLElement>('.anchor-world-view');
+    if (!view || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { this.leaveAnchorHome(); return; }
+    view.classList.add('anchor-launching');
+    this.anchorLaunchTimer = window.setTimeout(() => this.leaveAnchorHome(), 650);
   }
 
   private showToast(msg: string): void {
@@ -1191,7 +1485,7 @@ export class StarwardShell {
   }
 
   private handleClick(ev: MouseEvent): void {
-    if (this.viewport.shouldSuppressClick()) return;
+    if (this.mapEl.contains(ev.target as Node) && this.viewport.shouldSuppressClick()) return;
     this.lastClick = { x: ev.clientX, y: ev.clientY };
 
     const targetEl = ev.target as HTMLElement | null;
@@ -1211,6 +1505,7 @@ export class StarwardShell {
 
     const trigger = targetEl?.closest('[data-action]') as HTMLElement | null;
     if (!trigger) {
+      if (this.anchorHomeOpen || this.surfaceView) return;
       if (targetEl && this.mapEl.contains(targetEl)) {
         const uiActive = this.ui.getActive();
         if (this.activeSystemNodeId !== null) {
@@ -1256,6 +1551,159 @@ export class StarwardShell {
     const now = Date.now();
 
     switch (action) {
+      case 'enter-anchor-home': {
+        this.anchorHomeOpen = true;
+        this.ui.closeToMap(this.state);
+        this.syncOverlayHistoryState();
+        this.renderAll(now);
+        return;
+      }
+
+      case 'land-surface': {
+        const nodeId = Number(trigger.dataset.node), poiId = trigger.dataset.poi ?? '';
+        if (!canLandOnSurface(this.state, nodeId, poiId)) { this.showToast('Approach the planet before landing.'); return; }
+        this.surfaceView = { nodeId, poiId };
+        this.state.surfaceVisit = { nodeId, poiId, x: 28, y: 111 };
+        this.ui.closeToMap(this.state); this.syncOverlayHistoryState(); this.renderAll(now);
+        return;
+      }
+      case 'surface-exit': { this.beginSurfaceLaunch(); return; }
+      case 'surface-walk': { this.surfaceScene?.goTo(trigger.dataset.site ?? ''); return; }
+      case 'surface-scan': {
+        if (!this.surfaceView) return;
+        this.applyOutcomes([exploreCelestialBody(this.state, this.surfaceView.nodeId, this.surfaceView.poiId, now)]);
+        return;
+      }
+      case 'surface-collect': {
+        if (!this.surfaceView || !this.surfaceScene?.isNear(trigger.dataset.site ?? '')) return;
+        this.applyOutcomes([collectSurfaceSample(this.state, this.surfaceView.nodeId, this.surfaceView.poiId, trigger.dataset.site ?? '', now)]);
+        return;
+      }
+      case 'surface-settle': {
+        if (!this.surfaceView || !this.surfaceScene?.isNear('outpost')) return;
+        this.applyOutcomes([settlePlanetOutpost(this.state, this.surfaceView.nodeId, this.surfaceView.poiId, now)]);
+        return;
+      }
+      case 'rig-deploy':
+      case 'rig-upgrade':
+      case 'rig-toggle':
+      case 'rig-collect':
+      case 'rig-recover': {
+        if (!this.surfaceView || !this.surfaceScene) return;
+        const { nodeId, poiId } = this.surfaceView;
+        const site = action === 'rig-deploy' ? trigger.dataset.site ?? '' : this.state.sector.nodes.find((n) => n.id === nodeId)?.system?.pois.find((p) => p.id === poiId)?.surfaceRig?.depositId ?? '';
+        if (!this.surfaceScene.isNear(site)) return;
+        this.syncSimulationBeforeFlightAction(now);
+        const result = action === 'rig-deploy' ? deploySurfaceRig(this.state, nodeId, poiId, site) :
+          manageSurfaceRig(this.state, nodeId, poiId, action.slice(4) as 'upgrade' | 'toggle' | 'collect' | 'recover');
+        this.showToast(result.message);
+        if (result.ok) { void this.persistState(now); this.renderSurfaceOperations(); }
+        return;
+      }
+
+      case 'leave-anchor-home': {
+        this.beginAnchorLaunch();
+        return;
+      }
+
+      case 'anchor-select-district': {
+        const districtId = trigger.dataset.anchorDistrict;
+        if (districtId && anchorDistrictChoices().some(([id]) => id === districtId)) {
+          void this.anchorScene?.setDistrict(districtId as ReturnType<typeof anchorDistrictChoices>[number][0]);
+        }
+        return;
+      }
+
+      case 'anchor-enter-interior': {
+        if (!this.anchorScene || this.anchorScene.activeDistrict !== 'center') return;
+        if (this.anchorScene.inHome && !this.anchorScene.inWorkshop) this.anchorScene.leaveHome(); else this.anchorScene.enterHome();
+        trigger.textContent = this.anchorScene.inHome ? 'Leave Home Alley' : 'Enter Home Alley';
+        const terminal = this.mapEl.querySelector<HTMLButtonElement>('[data-action="anchor-terminal"]');
+        if (terminal) terminal.hidden = !this.anchorScene.inHome;
+        const customize = this.mapEl.querySelector<HTMLButtonElement>('[data-action="anchor-customize"]');
+        if (customize) customize.hidden = !this.anchorScene.inHome || this.anchorScene.inWorkshop;
+        const workshop = this.mapEl.querySelector<HTMLButtonElement>('[data-action="anchor-workshop"]');
+        if (workshop) workshop.textContent = 'Enter Elenar’s workshop';
+        this.updateAnchorInteriorHeading();
+        return;
+      }
+      case 'anchor-workshop': {
+        if (!this.anchorScene || this.anchorScene.activeDistrict !== 'center') return;
+        if (this.anchorScene.inWorkshop) this.anchorScene.leaveHome(); else this.anchorScene.enterHome(true);
+        trigger.textContent = this.anchorScene.inWorkshop ? 'Leave workshop' : 'Enter Elenar’s workshop';
+        const home = this.mapEl.querySelector<HTMLButtonElement>('[data-action="anchor-enter-interior"]');
+        if (home) home.textContent = 'Enter Home Alley';
+        const terminal = this.mapEl.querySelector<HTMLButtonElement>('[data-action="anchor-terminal"]');
+        if (terminal) terminal.hidden = true;
+        const customize = this.mapEl.querySelector<HTMLButtonElement>('[data-action="anchor-customize"]');
+        if (customize) customize.hidden = true;
+        this.updateAnchorInteriorHeading();
+        return;
+      }
+      case 'anchor-leave-building': {
+        this.anchorScene?.leaveHome();
+        const workshop = this.mapEl.querySelector<HTMLButtonElement>('[data-action="anchor-workshop"]');
+        if (workshop) workshop.hidden = this.anchorDistrictId !== 'center';
+        this.syncAnchorBuildingControls(); this.updateAnchorInteriorHeading(); return;
+      }
+
+      case 'anchor-terminal':
+      case 'anchor-story': {
+        this.anchorPanel = action === 'anchor-terminal' ? 'terminal' : 'story';
+        this.renderAnchorPanel();
+        return;
+      }
+      case 'anchor-customize': {
+        if (!this.anchorScene?.inHome || this.anchorScene.inWorkshop) return;
+        this.anchorPanel = 'customize'; this.renderAnchorPanel(); return;
+      }
+      case 'anchor-life': {
+        const choice = trigger.dataset.life ?? '';
+        const valid = this.anchorPanel === 'npc'
+          ? this.anchorNpc === 'elenar' && ['accept', 'report', 'report_cash'].includes(choice)
+          : this.anchorPanel === 'customize' && Boolean(this.anchorScene?.inHome) && !this.anchorScene?.inWorkshop && ['standard', 'amber', 'teal', 'equip', 'buy_kit', 'none', 'plant', 'lamp', 'rug'].includes(choice);
+        if (!valid) return;
+        this.showToast(anchorLifeAction(this.state, choice, this.anchorNpc));
+        void this.persistState(); this.anchorScene?.refreshEnvironment(); this.renderAnchorPanel(); return;
+      }
+      case 'anchor-panel-close': { this.closeAnchorPanel(); return; }
+      case 'anchor-store':
+      case 'anchor-retrieve': {
+        const id = trigger.dataset.good as GoodId;
+        if (this.anchorPanel !== 'terminal' || !GOODS_LIST.some((good) => good.id === id)) return;
+        this.showToast(moveAnchorCargo(this.state, id, action === 'anchor-store' ? 'store' : 'retrieve'));
+        void this.persistState(now);
+        this.renderAnchorPanel();
+        return;
+      }
+      case 'anchor-story-next':
+      case 'anchor-story-choice':
+      case 'anchor-story-skip': {
+        if (this.anchorPanel !== 'story') return;
+        const story = anchorStory(this.state);
+        const previous = story.scene().id;
+        if (action === 'anchor-story-choice') story.choose(Number(trigger.dataset.choice));
+        else if (action === 'anchor-story-skip') story.skipOptional();
+        else story.advance();
+        this.state.anchorProgress.story = story.snapshot();
+        void this.persistState(now);
+        if (this.state.anchorProgress.story.completed) {
+          this.closeAnchorPanel();
+          this.leaveAnchorHome();
+          this.showToast('Chapter 01 complete. Welcome to space.');
+          return;
+        }
+        if (previous !== story.scene().id) {
+          const destinations: Record<string, ReturnType<typeof anchorDistrictChoices>[number][0]> = {
+            PlayerHome: 'center', ElenarWorkshop: 'foundry', LanternQuarter: 'lantern', LaunchPad: 'south', Cockpit: 'south',
+          };
+          const district = destinations[story.scene().locationId];
+          if (district) void this.anchorScene?.setDistrict(district).then(() => this.renderAnchorPanel());
+        }
+        this.renderAnchorPanel();
+        return;
+      }
+
       case 'toggle-nav-menu': {
         if (this.ui.isCriticalLocked(this.state)) {
           this.showToast('Acknowledge critical alerts to resume command.');

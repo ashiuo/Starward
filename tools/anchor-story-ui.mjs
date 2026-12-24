@@ -31,7 +31,7 @@ function updateStoryHud(){
  document.getElementById('storyObjective').textContent=s.completed?'Chapter complete':
   chapter.title+' · '+(world.find(d=>d.id===target[0])?.name||'Anchor');
  document.getElementById('storyAction').textContent=s.completed?'Review completion':
-  activeDistrict.id===target[0]?'Play scene':'View destination';
+  isAtStoryTarget(target)?'Play scene':'Walk to scene';
  document.getElementById('storySkipVisit').hidden=scene.id!=='lantern_quarter'||s.completed;
 }
 function closeStory(){
@@ -96,7 +96,8 @@ function renderStory(){
 function openStory(){
  const s=storyEngine.snapshot(),target=storyTargets[storyEngine.scene().id];
  if(!s.completed){
-  if(activeDistrict.id!==target[0])switchDistrict(target[0]);
+  if(!isAtStoryTarget(target)){walkToStory(target,openStory);return;}
+  stopWalking();
   const place=places.find(p=>p.name===target[1]);if(place)show(place);
  }
  storyDialog.showModal();renderStory();

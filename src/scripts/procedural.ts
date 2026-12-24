@@ -324,7 +324,7 @@ export function createRandomSystemPoi(
   };
 }
 
-function buildHubMeta(archetype: HubArchetype, depth: number): PlanetHubMeta {
+export function buildHubMeta(archetype: HubArchetype, depth: number): PlanetHubMeta {
   const prof = HUB_PROFILES[archetype];
   const chain = HUB_CHAINS[archetype];
   return {

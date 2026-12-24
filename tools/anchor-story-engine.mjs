@@ -1,4 +1,5 @@
-// Shared by the generated preview and its tests.
+// Shared by the game and the generated preview.
+/** @param {any} chapter @param {any} saved */
 export function createStoryEngine(chapter, saved=null) {
   const scenes=new Map(chapter.scenes.map(s=>[s.id,s]));
   const first=chapter.scenes[0].id;

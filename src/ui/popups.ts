@@ -13,7 +13,7 @@ import {
   getPoiFaction,
   isMarketCornered,
 } from '../scripts/economy';
-import { activeProbeCount, isCrewBusy, isNodeBusy, isPoiBusy } from '../scripts/engine';
+import { activeProbeCount, canLandOnSurface, isCrewBusy, isNodeBusy, isPoiBusy } from '../scripts/engine';
 import { getGoodDef, goodIconSvg, GOODS_LIST, type GoodId } from '../scripts/goods';
 import { INITIAL_PRICES } from '../scripts/initialPrices';
 import {
@@ -862,6 +862,7 @@ function renderSystemPoiPopup(
   const rangeLimit = poi.kind === 'base' ? getPoiDockingRangePx(poi) : getPoiApproachRangePx(poi);
   const enginesPowered = true;
   const canOperateLocal = isHere && !dockedElsewhere && !state.localFlight && inApproach;
+  const canVisitAnchorHome = state.sector.depth === 1 && nodeId === 0 && poi.id === 'planet-0' && poi.kind === 'planet' && canOperateLocal;
   const flyPct =
     flyingHere && state.localFlight
       ? Math.min(100, Math.round((state.localFlight.elapsedMs / Math.max(1, state.localFlight.durationMs)) * 100))
@@ -926,7 +927,7 @@ function renderSystemPoiPopup(
     const tabBar = `
       <div class="tab-strip">
         <button type="button" class="${activeTab === 'overview' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="overview">Planet &amp; Outpost</button>
-        <button type="button" class="${activeTab === 'trade' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="trade" ${commercialKnown ? '' : 'disabled'}>${commercialKnown ? 'Commercial Market' : 'Market (Survey Required)'}</button>
+        ${poi.frontierOutpost ? '' : `<button type="button" class="${activeTab === 'trade' ? 'active' : ''}" data-action="poi-tab" data-node="${nodeId}" data-poi="${escapeHtml(poiId)}" data-tab="trade" ${commercialKnown ? '' : 'disabled'}>${commercialKnown ? 'Commercial Market' : 'Market (Survey Required)'}</button>`}
       </div>
     `;
 
@@ -1028,10 +1029,10 @@ function renderSystemPoiPopup(
       inner = `${remoteBanner}${milestonesHtml}${surveySurfaceRow}${depositsHtml}${outpostCard}${facilitiesHtml}${researchBuyerHtml}${surveyRow}`;
     }
 
-    const kickerLabel = commercialKnown
+    const kickerLabel = poi.frontierOutpost ? `${node.name} · Frontier Outpost` : commercialKnown
       ? `${node.name} · ${factionMeta.shortName} ${hub.archetype} Hub`
       : `${node.name} · ${poi.explored ? 'Surveyed Planet' : 'Unconfirmed Planet'}`;
-    const heroSummary = commercialKnown
+    const heroSummary = poi.frontierOutpost ? '<p class="dim">Your frontier outpost provides storage and local facilities.</p>' : commercialKnown
       ? `<p class="dim" style="margin:0 0 8px">${escapeHtml(hub.archetype)} commercial market active. Trade goods within approach range.</p>
          <div class="dim" style="font-size:0.8rem">
            <b>Produces:</b> ${hub.market.produces.map((id) => getGoodDef(id).name).join(', ')}<br/>
@@ -1057,6 +1058,9 @@ function renderSystemPoiPopup(
       ${surveyCredit}
       ${scienceHtml}
       ${tabBar}
+      ${state.sector.depth === 1 && nodeId === 0 && poi.id === 'planet-0' && poi.kind === 'planet'
+        ? `<div class="row-item" style="margin-top:8px"><div><b>Home Alley · Lower Port</b><div class="dim">Visit the pilot’s home on Anchor. Your ship must be in local approach range.</div></div><button type="button" class="${canVisitAnchorHome ? 'primary' : ''}" data-action="enter-anchor-home" ${canVisitAnchorHome ? '' : 'disabled'}>Visit Home</button></div>`
+        : ''}
       ${inner}
     `;
     return wrapWithDrawer(mainHtml, drawerHtml);
@@ -2342,9 +2346,8 @@ export function renderPopupHtml(
   switch (popup.type) {
     case 'node':
       return { ...renderNodePopup(state, popup.nodeId, now, backLabel), narrow: false };
-    case 'systemPoi':
-      return {
-        ...renderSystemPoiPopup(
+    case 'systemPoi': {
+      const rendered = renderSystemPoiPopup(
           state,
           popup.nodeId,
           popup.poiId,
@@ -2354,9 +2357,16 @@ export function renderPopupHtml(
           now,
           backLabel,
           marketUi,
-        ),
+        );
+      const poi = state.sector.nodes.find((node) => node.id === popup.nodeId)?.system?.pois.find((item) => item.id === popup.poiId);
+      const surface = poi && (poi.kind === 'planet' || poi.kind === 'moon') && !poi.subtitle.includes('Gas Giant')
+        ? `<div class="row-item"><div><b>Planetary surface</b><div class="dim">Land to survey terrain, collect samples and inspect outpost sites. Approach the body first.</div></div><button type="button" class="primary" data-action="land-surface" data-node="${popup.nodeId}" data-poi="${escapeHtml(popup.poiId)}" ${canLandOnSurface(state, popup.nodeId, popup.poiId) ? '' : 'disabled'}>Land &amp; Explore</button></div>` : '';
+      return {
+        ...rendered,
+        html: rendered.html + surface,
         narrow: false,
       };
+    }
     case 'cards':
       return { ...renderCardsPopup(state, backLabel), narrow: false };
     case 'cargo':

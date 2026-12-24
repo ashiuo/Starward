@@ -6,7 +6,16 @@ An exploration and storytelling space simulation. Begin as a young pilot raised 
 
 The current handoff lives in [DESIGN](DESIGN/README.md). Start with the story, world and art direction documents, then read the implementation handoff before making changes.
 
-The Anchor district grid is a standalone prototype. Navigate its nine blocks with the arrow controls or district map. Homes, walking, terminals, traffic and daylight are available in the preview. Integration with the main game and save system is still planned.
+Anchor is integrated into the game. The standalone preview remains available for inspecting the district art and generation.
+
+## Playing
+
+- Open the Helios Anchor system, select **Helios Anchor I**, and fly to it. Once in approach range, choose **Visit Home**.
+- Walk with WASD, arrow keys, or a click/tap on the ground. Cross district edges to travel between districts, or use the district buttons. Click buildings and people, or press E nearby.
+- Find Elenar, accept the workshop check, inspect the assembly bench, and report back. Home customization and the Survey Kit are available through the home interface.
+- To mine, buy a **Surface Mining Rig** at a commercial market and keep it in flagship cargo. Fly to a landable planet, land, scan the terrain, and walk to a surveyed ore deposit. Choose **Deploy mining rig**.
+- A tier 1 rig produces 0.1 units per 60 real seconds at 1× speed. Tiers 2–4 produce 0.2, 0.4 and 0.8 units respectively. Upgrades consume one Ship Components and a number of Precision Alloys equal to the current tier. Collect output at the site into available ship cargo space.
+- Mining continues during simulation and offline catch-up until storage fills or the deposit is exhausted. Recovering a rig discards its upgrades and fractional progress.
 
 ## Run locally
 
@@ -53,6 +62,7 @@ npm test
 npm run lint
 npm run build
 npx cap sync android
+npm run verify:android-assets
 cd android && ./gradlew assembleDebug
 ```
 
@@ -60,7 +70,7 @@ The generated debug APK is written to `android/app/build/outputs/apk/debug/app-d
 
 ### GitHub Actions APK Builds
 
-Every push to `main` (and manual runs via `workflow_dispatch`) triggers `.github/workflows/android-apk.yml`, which runs tests, TypeScript checks, `vite build`, `npx cap sync android`, and `./gradlew assembleDebug`, then uploads the APK as the **`Starward-Android-0.1.0`** workflow artifact (retained for 14 days).
+Every push to `main` or `getting-things-done` (and manual runs via `workflow_dispatch`) triggers `.github/workflows/android-apk.yml`. The workflow runs tests, checks TypeScript, builds the web bundle, syncs Capacitor, verifies packaged assets and runs `./gradlew assembleDebug`. It uploads the APK as the **`Starward-Android-0.1.0`** workflow artifact (retained for 14 days). Android web assets are generated during the build and are excluded from Git.
 
 To download and install on Android:
 

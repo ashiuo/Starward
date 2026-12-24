@@ -5,8 +5,15 @@
 [hidden]{display:none!important}
 header{padding:14px 20px;border-bottom:1px solid #29405b}h1{font-size:20px;margin:0}header p{color:#a9bfd7;margin:4px 0}
 main{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:14px;padding:14px}
-.map{overflow:auto;border:1px solid #29405b;background:#101b2a;max-height:82vh}
+.map{position:relative;overflow:hidden;border:1px solid #29405b;background:#101b2a;height:clamp(320px,65vh,800px);min-width:0}
 .mapSurface{position:relative}.mapSurface #lightCanvas,.mapSurface #trafficCanvas{position:absolute;inset:0;pointer-events:none;cursor:default}
+.mapSurface{position:absolute;left:0;top:0;width:1152px;height:800px;transform-origin:0 0}
+.mapSurface canvas{width:1152px;height:800px}
+#mapPlayer{position:absolute;z-index:4;width:15px;height:11px;border:2px solid #102534;border-radius:45% 65% 65% 45%;
+ background:#f5c773;box-shadow:0 0 0 2px #64f4df,0 0 9px #64f4df;pointer-events:none}
+.mapTools{position:absolute;z-index:8;top:8px;left:8px;display:flex;align-items:center;gap:5px;
+ padding:4px 8px;background:#122239;border-radius:8px}.mapTools button{width:auto;padding:5px 9px;margin:0}
+#walkStatus{position:absolute;z-index:8;bottom:8px;left:8px;background:#122239;padding:5px 8px;border-radius:6px;pointer-events:none}
 .cycleControls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 14px;background:#122239}
 .cycleControls button{width:auto}.cycleControls input{flex:1;min-width:100px}
 .districtNav{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 14px;background:#172b40}
@@ -15,6 +22,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:14px;padding:14p
 .districtGrid button{width:auto;text-align:center}.districtGrid button[aria-current=true]{border-color:#64f4df;color:#64f4df}
 .storyBar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 14px;background:#192b3d}
 .storyBar button,#storyActions button{width:auto}
+#storyAction{background:#64f4df;color:#102534;font-weight:bold}
 #storyDialog{max-width:540px}#storyFrame{width:100%;height:auto;overflow:hidden}
 #storyActions{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
 .panFrame{animation:storyPan linear both}
@@ -48,16 +56,19 @@ button:disabled{opacity:.45;cursor:default}
 <details><summary>District map</summary><div id="districtGrid" class="districtGrid"></div></details>
 <section class="storyBar" aria-label="Chapter progress">
 <strong id="storyObjective">Before the Launch</strong>
-<button id="storyAction">Play scene</button><button id="storySkipVisit" hidden>Skip optional visit</button>
+<button id="storyAction">Start / continue chapter</button><button id="storySkipVisit" hidden>Skip optional visit</button>
 <button id="storyReset">Restart chapter</button><small id="storySaveStatus" aria-live="polite">Chapter progress is stored locally.</small>
 </section>
 <div class="cycleControls"><strong id="clockLabel">07:30</strong>
 <input id="hourSlider" aria-label="Local hour" type="range" min="0" max="23.99" step="0.05" value="7.5">
 <button id="cycleButton">Pause cycle</button>
 <label><input id="trafficToggle" type="checkbox"> Moving vehicles</label></div>
-<main><div class="map"><div class="mapSurface"><canvas id="map" width="1152" height="800"></canvas>
+<main><div class="map" id="mapViewport"><div class="mapSurface" id="mapSurface"><canvas id="map" width="1152" height="800"></canvas>
 <canvas id="trafficCanvas" width="1152" height="800" aria-hidden="true"></canvas>
-<canvas id="lightCanvas" width="1152" height="800" aria-hidden="true"></canvas></div></div>
+<canvas id="lightCanvas" width="1152" height="800" aria-hidden="true"></canvas>
+<div id="mapPlayer" aria-label="Player"></div></div>
+<div class="mapTools"><button id="zoomOut" aria-label="Zoom out">−</button><span id="mapZoom">115%</span>
+<button id="zoomIn" aria-label="Zoom in">+</button></div><div id="walkStatus" aria-live="polite">Tap the map to walk</div></div>
 <aside><b>Notable locations</b><div id="buttons"></div><h3 id="title">Explore Anchor</h3><p id="story">Choose a location to read its story.</p>
 <div id="scene" hidden><img id="sceneImage" alt="Interior concept"></div>
 <button id="enterHome" hidden>Enter home</button>
@@ -243,7 +254,7 @@ function updateNavigation(){
  for(const b of document.querySelectorAll('[data-district]'))
   b.setAttribute('aria-current',String(b.dataset.district===activeDistrict.id));
 }
-function switchDistrict(id){
+function switchDistrict(id,fromWalk=false){
  const next=world.find(d=>d.id===id);if(!next||next===activeDistrict)return;
  activeDistrict=next;map=next.map;
  places=map.layers.find(l=>l.type==='objectgroup').objects;
@@ -254,26 +265,28 @@ function switchDistrict(id){
  document.getElementById('story').textContent='Select a building to inspect it.';
  document.getElementById('scene').hidden=true;document.getElementById('enterHome').hidden=true;
  draw();lightScene();resetTraffic();
+ if(!fromWalk)placePlayerInDistrict(next);
 }
 function moveDistrict(dx,dy){
  const next=world.find(d=>d.x===activeDistrict.x+dx&&d.y===activeDistrict.y+dy);
- if(next)switchDistrict(next.id);
+ if(next)walkToBlock(next.id);
 }
 for(const b of document.querySelectorAll('[data-dx]'))
  b.onclick=()=>moveDistrict(Number(b.dataset.dx),Number(b.dataset.dy));
 for(const d of world){
  const b=document.createElement('button');b.textContent=d.name;b.dataset.district=d.id;
  b.style.gridColumn=String(d.x+1);b.style.gridRow=String(d.y+1);
- b.onclick=()=>switchDistrict(d.id);document.getElementById('districtGrid').appendChild(b);
+ b.onclick=()=>walkToBlock(d.id);document.getElementById('districtGrid').appendChild(b);
 }
 updateNavigation();
 window.addEventListener('keydown',e=>{
  if(document.getElementById('districtView').hidden||document.getElementById('storyDialog').open||e.target?.matches?.('input,textarea,select'))return;
  const delta={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key];
- if(delta){e.preventDefault();moveDistrict(...delta);}
+ if(delta&&e.altKey){e.preventDefault();moveDistrict(...delta);}
 });
 canvas.onclick=e=>{const r=canvas.getBoundingClientRect(),x=(e.clientX-r.left)*1152/r.width,y=(e.clientY-r.top)*800/r.height;
-const p=places.find(p=>x>=p.x&&x<=p.x+p.width&&y>=p.y&&y<=p.y+p.height);if(p)show(p);};
+const p=places.find(p=>x>=p.x&&x<=p.x+p.width&&y>=p.y&&y<=p.y+p.height);
+if(p){show(p);walkToLocation(p);}else walkToMapPoint(x,y);};
 
 const homeLayout = {
   width:240, height:160,
@@ -676,6 +689,183 @@ document.addEventListener('visibilitychange',()=>{trafficLast=0;startTraffic();}
 drawTraffic();startTraffic();
 
 
+const walkingPath=function walkingPath(start,goal,world,nearest=true) {
+  const W=216,H=150,blocked=new Uint8Array(W*H);
+  for(const d of world){
+    const layers=d.map.layers.filter(l=>l.type==='objectgroup');
+    for(const l of layers)for(const p of l.objects){
+      const x0=d.x*72+Math.floor(p.x/16),y0=d.y*50+Math.floor(p.y/16);
+      for(let y=y0;y<y0+Math.ceil(p.height/16);y++)for(let x=x0;x<x0+Math.ceil(p.width/16);x++)
+        if(x>=0&&y>=0&&x<W&&y<H)blocked[y*W+x]=1;
+    }
+  }
+  const cell=p=>[Math.max(0,Math.min(W-1,Math.floor(p.x/16))),Math.max(0,Math.min(H-1,Math.floor(p.y/16)))];
+  const [sx,sy]=cell(start),[gx,gy]=cell(goal),first=sy*W+sx,last=gy*W+gx;
+  // The destination may be a building. Walk to its closest free neighbor.
+  let end=last;
+  if(blocked[end]){
+    if(!nearest)return [];
+    let best=Infinity;
+    for(let y=Math.max(0,gy-3);y<=Math.min(H-1,gy+3);y++)
+      for(let x=Math.max(0,gx-3);x<=Math.min(W-1,gx+3);x++)
+        if(!blocked[y*W+x]&&(x-gx)**2+(y-gy)**2<best){
+          best=(x-gx)**2+(y-gy)**2;end=y*W+x;
+        }
+    if(best===Infinity)return [];
+  }
+  const prev=new Int32Array(W*H).fill(-1),queue=[first];prev[first]=first;
+  for(let i=0;i<queue.length&&prev[end]===-1;i++){
+    const n=queue[i],x=n%W,y=Math.floor(n/W);
+    for(const [nx,ny] of [[x+1,y],[x-1,y],[x,y+1],[x,y-1]]){
+      if(nx<0||ny<0||nx>=W||ny>=H)continue;
+      const q=ny*W+nx;if(blocked[q]||prev[q]!==-1)continue;
+      prev[q]=n;queue.push(q);
+    }
+  }
+  if(prev[end]===-1)return [];
+  const cells=[];
+  for(let n=end;n!==first;n=prev[n])cells.push([n%W,Math.floor(n/W)]);
+  cells.reverse();
+  const points=[];
+  for(let i=0;i<cells.length;i++){
+    const [x,y]=cells[i],next=cells[i+1],prior=i?cells[i-1]:[sx,sy];
+    if(!next||next[0]-x!==x-prior[0]||next[1]-y!==y-prior[1])
+      points.push({x:x*16+8,y:y*16+8});
+  }
+  if(!points.length)points.push({x:(end%W)*16+8,y:Math.floor(end/W)*16+8});
+  return points;
+};
+const viewportEl=document.getElementById('mapViewport');
+const surface=document.getElementById('mapSurface');
+const avatar=document.getElementById('mapPlayer');
+const zoomText=document.getElementById('mapZoom');
+const walkStatus=document.getElementById('walkStatus');
+const walkKey='starward.anchor.walk.v1';
+let playerPosition={x:7*16+8,y:10*16+8},zoom=1.15,walkPoints=[],walkArrival=null;
+let walkFrame=0,walkLast=0,heading=0;
+const heldDirections=new Map();
+let keyboardWalking=false;
+try{
+ const p=JSON.parse(localStorage.getItem(walkKey)||'null');
+ if(p&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&p.x>=0&&p.x<3456&&p.y>=0&&p.y<2400){
+  playerPosition=p;const d=world.find(b=>b.x===Math.floor(p.x/1152)&&b.y===Math.floor(p.y/800));
+  if(d&&d.id!==activeDistrict.id)switchDistrict(d.id,true);
+ }
+}catch{}
+function saveWalk(){
+ try{localStorage.setItem(walkKey,JSON.stringify(playerPosition));}catch{}
+}
+function updateCamera(){
+ const w=viewportEl.clientWidth||800,h=viewportEl.clientHeight||550;
+ const x=playerPosition.x-activeDistrict.x*1152,y=playerPosition.y-activeDistrict.y*800;
+ const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
+ const tx=1152*zoom<w?(w-1152*zoom)/2:clamp(w/2-x*zoom,w-1152*zoom,0);
+ const ty=800*zoom<h?(h-800*zoom)/2:clamp(h/2-y*zoom,h-800*zoom,0);
+ surface.style.transform='translate('+tx+'px,'+ty+'px) scale('+zoom+')';
+ avatar.style.left=x+'px';avatar.style.top=y+'px';avatar.style.transform='translate(-50%,-50%) rotate('+heading+'rad)';
+ zoomText.textContent=Math.round(zoom*100)+'%';
+}
+function changeZoom(delta){zoom=Math.max(.55,Math.min(2.5,zoom+delta));updateCamera();}
+document.getElementById('zoomIn').onclick=()=>changeZoom(.2);
+document.getElementById('zoomOut').onclick=()=>changeZoom(-.2);
+viewportEl.addEventListener('wheel',e=>{e.preventDefault();changeZoom(e.deltaY<0?.15:-.15);},{passive:false});
+window.addEventListener('resize',updateCamera);
+function stopWalking(){
+ walkPoints=[];walkArrival=null;walkLast=0;
+ heldDirections.clear();keyboardWalking=false;
+ if(walkFrame)cancelAnimationFrame(walkFrame);walkFrame=0;saveWalk();
+}
+function walkTo(goal,onArrival=null,fromKeyboard=false){
+ if(!fromKeyboard){heldDirections.clear();keyboardWalking=false;}
+ const path=walkingPath(playerPosition,goal,world,!fromKeyboard);
+ if(!path.length){
+  if(fromKeyboard)stopWalking();
+  walkStatus.textContent='No clear path to that destination.';return false;
+ }
+ walkPoints=path;walkArrival=onArrival;walkLast=0;
+ walkStatus.textContent='Walking to destination';
+ if(!walkFrame)walkFrame=requestAnimationFrame(walkTick);
+ return true;
+}
+function walkTick(now){
+ walkFrame=0;
+ if(document.hidden||document.getElementById('districtView').hidden||document.getElementById('storyDialog').open){
+  walkLast=0;return;
+ }
+ const dt=walkLast?Math.min((now-walkLast)/1000,.05):0;walkLast=now;
+ let budget=65*dt;
+ while(walkPoints.length){
+  const p=walkPoints[0],dx=p.x-playerPosition.x,dy=p.y-playerPosition.y,d=Math.hypot(dx,dy);
+  if(d>0)heading=Math.atan2(dy,dx);
+  if(d<=budget){playerPosition={...p};walkPoints.shift();budget-=d;}
+  else {playerPosition.x+=dx/d*budget;playerPosition.y+=dy/d*budget;break;}
+ }
+ const block=world.find(d=>d.x===Math.floor(playerPosition.x/1152)&&d.y===Math.floor(playerPosition.y/800));
+ if(block&&block.id!==activeDistrict.id)switchDistrict(block.id,true);
+ updateCamera();
+ if(walkPoints.length)walkFrame=requestAnimationFrame(walkTick);
+ else {
+  walkLast=0;saveWalk();walkStatus.textContent='Player arrived';updateStoryHud();
+  const done=walkArrival;walkArrival=null;if(done)done();
+ }
+}
+function locationGoal(p){
+ return {x:activeDistrict.x*1152+p.x+p.width/2,y:activeDistrict.y*800+p.y+p.height+8};
+}
+function walkToLocation(p,onArrival=null){return walkTo(locationGoal(p),onArrival);}
+function walkToMapPoint(x,y){return walkTo({x:activeDistrict.x*1152+x,y:activeDistrict.y*800+y});}
+function walkToBlock(id){
+ const d=world.find(b=>b.id===id);if(!d||d.id===activeDistrict.id)return;
+ walkTo({x:d.x*1152+23*16+40,y:d.y*800+16*16+40});
+}
+function storyGoal(target){
+ const d=world.find(b=>b.id===target[0]);if(!d)return null;
+ const p=d.map.layers.find(l=>l.name==='Story locations').objects.find(p=>p.name===target[1]);
+ return p?{x:d.x*1152+p.x+p.width/2,y:d.y*800+p.y+p.height+8}:null;
+}
+function isAtStoryTarget(target){
+ const p=storyGoal(target);return !!p&&Math.hypot(p.x-playerPosition.x,p.y-playerPosition.y)<42;
+}
+function walkToStory(target,done){const goal=storyGoal(target);if(goal)walkTo(goal,done);}
+function placePlayerInDistrict(d){
+ playerPosition={x:d.x*1152+23*16+40,y:d.y*800+16*16+40};
+ stopWalking();updateCamera();
+}
+function keyboardStep(){
+ if(!heldDirections.size){keyboardWalking=false;return;}
+ const dir=[...heldDirections.values()].at(-1);
+ const goal={x:playerPosition.x+dir[0]*24,y:playerPosition.y+dir[1]*24};
+ if(goal.x<0||goal.y<0||goal.x>=3456||goal.y>=2400){stopWalking();return;}
+ keyboardWalking=true;
+ walkTo(goal,keyboardStep,true);
+}
+window.addEventListener('keydown',e=>{
+ if(document.getElementById('districtView').hidden||document.getElementById('storyDialog').open||
+  document.getElementById('terminalDialog').open||e.target?.matches?.('input,textarea,select'))return;
+ const directions={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0],
+  w:[0,-1],s:[0,1],a:[-1,0],d:[1,0]};
+ const key=e.key.length===1?e.key.toLowerCase():e.key,dir=directions[key];if(!dir)return;
+ if(e.altKey)return;
+ e.preventDefault();
+ heldDirections.set(key,dir);
+ if(!keyboardWalking)keyboardStep();
+});
+window.addEventListener('keyup',e=>{
+ heldDirections.delete(e.key.length===1?e.key.toLowerCase():e.key);
+ if(keyboardWalking&&!heldDirections.size)stopWalking();
+});
+window.addEventListener('blur',()=>{if(keyboardWalking)stopWalking();});
+const enterHomeOriginal=enterHome.onclick;
+enterHome.onclick=()=>{
+ const p=places.find(p=>p.id===selectedId);
+ if(!p)return;
+ const goal=locationGoal(p);
+ if(Math.hypot(goal.x-playerPosition.x,goal.y-playerPosition.y)<42){stopWalking();enterHomeOriginal();}
+ else walkToLocation(p,()=>enterHomeOriginal());
+};
+updateCamera();
+
+
 const chapter={"chapterId":"chapter_01","title":"Before the Launch","scenes":[{"id":"home_morning","locationId":"PlayerHome","type":"cinematic","durationSeconds":12,"cameraCue":"Slow pan across a cramped room. A worn bunk, a workbench with scattered tools, and a single window showing the industrial haze of Anchor.","audioCue":"Distant hum of heavy machinery, rhythmic dripping of water, soft ambient synth.","skippable":true,"nextSceneId":"home_terminal"},{"id":"home_terminal","locationId":"PlayerHome","type":"dialogue","nodes":[{"id":"term_start","speaker":"Terminal","text":"[MESSAGE: ELENAR] Fuel cells are primed. Don’t make me come over there and drag you to the pad. I’ve got the coffee on.","choices":[{"text":"Time to go.","nextNodeId":"term_exit"}]},{"id":"term_exit","speaker":"System","text":"Terminal powering down.","effects":[{"type":"setFlag","key":"left_home","value":true}],"endDialogue":true,"nextSceneId":"workshop_intro"}]},{"id":"workshop_intro","locationId":"ElenarWorkshop","type":"dialogue","nodes":[{"id":"elenar_greet","speaker":"Elenar","text":"Look at you. Actually awake before noon. I almost thought you’d changed your mind about leaving this rust-bucket of a town.","choices":[{"text":"I’m ready, Elenar.","nextNodeId":"elenar_ready"},{"text":"You really want me to go?","nextNodeId":"elenar_doubt"}]},{"id":"elenar_ready","speaker":"Elenar","text":"Good. Because I’m tired of looking at that ship taking up my best bay. She’s tight, she’s clean, and she’s yours.","choices":[{"text":"Check the ship one last time.","nextNodeId":"ship_inspect"},{"text":"I’ll head to the pad.","nextNodeId":"workshop_exit"}]},{"id":"elenar_doubt","speaker":"Elenar","text":"Don’t be thick. You’ve spent your whole life fixing other people’s dreams. It’s about time you flew your own.","choices":[{"text":"Thanks for everything.","nextNodeId":"elenar_ready"}]},{"id":"ship_inspect","speaker":"Elenar","text":"Check the seals on the thrusters. I noticed a slight vibration during the static test. Tighten the bolt on the left manifold.","choices":[{"text":"(Tighten the bolt) There. Perfect.","nextNodeId":"ship_fixed"}]},{"id":"ship_fixed","speaker":"Elenar","text":"That’s my kid. Now get moving before the launch window closes.","choices":[{"text":"I’m going.","nextNodeId":"workshop_exit"}]},{"id":"workshop_exit","speaker":"Elenar","text":"Go on. I’ll see you at the pad. Or I’ll see you in the logs when you find something worth reporting.","effects":[{"type":"setFlag","key":"met_elenar","value":true}],"endDialogue":true,"nextSceneId":"lantern_quarter"}]},{"id":"lantern_quarter","locationId":"LanternQuarter","type":"dialogue","nodes":[{"id":"shop_greet","speaker":"Kael","text":"Leaving, eh? I saw the ship in the bay. Bold lines. A bit too much chrome for my taste, but it’ll do.","choices":[{"text":"Just passing through, Kael.","nextNodeId":"kael_advice"},{"text":"You think it’ll hold up?","nextNodeId":"kael_critique"}]},{"id":"kael_advice","speaker":"Kael","text":"The void is a hungry place. Keep your sensors sharp and your fuel reserves higher than you think you need. Safe travels.","choices":[{"text":"I will. Goodbye.","nextNodeId":"kael_exit"}]},{"id":"kael_critique","speaker":"Kael","text":"Elenar built the core, didn’t she? If she touched it, it’ll outlast the stars. Just don’t push the overdrive too hard.","choices":[{"text":"I’ll keep that in mind.","nextNodeId":"kael_exit"}]},{"id":"kael_exit","speaker":"System","text":"Kael returns to sorting his scrap.","effects":[{"type":"setFlag","key":"spoke_to_kael","value":true}],"endDialogue":true,"nextSceneId":"launch_pad"}]},{"id":"launch_pad","locationId":"LaunchPad","type":"dialogue","nodes":[{"id":"pad_arrival","speaker":"Elenar","text":"Here she is. Ready for the jump. You’ve got your coordinates? Your rations?","choices":[{"text":"I’ve got everything.","nextNodeId":"elenar_final"},{"text":"I’m actually nervous.","nextNodeId":"elenar_comfort"}]},{"id":"elenar_comfort","speaker":"Elenar","text":"Good. Nervous means you’re paying attention. Just remember: if it makes a sound it shouldn’t, shut it down and check the wiring.","choices":[{"text":"I remember. Thanks, Mom.","nextNodeId":"elenar_final"}]},{"id":"elenar_final","speaker":"Elenar","text":"Go on. Get in the seat. The universe isn’t going to explore itself.","choices":[{"text":"Launch the ship.","nextNodeId":"decision_launch"},{"text":"Wait… I’m not ready yet.","nextNodeId":"decision_stay"}]},{"id":"decision_launch","speaker":"System","text":"Initiating launch sequence.","effects":[{"type":"setFlag","key":"launched","value":true}],"endDialogue":true,"nextSceneId":"first_flight"},{"id":"decision_stay","speaker":"Elenar","text":"Still here? Fine. The ship isn’t going anywhere. Go take a walk, clear your head. I’ll be here when you’re actually ready.","effects":[{"type":"setFlag","key":"hesitated","value":true}],"endDialogue":true,"nextSceneId":"lantern_quarter"}]},{"id":"first_flight","locationId":"Cockpit","type":"cinematic","durationSeconds":15,"cameraCue":"First-person view from the cockpit. The ground of Anchor drops away rapidly, the industrial spires shrinking. The atmosphere thins from orange to deep black, and suddenly, the stars snap into focus.","audioCue":"Rumble of engines building to a crescendo, then a sudden, heavy silence as the ship hits vacuum. A soft chime of the navigation computer.","skippable":true,"nextSceneId":"game_start"}],"reviewNotes":["The ‘Stay on Anchor’ option loops the player back to the Lantern Quarter to allow exploration before the final launch.","The relationship between the player and Elenar is established through technical guidance rather than emotional declarations.","The ‘Mom’ dialogue option is optional to allow the player to define the intimacy of the bond."]};
 const createStoryEngine=function createStoryEngine(chapter, saved=null) {
   const scenes=new Map(chapter.scenes.map(s=>[s.id,s]));
@@ -754,7 +944,7 @@ function updateStoryHud(){
  document.getElementById('storyObjective').textContent=s.completed?'Chapter complete':
   chapter.title+' · '+(world.find(d=>d.id===target[0])?.name||'Anchor');
  document.getElementById('storyAction').textContent=s.completed?'Review completion':
-  activeDistrict.id===target[0]?'Play scene':'View destination';
+  isAtStoryTarget(target)?'Play scene':'Walk to scene';
  document.getElementById('storySkipVisit').hidden=scene.id!=='lantern_quarter'||s.completed;
 }
 function closeStory(){
@@ -819,7 +1009,8 @@ function renderStory(){
 function openStory(){
  const s=storyEngine.snapshot(),target=storyTargets[storyEngine.scene().id];
  if(!s.completed){
-  if(activeDistrict.id!==target[0])switchDistrict(target[0]);
+  if(!isAtStoryTarget(target)){walkToStory(target,openStory);return;}
+  stopWalking();
   const place=places.find(p=>p.name===target[1]);if(place)show(place);
  }
  storyDialog.showModal();renderStory();
