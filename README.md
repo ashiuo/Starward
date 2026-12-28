@@ -4,7 +4,7 @@ An exploration and storytelling space simulation. Begin as a young pilot raised 
 
 ## Design direction
 
-The current handoff lives in [DESIGN](DESIGN/README.md). Start with the story, world and art direction documents, then read the implementation handoff before making changes.
+The current development handoff lives in [Docs/design.md](Docs/design.md). It covers the running game, code map, integration rules and verification. Creative references remain in [DESIGN](DESIGN/README.md).
 
 Anchor is integrated into the game. The standalone preview remains available for inspecting the district art and generation.
 
@@ -15,6 +15,7 @@ Anchor is integrated into the game. The standalone preview remains available for
 - Find Elenar, accept the workshop check, inspect the assembly bench, and report back. Home customization and the Survey Kit are available through the home interface.
 - To mine, buy a **Surface Mining Rig** at a commercial market and keep it in flagship cargo. Fly to a landable planet, land, scan the terrain, and walk to a surveyed ore deposit. Choose **Deploy mining rig**.
 - A tier 1 rig produces 0.1 units per 60 real seconds at 1× speed. Tiers 2–4 produce 0.2, 0.4 and 0.8 units respectively. Upgrades consume one Ship Components and a number of Precision Alloys equal to the current tier. Collect output at the site into available ship cargo space.
+- Deploy one purchased rig per surveyed deposit. Settled outposts automatically receive local output, with overflow buffered in each rig's 40-unit storage.
 - Mining continues during simulation and offline catch-up until storage fills or the deposit is exhausted. Recovering a rig discards its upgrades and fractional progress.
 
 ## Run locally
