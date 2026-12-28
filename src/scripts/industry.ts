@@ -1450,7 +1450,7 @@ export function advanceSectorIndustry(
   for (const node of state.sector.nodes) {
     if (!node.system) continue;
     for (const poi of node.system.pois) {
-      if (poi.surfaceRig) advanceSurfaceRig(poi, dtSimMs);
+      if (poi.surfaceRig || poi.surfaceRigs?.length) advanceSurfaceRig(poi, dtSimMs, state, node.id);
       if (poi.facilities && poi.facilities.length > 0) {
         const res = advancePoiIndustry(poi, dtSimMs, simTimeMs, state);
         completedJobs += res.completedJobs;

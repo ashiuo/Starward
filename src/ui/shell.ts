@@ -110,7 +110,7 @@ import { PlanetSurfaceScene, surfaceSites } from './planetSurface';
 import { escapeHtml } from './html';
 import { INITIAL_PRICES } from '../scripts/initialPrices';
 import { deploySurfaceRig, manageSurfaceRig } from '../scripts/surfaceMining';
-import { RIG_CAPACITY, RIG_RATES } from '../scripts/surfaceRigSim';
+import { getSurfaceRigs, RIG_CAPACITY, RIG_RATES } from '../scripts/surfaceRigSim';
 import { UIStateController, type PrimaryInterfaceState } from './uiState';
 
 export class StarwardShell {
@@ -1086,21 +1086,23 @@ export class StarwardShell {
     const poi = this.state.sector.nodes.find((node) => node.id === nodeId)?.system?.pois.find((item) => item.id === poiId);
     const panel = this.mapEl.querySelector<HTMLElement>('#surface-operations');
     if (!poi || !panel) return;
+    const rigs = getSurfaceRigs(poi);
     const known = surfaceSites(poi, this.state.sector.seed, nodeId).filter((site) => site.kind === 'outpost' ? Boolean(poi.explored) :
-      poi.deposits?.some((deposit) => deposit.id === site.id && ((deposit.surveyState === 'surveyed' && !deposit.depleted) || poi.surfaceRig?.depositId === deposit.id)));
-    this.surfaceScene.setSites(known);
+      poi.deposits?.some((deposit) => deposit.id === site.id && ((deposit.surveyState === 'surveyed' && !deposit.depleted) || rigs.some(rig => rig.depositId === deposit.id))));
+    this.surfaceScene.setSites(known.map((site) => ({ ...site, rig: rigs.some(rig => rig.depositId === site.id) })));
     const needsScan = !poi.explored || (poi.deposits ?? []).some((deposit) => !deposit.depleted && deposit.surveyState !== 'surveyed');
     panel.innerHTML = `<div class="surface-operations-head"><strong>Surface scanner</strong><button class="primary" data-action="surface-scan" ${needsScan ? '' : 'disabled'}>${needsScan ? 'Scan terrain' : 'Scan complete'}</button></div>
       ${known.length ? known.map((site) => {
         const deposit = poi.deposits?.find((item) => item.id === site.id);
+        const rig = rigs.find(item => item.depositId === site.id);
         const label = site.kind === 'outpost' ? (poi.hub?.outpostSettled ? 'Your outpost' : poi.hasCommercialInfrastructure ? 'Commercial hub · outpost site' : 'Unclaimed outpost site') : `${getGoodDef(deposit!.resourceId).name} · ${deposit!.remainingQuantity} units`;
         const near = this.surfaceScene!.isNear(site.id);
         return `<div class="surface-site"><span>${escapeHtml(label)}</span><button data-action="surface-walk" data-site="${escapeHtml(site.id)}">Walk to site</button>
           ${near && site.kind === 'deposit' ? `<button class="primary" data-action="surface-collect" data-site="${escapeHtml(site.id)}">Collect sample</button>` : ''}
-          ${near && deposit && !poi.surfaceRig && deposit.suitableFacilityTypes.includes('mine') ? `<button class="primary" data-action="rig-deploy" data-site="${escapeHtml(site.id)}">Deploy mining rig</button><small>Requires a Surface Mining Rig in ship cargo.</small>` : ''}
-          ${poi.surfaceRig?.depositId === site.id ? `<small data-rig-readout></small>${near ? `<button data-action="rig-toggle">${poi.surfaceRig.enabled ? 'Pause rig' : 'Resume rig'}</button>
-            <button data-action="rig-upgrade" ${poi.surfaceRig.tier >= 4 ? 'disabled' : ''}>Upgrade rig</button>
-            <button class="primary" data-action="rig-collect">Collect output</button><button data-action="rig-recover">Recover rig</button><small>Recovery loses upgrades and partial progress.</small>` : ''}` : ''}
+          ${near && deposit && !rig && !deposit.depleted && deposit.suitableFacilityTypes.includes('mine') ? `<button class="primary" data-action="rig-deploy" data-site="${escapeHtml(site.id)}">Deploy mining rig</button><small>Requires a Surface Mining Rig in ship cargo.</small>` : ''}
+          ${rig ? `<small data-rig-readout="${escapeHtml(site.id)}"></small><small>${poi.hub?.outpostSettled ? 'Output feeds local outpost storage. Overflow stays in the rig.' : 'Output is buffered in rig storage. Settle an outpost to automate delivery.'}</small>${near ? `<button data-action="rig-toggle" data-site="${escapeHtml(site.id)}">${rig.enabled ? 'Pause rig' : 'Resume rig'}</button>
+            <button data-action="rig-upgrade" data-site="${escapeHtml(site.id)}" ${rig.tier >= 4 ? 'disabled' : ''}>Upgrade rig</button>
+            <button class="primary" data-action="rig-collect" data-site="${escapeHtml(site.id)}">Collect output</button><button data-action="rig-recover" data-site="${escapeHtml(site.id)}">Recover rig</button><small>Recovery loses upgrades and partial progress.</small>` : ''}` : ''}
           ${near && site.kind === 'outpost' && !poi.hub?.outpostSettled ? `<button class="primary" data-action="surface-settle">Settle outpost</button><small>${INITIAL_PRICES.outpost.settleCredits} CR · ${INITIAL_PRICES.outpost.settleRations} rations · ${INITIAL_PRICES.outpost.settleWater} water</small>` : ''}</div>`;
       }).join('') : `<p>${needsScan ? 'Scan to locate mineral deposits and settlement sites.' : 'No active sites detected.'}</p>`}`;
     this.updateRigReadout();
@@ -1109,9 +1111,11 @@ export class StarwardShell {
   private updateRigReadout(): void {
     if (!this.surfaceView) return;
     const { nodeId, poiId } = this.surfaceView;
-    const rig = this.state.sector.nodes.find((n) => n.id === nodeId)?.system?.pois.find((p) => p.id === poiId)?.surfaceRig;
-    const label = this.mapEl.querySelector<HTMLElement>('[data-rig-readout]');
-    if (rig && label) label.textContent = `Tier ${rig.tier} · ${RIG_RATES[rig.tier]} u / 60s · ${rig.stored}/${RIG_CAPACITY} stored · ${Math.floor(rig.progress * 100)}% next unit${rig.enabled ? '' : ' · stopped'}${rig.stored >= RIG_CAPACITY ? ' · storage full' : ''}`;
+    const poi = this.state.sector.nodes.find((n) => n.id === nodeId)?.system?.pois.find((p) => p.id === poiId);
+    for (const label of this.mapEl.querySelectorAll<HTMLElement>('[data-rig-readout]')) {
+      const rig = poi && getSurfaceRigs(poi).find(item => item.depositId === label.dataset.rigReadout);
+      if (rig) label.textContent = `Tier ${rig.tier} · ${RIG_RATES[rig.tier]} u / 60s · ${rig.stored}/${RIG_CAPACITY} stored · ${Math.floor(rig.progress * 100)}% next unit${rig.enabled ? '' : ' · stopped'}${rig.stored >= RIG_CAPACITY ? ' · storage full' : ''}`;
+    }
   }
 
   private leaveSurface(): void {
@@ -1594,11 +1598,11 @@ export class StarwardShell {
       case 'rig-recover': {
         if (!this.surfaceView || !this.surfaceScene) return;
         const { nodeId, poiId } = this.surfaceView;
-        const site = action === 'rig-deploy' ? trigger.dataset.site ?? '' : this.state.sector.nodes.find((n) => n.id === nodeId)?.system?.pois.find((p) => p.id === poiId)?.surfaceRig?.depositId ?? '';
+        const site = trigger.dataset.site ?? '';
         if (!this.surfaceScene.isNear(site)) return;
         this.syncSimulationBeforeFlightAction(now);
         const result = action === 'rig-deploy' ? deploySurfaceRig(this.state, nodeId, poiId, site) :
-          manageSurfaceRig(this.state, nodeId, poiId, action.slice(4) as 'upgrade' | 'toggle' | 'collect' | 'recover');
+          manageSurfaceRig(this.state, nodeId, poiId, action.slice(4) as 'upgrade' | 'toggle' | 'collect' | 'recover', site);
         this.showToast(result.message);
         if (result.ok) { void this.persistState(now); this.renderSurfaceOperations(); }
         return;

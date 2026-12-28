@@ -381,6 +381,7 @@ export interface SystemPoi {
   hub?: PlanetHubMeta;
   frontierOutpost?: boolean;
   surfaceRig?: SurfaceMiningRig;
+  surfaceRigs?: SurfaceMiningRig[];
   deposits?: NaturalDeposit[];
   facilities?: FacilityInstance[];
   ownership?: LocationOwnership;
@@ -450,6 +451,7 @@ export interface StarSector {
 
 export interface PoiDelta {
   surfaceRig?: SurfaceMiningRig;
+  surfaceRigs?: SurfaceMiningRig[];
   lastHarvestedAt?: number;
   consumed?: boolean;
   encounterResolved?: boolean;

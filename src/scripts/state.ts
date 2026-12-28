@@ -848,7 +848,7 @@ export function dehydrateSector(sector: StarSector): SectorDelta {
 
       const dirty =
         poi.consumed ||
-        Boolean(poi.surfaceRig) ||
+        Boolean(poi.surfaceRig) || Boolean(poi.surfaceRigs?.length) ||
         poi.lastHarvestedAt > 0 ||
         Boolean(poi.encounter?.resolved) ||
         poi.explored !== basePoi?.explored ||
@@ -891,6 +891,7 @@ export function dehydrateSector(sector: StarSector): SectorDelta {
           ...(poi.hub?.outpostSettled ? { outpostSettled: true } : {}),
           ...(poi.frontierOutpost ? { frontierOutpost: true } : {}),
           ...(poi.surfaceRig ? { surfaceRig: { ...poi.surfaceRig } } : {}),
+          ...(poi.surfaceRigs?.length ? { surfaceRigs: poi.surfaceRigs.map(rig => ({ ...rig })) } : {}),
           ...(poi.hub && poi.hub.outpostLevel > 0 ? { outpostLevel: poi.hub.outpostLevel } : {}),
           ...(poi.hub && poi.hub.outpostCrewId !== null ? { outpostCrewId: poi.hub.outpostCrewId } : {}),
           ...(poi.hub && hasOutpostStorage ? { outpostStorage: { ...poi.hub.outpostStorage } } : {}),
@@ -1000,6 +1001,15 @@ export function hydrateSector(delta: SectorDelta): StarSector {
           poi.surfaceRig = { depositId: rig.depositId, tier: Math.max(1, Math.min(4, Math.floor(Number(rig.tier) || 1))),
             enabled: Boolean(rig.enabled), progress: Math.max(0, Math.min(0.999999, Number(rig.progress) || 0)),
             stored: Math.max(0, Math.min(40, Math.floor(Number(rig.stored) || 0))) };
+        }
+        if (Array.isArray(pd.surfaceRigs)) {
+          const seen = new Set(poi.surfaceRig ? [poi.surfaceRig.depositId] : []);
+          poi.surfaceRigs = pd.surfaceRigs.filter(rig => {
+            if (!rig || seen.has(rig.depositId) || !poi.deposits?.some(d => d.id === rig.depositId)) return false;
+            seen.add(rig.depositId); return true;
+          }).map(rig => ({ depositId: rig.depositId, tier: Math.max(1, Math.min(4, Math.floor(Number(rig.tier) || 1))),
+            enabled: Boolean(rig.enabled), progress: Math.max(0, Math.min(0.999999, Number(rig.progress) || 0)),
+            stored: Math.max(0, Math.min(40, Math.floor(Number(rig.stored) || 0))) }));
         }
         if (pd.frontierOutpost && poi.kind === 'planet' && !poi.hub) {
           poi.frontierOutpost = true;

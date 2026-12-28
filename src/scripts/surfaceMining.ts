@@ -1,6 +1,6 @@
 import { getGoodDef, type GoodId } from './goods';
 import { isDockedAt, isWithinApproachRange, maxCargoCapacity, usedCargoWeight } from './state';
-import { RIG_CAPACITY } from './surfaceRigSim';
+import { getSurfaceRigs } from './surfaceRigSim';
 import type { GameState, SystemPoi } from './types';
 
 type Result = { ok: boolean; message: string };
@@ -15,17 +15,20 @@ function consume(state: GameState, id: GoodId, qty: number): void { state.cargo[
 export function deploySurfaceRig(state: GameState, nodeId: number, poiId: string, depositId: string): Result {
   const poi = localPlanet(state, nodeId, poiId);
   if (!poi) return fail('Approach a landable planet first.');
-  if (poi.surfaceRig) return fail('This planet already has a deployed rig.');
+  if (getSurfaceRigs(poi).some(rig => rig.depositId === depositId)) return fail('This deposit already has a deployed rig.');
   const deposit = poi.deposits?.find((d) => d.id === depositId && d.surveyState === 'surveyed' && !d.depleted && d.suitableFacilityTypes.includes('mine'));
   if (!deposit) return fail('Select a surveyed ore deposit.');
   if (free(state, 'mining_rig') < 1) return fail('Purchase a Surface Mining Rig and carry it in your ship.');
   consume(state, 'mining_rig', 1);
-  poi.surfaceRig = { depositId, tier: 1, enabled: true, progress: 0, stored: 0 };
+  const rig = { depositId, tier: 1, enabled: true, progress: 0, stored: 0 };
+  if (!poi.surfaceRig) poi.surfaceRig = rig;
+  else (poi.surfaceRigs ??= []).push(rig);
   return { ok: true, message: 'Mining rig deployed.' };
 }
 
-export function manageSurfaceRig(state: GameState, nodeId: number, poiId: string, action: 'upgrade' | 'toggle' | 'collect' | 'recover'): Result {
-  const poi = localPlanet(state, nodeId, poiId), rig = poi?.surfaceRig;
+export function manageSurfaceRig(state: GameState, nodeId: number, poiId: string, action: 'upgrade' | 'toggle' | 'collect' | 'recover', depositId?: string): Result {
+  const poi = localPlanet(state, nodeId, poiId);
+  const rig = poi && getSurfaceRigs(poi).find(item => !depositId || item.depositId === depositId);
   if (!poi || !rig) return fail('No accessible mining rig.');
   const deposit = poi.deposits?.find((d) => d.id === rig.depositId);
   if (!deposit) return fail('Deposit unavailable.');
@@ -49,6 +52,7 @@ export function manageSurfaceRig(state: GameState, nodeId: number, poiId: string
   if (rig.stored > 0) return fail('Collect stored ore before recovering the rig.');
   if (usedCargoWeight(state) + getGoodDef('mining_rig').weight > maxCargoCapacity(state)) return fail('Flagship cargo hold is full.');
   state.cargo.mining_rig = (state.cargo.mining_rig || 0) + 1;
-  delete poi.surfaceRig;
+  if (poi.surfaceRig === rig) delete poi.surfaceRig;
+  else poi.surfaceRigs = poi.surfaceRigs?.filter(item => item !== rig);
   return { ok: true, message: 'Rig recovered. Installed upgrades and partial progress were lost.' };
 }

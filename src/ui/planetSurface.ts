@@ -2,7 +2,7 @@ import { hashSeed, mulberry32 } from '../scripts/rng';
 import type { SystemPoi } from '../scripts/types';
 import { SURFACE_VIEW, SURFACE_WORLD, clampSurface as clamp, surfaceCamera, surfaceStick } from '../scripts/surfaceWorld';
 
-export interface SurfaceSite { id: string; x: number; y: number; kind: 'deposit' | 'outpost' }
+export interface SurfaceSite { id: string; x: number; y: number; kind: 'deposit' | 'outpost'; rig?: boolean }
 const W = SURFACE_VIEW.width, H = SURFACE_VIEW.height;
 const WORLD_W = SURFACE_WORLD.width, WORLD_H = SURFACE_WORLD.height;
 
@@ -198,6 +198,12 @@ export class PlanetSurfaceScene {
         ctx.fillStyle = '#243340'; ctx.fillRect(x - 6, y + 1, 12, 4);
         ctx.fillStyle = '#b98b54'; ctx.fillRect(x - 4, y - 3, 3, 6); ctx.fillRect(x, y - 6, 3, 9); ctx.fillRect(x + 3, y - 1, 3, 4);
         ctx.fillStyle = '#f1cf8c'; ctx.fillRect(x + 1, y - 5, 1, 5); ctx.fillRect(x - 3, y - 2, 1, 3);
+        if (site.rig) {
+          ctx.fillStyle = '#263642'; ctx.fillRect(x - 8, y - 5, 16, 10);
+          ctx.fillStyle = '#8099a2'; ctx.fillRect(x - 7, y + 1, 14, 3); ctx.fillRect(x - 2, y - 12, 4, 14);
+          ctx.fillStyle = '#62e1cf'; ctx.fillRect(x - 1, y - 11, 2, 4);
+          ctx.fillStyle = '#d6aa62'; ctx.fillRect(x - 6, y - 4, 4, 5); ctx.fillRect(x + 3, y - 4, 4, 5);
+        }
       }
       if (this.near === site.id) { ctx.strokeStyle = '#fff0aa'; ctx.strokeRect(x - 7, y - 7, 14, 13); }
     }
