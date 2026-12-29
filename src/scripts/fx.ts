@@ -8,6 +8,18 @@ interface StarParticle {
   z: number;
   size: number;
   hue: number;
+  sat: number;
+  phase: number;
+  sparkle: boolean;
+}
+
+interface DustMote {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  alpha: number;
 }
 
 interface BurstParticle {
@@ -37,17 +49,21 @@ class EffectsEngine {
   private fxCanvas: HTMLCanvasElement | null = null;
   private spaceCtx: CanvasRenderingContext2D | null = null;
   private fxCtx: CanvasRenderingContext2D | null = null;
+  private nebulaCanvas: HTMLCanvasElement | null = null;
   private stars: StarParticle[] = [];
+  private dust: DustMote[] = [];
   private bursts: BurstParticle[] = [];
   private rings: ShockRing[] = [];
   private warpBoost = 0;
   private vfxEnabled = true;
   private rafId = 0;
   private lastFrameAt = 0;
+  private animTime = 0;
   private audioCtx: AudioContext | null = null;
   private floatLayer: HTMLElement | null = null;
   private width = 1280;
   private height = 720;
+  private readonly onResize = () => this.resize();
 
   init(): void {
     if (typeof window === 'undefined') return;
@@ -56,18 +72,97 @@ class EffectsEngine {
     this.floatLayer = document.getElementById('float-layer');
     this.spaceCtx = this.spaceCanvas?.getContext('2d') ?? null;
     this.fxCtx = this.fxCanvas?.getContext('2d') ?? null;
+    this.nebulaCanvas = document.createElement('canvas');
     this.resize();
-    window.addEventListener('resize', () => this.resize());
+    window.addEventListener('resize', this.onResize);
 
-    this.stars = Array.from({ length: 84 }, () => ({
+    // 3 spectral parallax depth layers: distant cool, mid mixed, near bright
+    const spectralHues = [
+      { hue: 212, sat: 46 }, // blue-white
+      { hue: 196, sat: 58 }, // cyan-white
+      { hue: 174, sat: 64 }, // pale teal
+      { hue: 36, sat: 72 },  // warm amber
+      { hue: 26, sat: 52 },  // soft gold
+    ];
+    this.stars = Array.from({ length: 132 }, (_, i) => {
+      const layer = i < 72 ? 0 : i < 112 ? 1 : 2;
+      const spec = spectralHues[Math.floor(Math.random() * spectralHues.length)];
+      const z = layer === 0 ? 0.16 + Math.random() * 0.24 : layer === 1 ? 0.44 + Math.random() * 0.34 : 0.85 + Math.random() * 0.45;
+      return {
+        x: Math.random() * this.width,
+        y: Math.random() * this.height,
+        z,
+        size: layer === 0 ? 0.7 + Math.random() * 0.6 : layer === 1 ? 1.0 + Math.random() * 0.8 : 1.5 + Math.random() * 1.1,
+        hue: layer === 0 ? 216 : spec.hue,
+        sat: layer === 0 ? 32 : spec.sat,
+        phase: Math.random() * Math.PI * 2,
+        sparkle: layer === 2 && i % 5 === 0,
+      };
+    });
+
+    this.dust = Array.from({ length: 18 }, () => ({
       x: Math.random() * this.width,
       y: Math.random() * this.height,
-      z: 0.25 + Math.random() * 0.95,
-      size: 0.8 + Math.random() * 1.5,
-      hue: Math.random() > 0.72 ? 174 : 214,
+      vx: -0.14 - Math.random() * 0.2,
+      vy: (Math.random() - 0.5) * 0.08,
+      r: 1.2 + Math.random() * 2.2,
+      alpha: 0.06 + Math.random() * 0.1,
     }));
 
+    this.renderStaticSpace();
     this.startLoop();
+  }
+
+  private buildNebulaCache(): void {
+    if (!this.nebulaCanvas) return;
+    const nw = Math.max(320, Math.floor(this.width * 0.5));
+    const nh = Math.max(200, Math.floor(this.height * 0.5));
+    this.nebulaCanvas.width = nw;
+    this.nebulaCanvas.height = nh;
+    const ctx = this.nebulaCanvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.clearRect(0, 0, nw, nh);
+    const clouds: Array<[number, number, number, string, string]> = [
+      [nw * 0.18, nh * 0.26, nw * 0.42, 'rgba(32, 92, 132, 0.2)', 'rgba(32, 92, 132, 0)'],
+      [nw * 0.78, nh * 0.34, nw * 0.38, 'rgba(84, 54, 128, 0.16)', 'rgba(84, 54, 128, 0)'],
+      [nw * 0.52, nh * 0.78, nw * 0.46, 'rgba(30, 108, 106, 0.14)', 'rgba(30, 108, 106, 0)'],
+      [nw * 0.86, nh * 0.8, nw * 0.28, 'rgba(154, 106, 62, 0.1)', 'rgba(154, 106, 62, 0)'],
+    ];
+    for (const [cx, cy, r, c0, c1] of clouds) {
+      const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+      grad.addColorStop(0, c0);
+      grad.addColorStop(0.55, c0.replace(/0\.\d+\)$/, '0.06)'));
+      grad.addColorStop(1, c1);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, nw, nh);
+    }
+
+    // Subtle diagonal galactic dust band
+    ctx.save();
+    ctx.translate(nw * 0.5, nh * 0.48);
+    ctx.rotate(-0.34);
+    const band = ctx.createLinearGradient(0, -nh * 0.24, 0, nh * 0.24);
+    band.addColorStop(0, 'rgba(0,0,0,0)');
+    band.addColorStop(0.45, 'rgba(84, 136, 178, 0.08)');
+    band.addColorStop(0.55, 'rgba(130, 172, 198, 0.06)');
+    band.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = band;
+    ctx.fillRect(-nw, -nh * 0.24, nw * 2, nh * 0.48);
+    ctx.restore();
+  }
+
+  private renderStaticSpace(): void {
+    if (!this.spaceCtx) return;
+    const ctx = this.spaceCtx;
+    ctx.clearRect(0, 0, this.width, this.height);
+    if (this.nebulaCanvas) ctx.drawImage(this.nebulaCanvas, 0, 0, this.width, this.height);
+    for (const s of this.stars) {
+      ctx.fillStyle = `hsla(${s.hue}, ${s.sat}%, 86%, ${0.22 + s.z * 0.48})`;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.size * 0.68, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   pause(): void {
@@ -109,13 +204,15 @@ class EffectsEngine {
       const ctx = c.getContext('2d');
       ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
+    this.buildNebulaCache();
   }
 
   triggerBurst(x: number, y: number, color = '#64f4df', count = 16): void {
     if (!this.vfxEnabled || this.prefersReducedMotion()) return;
     const cx = x > 0 ? x : this.width * 0.5;
     const cy = y > 0 ? y : this.height * 0.45;
-    this.rings.push({ x: cx, y: cy, r: 8, maxR: 74, life: 1, color });
+    this.rings.push({ x: cx, y: cy, r: 8, maxR: 78, life: 1, color });
+    this.rings.push({ x: cx, y: cy, r: 4, maxR: 46, life: 0.85, color: '#ffffff' });
     for (let i = 0; i < count; i++) {
       const a = (Math.PI * 2 * i) / count + Math.random() * 0.35;
       const spd = 2.6 + Math.random() * 5.2;
@@ -127,7 +224,7 @@ class EffectsEngine {
         life: 1,
         maxLife: 0.5 + Math.random() * 0.35,
         color,
-        size: 1.6 + Math.random() * 2.2,
+        size: 1.5 + Math.random() * 2.1,
       });
     }
   }
@@ -135,7 +232,7 @@ class EffectsEngine {
   triggerWarpStreak(): void {
     if (!this.vfxEnabled || this.prefersReducedMotion()) return;
     this.warpBoost = 1;
-    this.triggerBurst(this.width * 0.5, this.height * 0.45, '#b78cff', 24);
+    this.triggerBurst(this.width * 0.5, this.height * 0.45, '#b78cff', 28);
   }
 
   spawnFloatText(text: string, x?: number, y?: number, warn = false): void {
@@ -193,26 +290,56 @@ class EffectsEngine {
 
   private tick(dtScale: number): void {
     if (!this.vfxEnabled || this.prefersReducedMotion()) return;
+    this.animTime += 0.04 * dtScale;
 
     if (this.spaceCtx) {
       const ctx = this.spaceCtx;
       ctx.clearRect(0, 0, this.width, this.height);
-      this.warpBoost = Math.max(0, this.warpBoost - 0.04 * dtScale);
-      const speedMult = (1 + this.warpBoost * 15) * dtScale;
+      if (this.nebulaCanvas) ctx.drawImage(this.nebulaCanvas, 0, 0, this.width, this.height);
+
+      this.warpBoost = Math.max(0, this.warpBoost - 0.036 * dtScale);
+      const speedMult = (1 + this.warpBoost * 16) * dtScale;
 
       for (const s of this.stars) {
-        s.x -= s.z * 0.48 * speedMult;
-        if (s.x < -8) {
-          s.x = this.width + 6;
+        s.x -= s.z * 0.42 * speedMult;
+        if (s.x < -12) {
+          s.x = this.width + 8;
           s.y = Math.random() * this.height;
         }
-        const alpha = 0.28 + s.z * 0.54;
-        ctx.fillStyle = `hsla(${s.hue}, 82%, 82%, ${alpha})`;
-        if (this.warpBoost > 0.08) {
-          ctx.fillRect(s.x, s.y, s.size + this.warpBoost * 24 * s.z, s.size * 0.85);
+        const twinkle = 0.8 + 0.2 * Math.sin(this.animTime * (0.9 + s.z * 1.4) + s.phase);
+        const alpha = (0.24 + s.z * 0.56) * twinkle;
+        ctx.fillStyle = `hsla(${s.hue}, ${s.sat}%, 85%, ${alpha.toFixed(3)})`;
+        if (this.warpBoost > 0.06) {
+          const streak = s.size + this.warpBoost * 34 * s.z;
+          ctx.fillRect(s.x, s.y - s.size * 0.35, streak, Math.max(0.8, s.size * 0.72));
         } else {
-          ctx.fillRect(s.x, s.y, s.size * 1.4, s.size * 1.4);
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, s.size * 0.68, 0, Math.PI * 2);
+          ctx.fill();
+          if (s.sparkle && twinkle > 0.88) {
+            const arm = s.size * 2.5;
+            ctx.strokeStyle = `hsla(${s.hue}, ${s.sat}%, 92%, ${(alpha * 0.42).toFixed(3)})`;
+            ctx.lineWidth = 0.8;
+            ctx.beginPath();
+            ctx.moveTo(s.x - arm, s.y);
+            ctx.lineTo(s.x + arm, s.y);
+            ctx.moveTo(s.x, s.y - arm);
+            ctx.lineTo(s.x, s.y + arm);
+            ctx.stroke();
+          }
         }
+      }
+
+      for (const d of this.dust) {
+        d.x += d.vx * speedMult;
+        d.y += d.vy * dtScale;
+        if (d.x < -6) d.x = this.width + 6;
+        if (d.y < -6) d.y = this.height + 6;
+        if (d.y > this.height + 6) d.y = -6;
+        ctx.fillStyle = `rgba(170, 214, 224, ${d.alpha})`;
+        ctx.beginPath();
+        ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
 
@@ -223,7 +350,7 @@ class EffectsEngine {
       for (let i = this.rings.length - 1; i >= 0; i--) {
         const ring = this.rings[i];
         ring.r += (ring.maxR - ring.r) * 0.22 * dtScale;
-        ring.life -= 0.07 * dtScale;
+        ring.life -= 0.068 * dtScale;
         if (ring.life <= 0) {
           this.rings.splice(i, 1);
           continue;
@@ -231,7 +358,7 @@ class EffectsEngine {
         ctx.save();
         ctx.globalAlpha = ring.life * 0.72;
         ctx.strokeStyle = ring.color;
-        ctx.lineWidth = 2.1;
+        ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.arc(ring.x, ring.y, ring.r, 0, Math.PI * 2);
         ctx.stroke();
@@ -252,7 +379,9 @@ class EffectsEngine {
         ctx.save();
         ctx.globalAlpha = Math.max(0, p.life);
         ctx.fillStyle = p.color;
-        ctx.fillRect(p.x - p.size * 0.5, p.y - p.size * 0.5, p.size * 1.5, p.size * 1.5);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * 0.7, 0, Math.PI * 2);
+        ctx.fill();
         ctx.restore();
       }
     }
@@ -261,6 +390,10 @@ class EffectsEngine {
   destroy(): void {
     if (this.rafId && typeof window !== 'undefined') {
       window.cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('resize', this.onResize);
     }
   }
 }

@@ -21,53 +21,14 @@ import {
 } from '../scripts/state';
 import type { ContextSelection, FleetVessel, GameState, SectorNode, SystemPoi } from '../scripts/types';
 
-function shipSpriteSvg(kind: 'crew' | 'probe' | 'fleet', fleetColor = '#64f4df'): string {
-  if (kind === 'probe') {
-    return `
-      <ellipse cx="-6" cy="0" rx="5" ry="2" fill="#ffb469" opacity="0.65"/>
-      <polygon points="8,0 1,-4.5 -5,-3 -3,0 -5,3 1,4.5" fill="#ffd28e" stroke="#ffffff" stroke-width="0.9"/>
-      <line x1="2" y1="-5" x2="2" y2="5" stroke="#64f4df" stroke-width="1"/>
-    `;
-  }
-  if (kind === 'fleet') {
-    return `
-      <ellipse cx="-7" cy="0" rx="5.5" ry="2.2" fill="${fleetColor}" opacity="0.72"/>
-      <polygon points="10,0 0,-4.5 -6,-5.5 -4,0 -6,5.5 0,4.5" fill="${fleetColor}" stroke="#ffffff" stroke-width="1"/>
-    `;
-  }
-  return `
-    <ellipse cx="-8" cy="0" rx="6" ry="2.4" fill="#64f4df" opacity="0.72"/>
-    <polygon points="11,0 1,-5 -7,-7 -4,0 -7,7 1,5" fill="#64f4df" stroke="#ffffff" stroke-width="1"/>
-    <circle cx="2" cy="0" r="2" fill="#071526"/>
-  `;
-}
-
-function stationShapeSvg(poi: SystemPoi): string {
-  const lv = poi.station?.level ?? 1;
-  const claimed = Boolean(poi.station?.claimed);
-  const strokeCol = claimed ? '#64f4df' : poi.color;
-  const wings =
-    lv >= 2
-      ? `<rect x="${poi.x - 16}" y="${poi.y - 2}" width="7" height="4" rx="1" fill="#5cb8ff" stroke="#ffffff" stroke-width="0.6"/>
-         <rect x="${poi.x + 9}" y="${poi.y - 2}" width="7" height="4" rx="1" fill="#5cb8ff" stroke="#ffffff" stroke-width="0.6"/>`
-      : '';
-  const ring =
-    lv >= 3 || claimed
-      ? `<circle cx="${poi.x}" cy="${poi.y}" r="14" fill="none" stroke="${claimed ? '#64f4df' : '#9ec5ff'}" stroke-width="1.2" stroke-dasharray="${claimed ? 'none' : '3 2'}"/>`
-      : '';
-  const crown =
-    lv >= 4
-      ? `<circle cx="${poi.x}" cy="${poi.y - 12}" r="2.2" fill="#b78cff"/>
-         <circle cx="${poi.x}" cy="${poi.y + 12}" r="2.2" fill="#b78cff"/>`
-      : '';
-  return `
-    ${ring}
-    ${wings}
-    <polygon class="node-core" points="${poi.x},${poi.y - 9} ${poi.x + 8},${poi.y - 4} ${poi.x + 8},${poi.y + 4} ${poi.x},${poi.y + 9} ${poi.x - 8},${poi.y + 4} ${poi.x - 8},${poi.y - 4}" fill="${claimed ? '#12425c' : '#173866'}" stroke="${strokeCol}" stroke-width="2" style="color:${strokeCol}"/>
-    <circle cx="${poi.x}" cy="${poi.y}" r="3" fill="${claimed ? '#64f4df' : '#9ec5ff'}"/>
-    ${crown}
-  `;
-}
+import {
+  renderBlackHoleSvg,
+  renderPlanetSvg,
+  renderShipSilhouetteSvg,
+  renderStarSvg,
+  renderStationSvg,
+  shadeColor,
+} from './artTheme';
 
 function asteroidBeltArcSvg(poi: SystemPoi): string {
   const cx = 450;
@@ -87,74 +48,49 @@ function asteroidBeltArcSvg(poi: SystemPoi): string {
 
   const rng = mulberry32(poi.angleDeg * 97 + poi.orbitRadius * 13);
   const shards: string[] = [];
-  const count = 18;
+  const count = 24;
   for (let i = 0; i < count; i++) {
     const t = i / (count - 1);
     const deg = startDeg + span * t + (rng() - 0.5) * 4;
     const rad = (deg * Math.PI) / 180;
-    const radialOffset = (rng() - 0.5) * 18;
+    const radialOffset = (rng() - 0.5) * 20;
     const sx = cx + Math.cos(rad) * (rx + radialOffset);
     const sy = cy + Math.sin(rad) * (ry + radialOffset * 0.65);
-    const sz = 2 + rng() * 3.2;
+    const sz = 1.8 + rng() * 3.4;
     const isCrystal = i % 5 === 0;
-    const fill = isCrystal ? '#64f4df' : i % 2 === 0 ? '#c68f5c' : '#8d6444';
-    const cls = i % 3 === 0 ? 'zoom-detail' : '';
+    const fill = isCrystal ? '#64f4df' : i % 3 === 0 ? '#a87d56' : i % 2 === 0 ? '#7d624c' : '#574842';
+    const cls = i % 4 === 0 ? 'zoom-detail' : '';
     shards.push(
-      `<polygon class="${cls}" points="${(sx - sz).toFixed(1)},${sy.toFixed(1)} ${sx.toFixed(1)},${(sy - sz * 0.85).toFixed(1)} ${(sx + sz * 0.9).toFixed(1)},${(sy + sz * 0.3).toFixed(1)} ${(sx - sz * 0.3).toFixed(1)},${(sy + sz * 0.9).toFixed(1)}" fill="${fill}" stroke="#ffd29e" stroke-width="0.6" opacity="0.88"/>`,
+      `<polygon class="${cls}" points="${(sx - sz).toFixed(1)},${sy.toFixed(1)} ${sx.toFixed(1)},${(sy - sz * 0.85).toFixed(1)} ${(sx + sz * 0.92).toFixed(1)},${(sy + sz * 0.25).toFixed(1)} ${(sx - sz * 0.22).toFixed(1)},${(sy + sz * 0.9).toFixed(1)}" fill="${fill}" stroke="${isCrystal ? '#cffff6' : shadeColor(fill, 0.35)}" stroke-width="0.55" opacity="0.9"/>`,
     );
   }
 
   return `
-    <path pointer-events="none" d="M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${rx} ${ry} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="rgba(255, 180, 105, 0.24)" stroke-width="18" stroke-linecap="round"/>
-    <path pointer-events="none" d="M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${rx} ${ry} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="rgba(255, 208, 145, 0.45)" stroke-width="1.4" stroke-dasharray="4 6"/>
+    <path pointer-events="none" d="M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${rx} ${ry} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="rgba(218, 162, 104, 0.14)" stroke-width="24" stroke-linecap="round"/>
+    <path pointer-events="none" d="M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${rx} ${ry} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="rgba(255, 208, 145, 0.34)" stroke-width="1.2" stroke-dasharray="3 7"/>
     <g class="node-core" style="color:${poi.color}">
       ${shards.join('')}
-      <circle cx="${poi.x}" cy="${poi.y}" r="5.5" fill="#ffb469" stroke="#fff2d9" stroke-width="1.2"/>
+      <polygon points="${poi.x},${poi.y - 6.5} ${poi.x + 6},${poi.y - 1.5} ${poi.x + 4},${poi.y + 5.5} ${poi.x - 4.5},${poi.y + 4.5} ${poi.x - 6},${poi.y - 2}" fill="#c69156" stroke="#fff0d0" stroke-width="1"/>
+      <polygon points="${poi.x - 1},${poi.y - 4.5} ${poi.x + 3.5},${poi.y - 1} ${poi.x},${poi.y + 1.5}" fill="#f5d29c" opacity="0.72"/>
     </g>
   `;
 }
 
-
 function renderCentralConfigSvg(node: SectorNode, cx: number, cy: number): string {
   const sys = node.system;
   if (sys.centralConfig === 'black_hole') {
-    return `
-      <g pointer-events="none">
-        <circle cx="${cx}" cy="${cy}" r="42" fill="#b78cff" opacity="0.14"/>
-        <ellipse cx="${cx}" cy="${cy}" rx="46" ry="15" fill="none" stroke="#ff9f64" stroke-opacity="0.72" stroke-width="2.6" transform="rotate(-16 ${cx} ${cy})"/>
-        <ellipse cx="${cx}" cy="${cy}" rx="34" ry="10" fill="none" stroke="#b78cff" stroke-opacity="0.88" stroke-width="2" transform="rotate(-16 ${cx} ${cy})"/>
-        <circle cx="${cx}" cy="${cy}" r="18" fill="#020309" stroke="#e9d8ff" stroke-width="1.6"/>
-        <text class="node-sublabel" x="${cx}" y="${cy + 36}" text-anchor="middle">${escapeHtml(sys.classification)}</text>
-      </g>
-    `;
+    return renderBlackHoleSvg(cx, cy, sys.classification);
   }
   const count = sys.centralConfig === 'ternary' ? 3 : sys.isBinary ? 2 : 1;
   const stars: Array<{ name: string; color: string; radius: number }> = sys.stars.slice(0, count);
   if (!stars.length) stars.push({ name: node.name, color: node.color, radius: 21 });
-  const positions = stars.length === 3 ? [[-20,-8],[18,-10],[4,20]] : stars.length === 2 ? [[-22,0],[22,0]] : [[0,0]];
-  const bodies = stars.map((star, i) => {
-    const x = cx + positions[i][0], y = cy + positions[i][1];
-    const id = `system-star-${node.id}-${i}`;
-    return `<defs>
-      <radialGradient id="${id}-glow">
-        <stop offset="0%" stop-color="${star.color}" stop-opacity="0.9"/>
-        <stop offset="28%" stop-color="${star.color}" stop-opacity="0.45"/>
-        <stop offset="58%" stop-color="${star.color}" stop-opacity="0.13"/>
-        <stop offset="100%" stop-color="${star.color}" stop-opacity="0"/>
-      </radialGradient>
-      <radialGradient id="${id}-core" cx="35%" cy="30%" r="75%">
-        <stop offset="0%" stop-color="#ffffff"/>
-        <stop offset="48%" stop-color="${star.color}"/>
-        <stop offset="100%" stop-color="${star.color}" stop-opacity="0.85"/>
-      </radialGradient>
-    </defs>
-    <circle cx="${x}" cy="${y}" r="${star.radius * 3.8}" fill="url(#${id}-glow)"/>
-    <circle cx="${x}" cy="${y}" r="${star.radius}" fill="url(#${id}-core)" stroke="#ffffff" stroke-opacity="0.75" stroke-width="1.2"/>`;
-  }).join('');
+  const positions = stars.length === 3 ? [[-20, -8], [18, -10], [4, 20]] : stars.length === 2 ? [[-22, 0], [22, 0]] : [[0, 0]];
+  const bodies = stars.map((star, i) =>
+    renderStarSvg(`system-star-${node.id}-${i}`, cx + positions[i][0], cy + positions[i][1], star.color, star.radius),
+  ).join('');
   return `<g pointer-events="none">${bodies}
     <text class="node-sublabel" x="${cx}" y="${cy + (stars.length > 1 ? 55 : stars[0].radius + 23)}" text-anchor="middle">${escapeHtml(stars.length > 1 ? sys.classification : stars[0].name)}</text>
   </g>`;
-
 }
 
 function renderSystemMap(
@@ -193,38 +129,42 @@ function renderSystemMap(
       if (poi.kind === 'moon') {
         const parent = poi.parentPlanetId ? activePois.find((p) => p.id === poi.parentPlanetId) : undefined;
         const tether = parent
-          ? `<line pointer-events="none" x1="${parent.x}" y1="${parent.y}" x2="${poi.x}" y2="${poi.y}" stroke="rgba(220,235,255,0.28)" stroke-width="0.9" stroke-dasharray="2 2"/>`
+          ? `<line pointer-events="none" x1="${parent.x}" y1="${parent.y}" x2="${poi.x}" y2="${poi.y}" stroke="rgba(200,224,255,0.26)" stroke-width="0.9" stroke-dasharray="2 2"/>`
           : '';
         shapeSvg = `
           ${tether}
-          <circle class="node-core" cx="${poi.x}" cy="${poi.y}" r="${poi.size}" fill="${poi.color}" stroke="${poi.explored ? '#64f4df' : '#ffffff'}" stroke-width="${poi.explored ? 1.5 : 0.9}" style="color:${poi.color}"/>
+          ${renderPlanetSvg(poi, node.id)}
         `;
       } else if (poi.kind === 'planet') {
-        const ring = poi.hasRings
-          ? `<ellipse cx="${poi.x}" cy="${poi.y}" rx="${poi.size + 8}" ry="${Math.max(4, Math.round(poi.size * 0.42))}" fill="none" stroke="${poi.color}" stroke-opacity="0.6" stroke-width="1.4" transform="rotate(-18 ${poi.x} ${poi.y})"/>`
-          : '';
         const hubKnown = Boolean(poi.explored && poi.installationsRevealed && poi.commercialFacilityDiscovered);
         const hubBeacon =
           poi.hub && (hubKnown || poi.hub.outpostSettled)
-            ? `<rect x="${poi.x + poi.size - 1}" y="${poi.y - poi.size - 4}" width="6" height="6" rx="1.2" fill="${poi.hub.outpostSettled ? '#64f4df' : '#ffd166'}" stroke="#061224" stroke-width="0.9"/>`
+            ? `<g pointer-events="none">
+                 <rect x="${poi.x + poi.size - 1}" y="${poi.y - poi.size - 5}" width="7" height="7" rx="1.4" fill="${poi.hub.outpostSettled ? '#64f4df' : '#f2c166'}" stroke="#061224" stroke-width="0.9"/>
+                 <circle cx="${poi.x + poi.size + 2.5}" cy="${poi.y - poi.size - 1.5}" r="1.4" fill="#061224"/>
+               </g>`
             : '';
         shapeSvg = `
-          ${ring}
-          <circle class="node-core" cx="${poi.x}" cy="${poi.y}" r="${poi.size}" fill="${poi.color}" stroke="${poi.explored ? '#64f4df' : '#ffffff'}" stroke-opacity="0.82" stroke-width="${poi.explored ? 1.8 : 1.2}" style="color:${poi.color}"/>
+          ${renderPlanetSvg(poi, node.id)}
           ${hubBeacon}
         `;
       } else if (poi.kind === 'base') {
-        shapeSvg = stationShapeSvg(poi);
+        shapeSvg = renderStationSvg(poi);
       } else if (poi.kind === 'asteroids') {
         shapeSvg = asteroidBeltArcSvg(poi);
       } else if (poi.kind === 'deposit') {
         shapeSvg = `
-          <polygon class="node-core" points="${poi.x},${poi.y - 8} ${poi.x + 7},${poi.y} ${poi.x},${poi.y + 8} ${poi.x - 7},${poi.y}" fill="#ffd166" stroke="#fff7d6" stroke-width="1.2" style="color:#ffd166"/>
+          <g class="node-core" style="color:#f5c56b">
+            <circle cx="${poi.x}" cy="${poi.y}" r="11" fill="rgba(245,197,107,0.12)" pointer-events="none"/>
+            <polygon points="${poi.x},${poi.y - 8.5} ${poi.x + 7},${poi.y} ${poi.x},${poi.y + 8.5} ${poi.x - 7},${poi.y}" fill="#e6a94e" stroke="#fff4d1" stroke-width="1.1"/>
+            <polygon points="${poi.x},${poi.y - 5.5} ${poi.x + 3.2},${poi.y} ${poi.x},${poi.y + 2} ${poi.x - 3.2},${poi.y}" fill="#fff1bf" opacity="0.72"/>
+          </g>
         `;
       } else {
         shapeSvg = `
-          <circle class="node-anom-ring" cx="${poi.x}" cy="${poi.y}" r="13" style="stroke:#ff7a7a"/>
-          <polygon class="node-core" points="${poi.x},${poi.y - 9} ${poi.x + 8},${poi.y + 6} ${poi.x - 8},${poi.y + 6}" fill="#ff7a7a" stroke="#ffffff" stroke-width="1.2" style="color:#ff7a7a"/>
+          <circle class="node-anom-ring" cx="${poi.x}" cy="${poi.y}" r="14" style="stroke:#ff7a7a"/>
+          <polygon class="node-core" points="${poi.x},${poi.y - 9.5} ${poi.x + 8.5},${poi.y + 6.5} ${poi.x - 8.5},${poi.y + 6.5}" fill="#b33949" stroke="#ffb8c0" stroke-width="1.2" style="color:#ff7a7a"/>
+          <polygon points="${poi.x},${poi.y - 4.5} ${poi.x + 2.8},${poi.y + 2.8} ${poi.x - 2.8},${poi.y + 2.8}" fill="#ffe1e4"/>
         `;
       }
 
@@ -359,7 +299,7 @@ function renderSystemMap(
         <g class="live-craft" data-mission-id="${escapeHtml(m.id)}" data-ax="${ax}" data-ay="${ay}" data-tx="${target.x}" data-ty="${target.y}" data-start="${m.startTime}" data-end="${m.endTime}">
           <line class="craft-trail" x1="${trailStart.x}" y1="${trailStart.y}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${color}" stroke-opacity="0.45"/>
           <g transform="translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${angle.toFixed(1)})">
-            ${shipSpriteSvg(m.kind)}
+            ${renderShipSilhouetteSvg(m.kind)}
           </g>
         </g>
       `;
@@ -377,30 +317,44 @@ function renderSystemMap(
       <title>${factionName} · ${route.role} · ${escapeHtml(route.originLabel)} → ${escapeHtml(route.destinationLabel)}</title>
       <g transform="translate(${pos.x.toFixed(1)},${pos.y.toFixed(1)}) rotate(${pos.angle.toFixed(1)})">
         <circle r="14" fill="transparent"/>
-        <circle r="9" fill="${color}" fill-opacity=".1" stroke="${color}" stroke-opacity=".65" stroke-width="1"/>
-        <path d="M-8 0 L-3 -3 L4 -3 L8 0 L4 3 L-3 3 Z" fill="${color}" stroke="#eaf6ff" stroke-width=".8"/>
-        ${route.faction === 'guild' ? '<circle r="1.6" fill="#233657"/>' : '<path d="M-3 -3 V3 M1 -3 V3" stroke="#164b49" stroke-width="1"/>'}
+        <circle r="10" fill="${color}" fill-opacity="0.08" stroke="${color}" stroke-opacity="0.48" stroke-width="0.9" stroke-dasharray="3 2"/>
+        ${renderShipSilhouetteSvg(route.faction)}
       </g>
     </g>`;
   }).join('');
   const flagshipSysSvg = flagshipHere
     ? `<g class="flagship-sprite map-node ${isFlagshipSelected ? 'selected' : ''}" tabindex="0" role="button" data-action="select-flagship" data-flagship="system" data-x="${shipLocal.x.toFixed(1)}" data-y="${shipLocal.y.toFixed(1)}" data-heading="${shipLocal.headingDeg.toFixed(1)}" data-in-transit="${shipLocal.inFlight ? 'true' : 'false'}" data-docked="${dockedAnyHere ? 'true' : 'false'}" transform="translate(${shipLocal.x.toFixed(1)},${shipLocal.y.toFixed(1)}) rotate(${shipLocal.headingDeg.toFixed(1)})" aria-label="Flagship">
          <circle cx="0" cy="0" r="18" fill="transparent"/>
-         <circle cx="0" cy="0" r="${isFlagshipSelected ? 16 : shipLocal.inFlight ? 15 : 13}" fill="rgba(100,244,223,0.12)" stroke="rgba(100,244,223,${isFlagshipSelected ? '0.95' : dockedAnyHere ? '0.88' : shipLocal.inFlight ? '0.72' : '0.45'})" stroke-width="${isFlagshipSelected ? '2' : '1'}" stroke-dasharray="${isFlagshipSelected || dockedAnyHere ? 'none' : '2 2'}"/>
-         ${shipSpriteSvg('crew')}
+         <circle cx="0" cy="0" r="${isFlagshipSelected ? 17 : shipLocal.inFlight ? 15.5 : 13.5}" fill="rgba(100,244,223,0.1)" stroke="rgba(100,244,223,${isFlagshipSelected ? '0.95' : dockedAnyHere ? '0.88' : shipLocal.inFlight ? '0.74' : '0.42'})" stroke-width="${isFlagshipSelected ? '1.8' : '1'}" stroke-dasharray="${isFlagshipSelected || dockedAnyHere ? 'none' : '2 2'}"/>
+         ${renderShipSilhouetteSvg('crew', '#64f4df', shipLocal.inFlight || !dockedAnyHere)}
        </g>`
     : '';
+
+  const orbitGuidesSvg = Array.from(
+    new Set(
+      activePois
+        .filter((p) => p.kind === 'planet' || p.kind === 'base')
+        .map((p) => Math.round(p.orbitRadius)),
+    ),
+  )
+    .map((r) => {
+      const rx = Math.round(r * 1.42);
+      const ry = Math.round(r * 0.84);
+      return `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="none" stroke="rgba(130, 186, 224, 0.14)" stroke-width="0.9" stroke-dasharray="3 6" pointer-events="none"/>`;
+    })
+    .join('');
 
   return `
     <svg class="map-svg" viewBox="0 0 900 520" data-base-w="900" data-base-h="520" preserveAspectRatio="xMidYMid meet" aria-label="Star System Map">
       <defs>
         <radialGradient id="sys-glow" cx="50%" cy="50%" r="54%">
-          <stop offset="0%" stop-color="${sys.stars[0]?.color || node.color}" stop-opacity="0.18"/>
-          <stop offset="65%" stop-color="${state.sector.nebulaTint}" stop-opacity="0.08"/>
+          <stop offset="0%" stop-color="${sys.stars[0]?.color || node.color}" stop-opacity="0.22"/>
+          <stop offset="65%" stop-color="${state.sector.nebulaTint}" stop-opacity="0.09"/>
           <stop offset="100%" stop-color="#030713" stop-opacity="0"/>
         </radialGradient>
       </defs>
       <rect width="900" height="520" fill="url(#sys-glow)"/>
+      ${orbitGuidesSvg}
       ${starsSvg}
       ${localFlightSvg}
       ${navVectorLocalSvg}
@@ -503,7 +457,7 @@ export function renderStarMap(
     <g class="flagship-sprite map-node ${isFlagshipSelected ? 'selected' : ''}" tabindex="0" role="button" data-action="select-flagship" data-flagship="sector" data-x="${shipPos.x.toFixed(1)}" data-y="${shipPos.y.toFixed(1)}" data-heading="${shipPos.headingDeg.toFixed(1)}" data-in-transit="${shipPos.inTransit ? 'true' : 'false'}" transform="translate(${shipPos.x.toFixed(1)},${shipPos.y.toFixed(1)}) rotate(${shipPos.headingDeg.toFixed(1)})" aria-label="Flagship">
       <circle cx="0" cy="0" r="18" fill="transparent"/>
       <circle cx="0" cy="0" r="${isFlagshipSelected ? 16 : shipPos.inTransit ? 14 : 11}" fill="rgba(100,244,223,0.12)" stroke="rgba(100,244,223,${isFlagshipSelected ? '0.95' : shipPos.inTransit ? '0.68' : '0.32'})" stroke-width="${isFlagshipSelected ? '2' : '1'}" stroke-dasharray="${isFlagshipSelected ? 'none' : '2 2'}"/>
-      ${shipSpriteSvg('crew')}
+      ${renderShipSilhouetteSvg('crew', '#64f4df', shipPos.inTransit)}
     </g>
   `;
 
@@ -590,7 +544,7 @@ export function renderStarMap(
         <g class="live-craft" data-mission-id="${escapeHtml(m.id)}" data-ax="${ax}" data-ay="${ay}" data-tx="${target.x}" data-ty="${target.y}" data-start="${m.startTime}" data-end="${m.endTime}">
           <line class="craft-trail" x1="${trailStart.x}" y1="${trailStart.y}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${color}" stroke-opacity="0.45"/>
           <g transform="translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${angle.toFixed(1)})">
-            ${shipSpriteSvg(m.kind)}
+            ${renderShipSilhouetteSvg(m.kind)}
           </g>
         </g>
       `;
@@ -614,7 +568,7 @@ export function renderStarMap(
         <g class="live-craft fleet-craft" data-mission-id="${escapeHtml(f.id)}" data-ax="${a.x}" data-ay="${a.y}" data-tx="${b.x}" data-ty="${b.y}" data-start="${f.cycleStart}" data-end="${f.cycleEnd}">
           <line class="craft-trail" x1="${trailStart.x}" y1="${trailStart.y}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${col}" stroke-opacity="0.5"/>
           <g transform="translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${angle.toFixed(1)})">
-            ${shipSpriteSvg('fleet', col)}
+            ${renderShipSilhouetteSvg('fleet', col)}
           </g>
         </g>
       `;
