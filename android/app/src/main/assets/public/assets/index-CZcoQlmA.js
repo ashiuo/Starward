@@ -2691,8 +2691,8 @@ var chapter01_default = {
 			"locationId": "PlayerHome",
 			"type": "cinematic",
 			"durationSeconds": 12,
-			"cameraCue": "Slow pan across a cramped room. A worn bunk, a workbench with scattered tools, and a single window showing the industrial haze of Anchor.",
-			"audioCue": "Distant hum of heavy machinery, rhythmic dripping of water, soft ambient synth.",
+			"cameraCue": "Rain ticks down a patched pane above Anchor’s lower stacks. In the cramped room below: a dented bunk you finally stopped sleeping on with your boots laced, a workbench scarred by soldering burns, and two chipped mugs beside the window—one hers, one yours. Out past the rust haze, floodlights catch the hull you built together.",
+			"audioCue": "Low thrum of refinery vents, rain on sheet tin, the soft hiss of a kettle cooling.",
 			"skippable": true,
 			"nextSceneId": "home_terminal"
 		},
@@ -2703,15 +2703,18 @@ var chapter01_default = {
 			"nodes": [{
 				"id": "term_start",
 				"speaker": "Terminal",
-				"text": "[MESSAGE: ELENAR] Fuel cells are primed. Don’t make me come over there and drag you to the pad. I’ve got the coffee on.",
+				"text": "[MESSAGE: ELENAR — 05:42]\nFuel cells are primed and the bay smells like burned sealant again. Don’t make me haul myself up those wet stairs just to throw a wrench at your door.\n\nCoffee’s on the bench. The dark kind. And grab the spare thermal jacket before you forget—Anchor rain doesn’t care how big your ship is.",
 				"choices": [{
-					"text": "Time to go.",
+					"text": "Grab the jacket and head down to the workshop.",
+					"nextNodeId": "term_exit"
+				}, {
+					"text": "Look around the room one last time, then go.",
 					"nextNodeId": "term_exit"
 				}]
 			}, {
 				"id": "term_exit",
 				"speaker": "System",
-				"text": "Terminal powering down.",
+				"text": "The screen fades to amber embers. Behind you, the bunk looks smaller than it used to.",
 				"effects": [{
 					"type": "setFlag",
 					"key": "left_home",
@@ -2729,58 +2732,58 @@ var chapter01_default = {
 				{
 					"id": "elenar_greet",
 					"speaker": "Elenar",
-					"text": "Look at you. Actually awake before noon. I almost thought you’d changed your mind about leaving this rust-bucket of a town.",
+					"text": "Look at you. Up before the shift siren. For a minute there I wondered if you’d crawled back into the rafters just to avoid packing.\n\nCome in out of the wet. You’re dripping rust water over my clean floor—well, the least filthy square meter of it.",
 					"choices": [{
-						"text": "I’m ready, Elenar.",
+						"text": "I’m ready, Elenar. Really ready.",
 						"nextNodeId": "elenar_ready"
 					}, {
-						"text": "You really want me to go?",
+						"text": "Do you actually want me gone?",
 						"nextNodeId": "elenar_doubt"
-					}]
-				},
-				{
-					"id": "elenar_ready",
-					"speaker": "Elenar",
-					"text": "Good. Because I’m tired of looking at that ship taking up my best bay. She’s tight, she’s clean, and she’s yours.",
-					"choices": [{
-						"text": "Check the ship one last time.",
-						"nextNodeId": "ship_inspect"
-					}, {
-						"text": "I’ll head to the pad.",
-						"nextNodeId": "workshop_exit"
 					}]
 				},
 				{
 					"id": "elenar_doubt",
 					"speaker": "Elenar",
-					"text": "Don’t be thick. You’ve spent your whole life fixing other people’s dreams. It’s about time you flew your own.",
+					"text": "Hey. Look at me. Do you remember the first night I dragged you out of those lower-stack alleys? Scrawny thing, boots still laced, sleeping with one eye cracked on the door waiting for somebody to swing.\n\nI didn’t patch you up and teach you every trick in this bay just to watch you rot under Anchor’s smog forever. I raised you to walk out that hatch like you own the sky.",
 					"choices": [{
-						"text": "Thanks for everything.",
+						"text": "You took me in when nobody else looked twice.",
 						"nextNodeId": "elenar_ready"
+					}]
+				},
+				{
+					"id": "elenar_ready",
+					"speaker": "Elenar",
+					"text": "Hmph. Don’t go getting soft on me while there’s still grease under your nails. Remember those half-dead freighters we pulled back from the graveyard? Every custom stabilizer, every spliced relay—you learned half my trade, then quietly got better than me at the tricky half.\n\nStill drives me crazy when you tune by ear, mind you. Now look at her. You built a real ship out of Anchor scrap.",
+					"choices": [{
+						"text": "Let’s check the seals one last time together.",
+						"nextNodeId": "ship_inspect"
+					}, {
+						"text": "She’s solid. I’ll meet you at the pad.",
+						"nextNodeId": "workshop_exit"
 					}]
 				},
 				{
 					"id": "ship_inspect",
 					"speaker": "Elenar",
-					"text": "Check the seals on the thrusters. I noticed a slight vibration during the static test. Tighten the bolt on the left manifold.",
+					"text": "Here—listen to that idle. Slight shiver on the left thruster manifold. Let me guess, you bypassed the regulator and routed the bleed line *your* way again?\n\n*She rolls her eyes, catches herself smiling anyway, and taps the brass collar with her wrench.* Fine. Your burn curves beat mine by three percent. Tighten the third bolt and call it genius.",
 					"choices": [{
-						"text": "(Tighten the bolt) There. Perfect.",
+						"text": "(Tighten the bolt and wipe your hands) Smooth as glass.",
 						"nextNodeId": "ship_fixed"
 					}]
 				},
 				{
 					"id": "ship_fixed",
 					"speaker": "Elenar",
-					"text": "That’s my kid. Now get moving before the launch window closes.",
+					"text": "*The hum settles into a steady, chest-deep purr.* That’s my kid. You always did hear when a machine was holding its breath.\n\nTake the wrench—no, keep it. The brass one with the cracked handle. If anything out there knocks loose, let it remind you how to fix it right.",
 					"choices": [{
-						"text": "I’m going.",
+						"text": "I’ll keep it within reach. See you at the pad.",
 						"nextNodeId": "workshop_exit"
 					}]
 				},
 				{
 					"id": "workshop_exit",
 					"speaker": "Elenar",
-					"text": "Go on. I’ll see you at the pad. Or I’ll see you in the logs when you find something worth reporting.",
+					"text": "Go on, then. Say bye to old Kael down in Lantern Quarter if you’ve got a minute—he’ll pretend he doesn’t care, same as me. I’ll be waiting by the floodlights when the rain breaks.",
 					"effects": [{
 						"type": "setFlag",
 						"key": "met_elenar",
@@ -2799,37 +2802,37 @@ var chapter01_default = {
 				{
 					"id": "shop_greet",
 					"speaker": "Kael",
-					"text": "Leaving, eh? I saw the ship in the bay. Bold lines. A bit too much chrome for my taste, but it’ll do.",
+					"text": "Well, spill my rivets. The alley runner grew wings.\n\nI still remember you trading bent copper coils for soup scraps behind my bins. Look at you now—Elenar’s handiwork written right across your jacket, and a hull with sharper lines than half the Guild freighters in dock.",
 					"choices": [{
-						"text": "Just passing through, Kael.",
+						"text": "Any advice before I clear orbit, Kael?",
 						"nextNodeId": "kael_advice"
 					}, {
-						"text": "You think it’ll hold up?",
+						"text": "Think our scrap-built ship will hold out there?",
 						"nextNodeId": "kael_critique"
 					}]
 				},
 				{
 					"id": "kael_advice",
 					"speaker": "Kael",
-					"text": "The void is a hungry place. Keep your sensors sharp and your fuel reserves higher than you think you need. Safe travels.",
+					"text": "Watch what ports are starving, not what’s cheap. Everybody buys low; smart captains notice *why* a dock is begging for water or parts.\n\nAnd keep your credits dry enough to cover fuel and hull patches. The black doesn’t hand out second chances like Elenar did.",
 					"choices": [{
-						"text": "I will. Goodbye.",
+						"text": "I won’t forget it. Thanks, Kael.",
 						"nextNodeId": "kael_exit"
 					}]
 				},
 				{
 					"id": "kael_critique",
 					"speaker": "Kael",
-					"text": "Elenar built the core, didn’t she? If she touched it, it’ll outlast the stars. Just don’t push the overdrive too hard.",
+					"text": "She taught you, didn’t she? You spent three winters cutting mods I wouldn’t dare bolt onto a tug, and somehow none of them blew a bay door off. That ship’s got stubborn roots. Just don’t push the burn harder than you need to on your first haul.",
 					"choices": [{
-						"text": "I’ll keep that in mind.",
+						"text": "Steady hands. I’ll bring back a clean log.",
 						"nextNodeId": "kael_exit"
 					}]
 				},
 				{
 					"id": "kael_exit",
 					"speaker": "System",
-					"text": "Kael returns to sorting his scrap.",
+					"text": "Kael nudges a spare tin of seal grease into your coat pocket without looking up, then turns back to his amber-lit workbench.",
 					"effects": [{
 						"type": "setFlag",
 						"key": "spoke_to_kael",
@@ -2848,19 +2851,19 @@ var chapter01_default = {
 				{
 					"id": "pad_arrival",
 					"speaker": "Elenar",
-					"text": "Here she is. Ready for the jump. You’ve got your coordinates? Your rations?",
+					"text": "There she sits. Rain steaming off the hull plates, amber lights cutting the dark—looks like we actually pulled it off.\n\nCheck your list for me: nav charts loaded? Rations stowed? And please tell me you packed real clothes and not just five shirts with engine oil printed into the weave.",
 					"choices": [{
-						"text": "I’ve got everything.",
+						"text": "Everything’s aboard. I’m ready to fly.",
 						"nextNodeId": "elenar_final"
 					}, {
-						"text": "I’m actually nervous.",
+						"text": "Truth? My stomach’s in knots.",
 						"nextNodeId": "elenar_comfort"
 					}]
 				},
 				{
 					"id": "elenar_comfort",
 					"speaker": "Elenar",
-					"text": "Good. Nervous means you’re paying attention. Just remember: if it makes a sound it shouldn’t, shut it down and check the wiring.",
+					"text": "Good. Means your brain’s still bolted on straight. Only fools step off a world without feeling the drop.\n\nListen to me: eat something that doesn’t come in a foil brick when you dock. Sleep with your boots off now and then. And if it ever gets too quiet out past the beacons… you still have a door with your name on it right here.",
 					"choices": [{
 						"text": "I remember. Thanks, Mom.",
 						"nextNodeId": "elenar_final"
@@ -2869,19 +2872,19 @@ var chapter01_default = {
 				{
 					"id": "elenar_final",
 					"speaker": "Elenar",
-					"text": "Go on. Get in the seat. The universe isn’t going to explore itself.",
+					"text": "*She wipes her palm on her jacket, catches your shoulder for one fierce second, and steps back into the steam.*\n\nGo on, captain. Get in that seat before I find another bolt to tighten.",
 					"choices": [{
-						"text": "Launch the ship.",
+						"text": "Climb aboard and launch.",
 						"nextNodeId": "decision_launch"
 					}, {
-						"text": "Wait… I’m not ready yet.",
+						"text": "Wait… give me one more minute on Anchor.",
 						"nextNodeId": "decision_stay"
 					}]
 				},
 				{
 					"id": "decision_launch",
 					"speaker": "System",
-					"text": "Initiating launch sequence.",
+					"text": "Clamps unlock with a heavy iron sigh. Through the rain-beaded glass, Elenar raises two fingers from her brow—small against the bright bay door, steady until the exhaust swallows the deck.",
 					"effects": [{
 						"type": "setFlag",
 						"key": "launched",
@@ -2893,7 +2896,7 @@ var chapter01_default = {
 				{
 					"id": "decision_stay",
 					"speaker": "Elenar",
-					"text": "Still here? Fine. The ship isn’t going anywhere. Go take a walk, clear your head. I’ll be here when you’re actually ready.",
+					"text": "Yeah, alright. Take your time. Anchor waited twenty years to let go of you; it won’t grudge you another lap around the alleys. I’ll keep the bay warm until you’re ready.",
 					"effects": [{
 						"type": "setFlag",
 						"key": "hesitated",
@@ -2909,16 +2912,16 @@ var chapter01_default = {
 			"locationId": "Cockpit",
 			"type": "cinematic",
 			"durationSeconds": 15,
-			"cameraCue": "First-person view from the cockpit. The ground of Anchor drops away rapidly, the industrial spires shrinking. The atmosphere thins from orange to deep black, and suddenly, the stars snap into focus.",
-			"audioCue": "Rumble of engines building to a crescendo, then a sudden, heavy silence as the ship hits vacuum. A soft chime of the navigation computer.",
+			"cameraCue": "From the pilot seat, Anchor shrinks beneath you—rust spires, amber docks, the smudge of workshop light that raised you. Orange rain haze tears open into ink-black silence, and the stars snap sharp across the canopy.",
+			"audioCue": "Thrusters roar up through your ribs, then cut clean to hush as vacuum takes the hull. A single warm chime wakes the star chart.",
 			"skippable": true,
 			"nextSceneId": "game_start"
 		}
 	],
 	reviewNotes: [
-		"The ‘Stay on Anchor’ option loops the player back to the Lantern Quarter to allow exploration before the final launch.",
-		"The relationship between the player and Elenar is established through technical guidance rather than emotional declarations.",
-		"The ‘Mom’ dialogue option is optional to allow the player to define the intimacy of the bond."
+		"Owner canon: orphaned in Anchor’s slums, escaped abuse, raised by Elenar like a son, learned and surpassed her craft with warm teasing banter, built the ship together.",
+		"The Stay on Anchor choice keeps the player on the launch pad with hesitation recorded so they can linger before launching.",
+		"The Mom choice stays optional so players shape how directly they speak the bond."
 	]
 };
 // tools/anchor-story-engine.mjs
@@ -11389,28 +11392,65 @@ function flightTrailStart(origin, position, length = 28) {
 var ANCHOR_NPCS = {
 	elenar: {
 		name: "Elenar",
-		lines: ["The ship is ready. Check the workshop assembly bench before you launch.", "You checked the manifold? I can offer a survey kit or an extra credit payment."]
+		role: "Chief Mechanic · Home Bay",
+		lines: [
+			"Coffee’s still bitter, floor’s still slick, and your mug’s waiting by the bench. Check the workshop assembly manifold before you jump.",
+			"You tuned it by ear again, didn’t you? *She rolls her eyes, smiling.* Take the Survey Kit for the road—or the extra credits if your hull needs padding.",
+			"Don’t look so shocked the light’s still on. Somebody has to keep a clean socket ready for when you track stardust back across my bay."
+		]
 	},
 	kael: {
 		name: "Kael",
-		lines: ["The market wakes with the port. Keep an eye on the cargo lanes when the shifts change."]
+		role: "Salvage Broker · Lantern Quarter",
+		lines: ["Used to dodge security drones just to trade me bent coils. Now look at you—picking freight lanes. Check which docks are running short before you buy.", "Old parts tell honest stories, kid. Never pay Guild prices when a frontier outpost is hungry for raw ore or clean water."]
 	},
 	iona: {
 		name: "Iona",
-		lines: ["The canopy changes color after dusk. Our sensors pick up the same cycle in the soil."]
+		role: "Hydroponics Keeper · Canopy",
+		lines: ["The upper canopy shifts color when the smelters bank down for dusk. Quietest hour on Anchor, if you know where to stand.", "Out on the rim worlds, clean rations are worth more than shiny chrome. Remember where you smelled real dirt first."]
 	}
 };
 var ANCHOR_DISCOVERIES = {
-	canopy: "A seed vault records the first generation of Anchor’s gardens.",
-	north: "An old glass panel carries the port founders’ survey marks.",
-	northfreight: "A freight ledger reveals an abandoned supply route.",
-	lantern: "A lantern hides a handwritten map of the old quarter.",
-	center: "A brass plate marks the landing of Anchor’s first settlers.",
-	foundry: "A cooled casting bears the stamp of a forgotten workshop.",
-	oldhab: "A sealed time capsule holds messages from the first residents.",
-	south: "A navigation marker records the port’s earliest departures.",
-	cargo: "A shipping manifest points to a vanished cargo vessel."
+	canopy: "A weathered seed vault preserves Anchor’s first real soil samples—and someone scribbled \"keep the mint alive\" inside the lid.",
+	north: "An old glass panel carries the port founders’ survey marks, worn smooth by decades of wet sleeves.",
+	northfreight: "A stained freight ledger lists an abandoned supply route—and an uncollected crate of tools marked with Elenar’s old shop stamp.",
+	lantern: "Inside a dented brass lantern waits a handwritten alley map, the safest shortcuts from the slums marked in faded chalk.",
+	center: "A darkened brass plate marks the first colony touchdown. Someone polished the corner where workers lean while waiting on rain.",
+	foundry: "A cooled casting bears the stamp of a workshop that closed before you were born—two initials filed cleanly underneath.",
+	oldhab: "A sealed tin capsule holds scrawled notes from Anchor’s earliest tenants: complaints about leaks, recipes for broth, and stubborn hope.",
+	south: "A pitted beacon marker records the port’s earliest departures, each name scratched by a wrench before liftoff.",
+	cargo: "A crumpled shipping manifest hints at a vanished hauler that left the rim lights dark."
 };
+/**
+* Short, warm post-launch notes waiting on the home terminal as the player explores further out.
+*/
+function getElenarLetter(state) {
+	const discoveries = state.discoveries.length;
+	const depth = state.sector.depth;
+	const launched = Boolean(state.anchorProgress.story.completed || state.anchorProgress.story.flags.launched);
+	const hesitated = Boolean(state.anchorProgress.story.flags.hesitated);
+	const questDone = state.anchorProgress.life?.quest === "complete";
+	if (!launched) return {
+		subject: "Don’t forget the jacket",
+		stamp: "Workshop · Bay 4",
+		body: "If you’re reading this upstairs instead of checking the seal lines, I swear I’m shutting off your kettle. Coffee’s hot downstairs whenever you’re ready to talk."
+	};
+	if (depth >= 2 || discoveries >= 4) return {
+		subject: "Heard you crossed the rim",
+		stamp: `Relay ping · Sector ${depth}`,
+		body: `Kael swears somebody matching your ship’s awful paint touch-ups passed a League beacon with ${discoveries} logged finds. I told him you learned to fly right—he just laughed.\n\nKeep the left manifold tight, eat real food, and stop by when you need a floor that doesn’t hum under your heels.`
+	};
+	if (questDone || discoveries >= 1) return {
+		subject: "Your mug’s still on the shelf",
+		stamp: "Workshop · After shift",
+		body: `Bay 4 feels twice as wide without that hull sitting in the middle of it. I kept your cracked coffee mug right next to the calipers so I stop reaching for two.\n\nSaw your ship clear the outer lane. Proud of you, kid. Even if you still refuse to double-tape your splices.`
+	};
+	return {
+		subject: hesitated ? "Glad you took a breath" : "First light off-world",
+		stamp: "Launch Pad · Morning",
+		body: hesitated ? "Took me a minute to stop staring at the empty floodlights after you lifted off. Taking an extra breath before jumping isn’t weakness—it’s how you make sure you come back.\n\nRoom’s staying yours. Lock stays oiled." : "Rain let up ten minutes after you broke haze. Typical Anchor timing. If your first jump makes the deck shiver, that’s just the manifold bragging about your tuning.\n\nWrite when you find something prettier than rust."
+	};
+}
 function anchorEnvironment(simMs) {
 	const { hour, minute, totalCycles } = getStarwardDateParts(simMs);
 	return {
@@ -11575,6 +11615,52 @@ var HTML_ENTITIES = {
 function escapeHtml(s) {
 	return s.replace(/[&<>"']/g, (ch) => HTML_ENTITIES[ch]);
 }
+// src/ui/storyVisuals.ts
+var PAINTED_ASSETS = {
+	portraitElenar: "/art/portrait-elenar.jpg",
+	portraitKael: "/art/portrait-kael.jpg",
+	portraitPilot: "/art/portrait-pilot.jpg",
+	bgSpaceHorizon: "/art/bg-space-horizon.jpg",
+	sceneWorkshop: "/art/scene-workshop.jpg",
+	sceneLaunchpad: "/art/scene-launchpad.jpg"
+};
+function getSpeakerPortraitUrl(speaker) {
+	const key = speaker.trim().toLowerCase();
+	if (key.includes("elenar")) return PAINTED_ASSETS.portraitElenar;
+	if (key.includes("kael")) return PAINTED_ASSETS.portraitKael;
+	if (key.includes("pilot") || key.includes("captain") || key === "you") return PAINTED_ASSETS.portraitPilot;
+	return null;
+}
+function getSceneBannerUrl(sceneOrLocation) {
+	const key = sceneOrLocation.trim().toLowerCase();
+	if (key.includes("launch") || key.includes("pad") || key.includes("cockpit") || key.includes("south") || key.includes("cargo") || key.includes("station") || key.includes("space") || key.includes("orbit")) return PAINTED_ASSETS.sceneLaunchpad;
+	return PAINTED_ASSETS.sceneWorkshop;
+}
+function fallbackMonogramSvg(speaker) {
+	return `<svg viewBox="0 0 80 80" width="80" height="80" class="portrait-fallback" aria-hidden="true">
+    <rect width="80" height="80" fill="#131d28"/>
+    <circle cx="40" cy="30" r="14" fill="#253445"/>
+    <path d="M16 74c3-16 14-24 24-24s21 8 24 24" fill="#1d2b3a"/>
+    <text x="40" y="70" text-anchor="middle" font-family="Chakra Petch, sans-serif" font-size="14" fill="#c8a05e" font-weight="600">${escapeHtml((speaker.trim()[0] || "?").toUpperCase())}</text>
+  </svg>`;
+}
+function renderPortraitFrame(speaker, size = "md") {
+	const url = getSpeakerPortraitUrl(speaker);
+	const cls = size === "sm" ? "portrait-frame portrait-sm" : "portrait-frame";
+	if (!url) return `<div class="${cls}" aria-hidden="true">${fallbackMonogramSvg(speaker)}</div>`;
+	return `<div class="${cls}"><img src="${url}" alt="${escapeHtml(speaker)}" loading="lazy"/></div>`;
+}
+function renderSceneBanner(sceneOrLocation, kicker, title, subtitle) {
+	return `
+    <div class="scene-banner" style="background-image:url('${getSceneBannerUrl(sceneOrLocation)}')">
+      <div class="scene-banner-scrim">
+        <div class="scene-banner-kicker">${escapeHtml(kicker)}</div>
+        <h2 class="scene-banner-title">${escapeHtml(title)}</h2>
+        ${subtitle ? `<p class="scene-banner-sub">${escapeHtml(subtitle)}</p>` : ""}
+      </div>
+    </div>
+  `;
+}
 // src/ui/hud.ts
 function renderHudBar(state, activeSystemNodeId, activeInterface = { kind: "none" }) {
 	const cargoUsed = usedCargoWeight(state);
@@ -11625,7 +11711,7 @@ function renderHudBar(state, activeSystemNodeId, activeInterface = { kind: "none
       </div>
 
       <button type="button" class="hud-stat-btn ${cargoPct >= 95 ? "warn-btn" : ""}" data-action="open-popup" data-popup="cargo" title="Ship Cargo Hold">
-        <span class="hud-stat-label">Cargo</span>
+        <span class="hud-stat-label">Hold</span>
         <span class="hud-stat-val num" data-bind="cargo-hold">${cargoUsed} / ${cargoMax} t</span>
       </button>
 
@@ -11645,12 +11731,12 @@ function renderHudBar(state, activeSystemNodeId, activeInterface = { kind: "none
         </details>
       </div>
 
-      <button type="button" class="hud-alert-btn ${critCount > 0 ? "danger crit-pulse" : impCount > 0 ? "warn-btn" : ""}" data-action="open-popup" data-popup="${critCount > 0 ? "criticalAlerts" : "events"}" title="Alerts &amp; Telemetry Log">
-        <span>Alerts</span>
+      <button type="button" class="hud-alert-btn ${critCount > 0 ? "danger crit-pulse" : impCount > 0 ? "warn-btn" : ""}" data-action="open-popup" data-popup="${critCount > 0 ? "criticalAlerts" : "events"}" title="Alerts &amp; Log">
+        <span>Log</span>
         ${critCount > 0 ? `<span class="hud-count crit">${critCount}!</span>` : impCount > 0 ? `<span class="hud-count">${impCount}</span>` : ""}
       </button>
 
-      <button type="button" class="hud-menu-btn ${menuOpen ? "active" : "primary"}" data-action="toggle-nav-menu" aria-expanded="${menuOpen ? "true" : "false"}" title="Open Ship, Exploration &amp; Operations Menu">
+      <button type="button" class="hud-menu-btn ${menuOpen ? "active" : "primary"}" data-action="toggle-nav-menu" aria-expanded="${menuOpen ? "true" : "false"}" title="Open Ship &amp; Sector Menu">
         <span>${menuOpen ? "Close" : "Menu"}</span>
       </button>
     </div>
@@ -12013,35 +12099,37 @@ function renderNavMenuHtml(state, activeSystemNodeId) {
     </button>
   `;
 	return `
-    <div class="popup-head">
-      <div>
-        <div class="popup-kicker">Command</div>
-        <h2>Operations</h2>
+    <div class="nav-head-row">
+      <div class="popup-head">
+        <div>
+          <div class="popup-kicker">Ship &amp; Chart</div>
+          <h2>Menu</h2>
+        </div>
+        <button type="button" class="popup-close" data-action="close-overlay">Map</button>
       </div>
-      <button type="button" class="popup-close" data-action="close-overlay">Map</button>
     </div>
 
     <div class="nav-status-line num">
       <span>Data <b>${formatNum(state.data)}</b></span>
-      <span>DM <b style="color:var(--purple)">${formatNum(state.darkMatter)}</b></span>
+      <span>Dark Matter <b style="color:var(--purple)">${formatNum(state.darkMatter)}</b></span>
       <span>Probes <b>${freeProbes}/${maxActiveProbes(state)}</b></span>
-      <span>Range <b>${warpSpecs.maxRangeLy} LY Warp</b></span>
+      <span>Jump <b>${warpSpecs.maxRangeLy} LY</b></span>
     </div>
 
     <div class="nav-groups">
       <section class="nav-group">
         <div class="nav-group-title">Navigate &amp; Explore</div>
         <div class="nav-tile-grid">
-          ${menuItem("Sector Map &amp; Jump Horizon", `S${state.sector.depth}/${state.unlockedSectorDepth} · ${jumpInfo.chartedCount}/2 Charted`, "data-action=\"open-popup\" data-popup=\"jump\"", jumpInfo.chartedCount >= 2 ? "accent" : "default")}
-          ${menuItem(`Current System: ${escapeHtml(curNode.name)}`, `${revealedCount}/${state.sector.nodes.length} Revealed · Probes &amp; Ops`, `data-action="inspect-node" data-node="${curNode.id}"`)}
-${state.activeCardRun ? `          ${menuItem("Active Field Deck (Cards)", state.activeCardRun ? `Active: ${escapeHtml(state.activeCardRun.sourceLabel)}` : "Belts, Encounters &amp; Patrols", "data-action=\"open-popup\" data-popup=\"cards\"", state.activeCardRun ? "warn" : "default")}` : ""}
+          ${menuItem("Sector Map &amp; Jump", `Sector ${state.sector.depth}/${state.unlockedSectorDepth} · ${jumpInfo.chartedCount}/2 Charted`, "data-action=\"open-popup\" data-popup=\"jump\"", jumpInfo.chartedCount >= 2 ? "accent" : "default")}
+          ${menuItem(`Current System: ${escapeHtml(curNode.name)}`, `${revealedCount}/${state.sector.nodes.length} Revealed · Scans &amp; Sites`, `data-action="inspect-node" data-node="${curNode.id}"`)}
+${state.activeCardRun ? `          ${menuItem("Active Expedition", `In progress: ${escapeHtml(state.activeCardRun.sourceLabel)}`, "data-action=\"open-popup\" data-popup=\"cards\"", "warn")}` : ""}
         </div>
       </section>
 
       <section class="nav-group">
         <div class="nav-group-title">Cargo &amp; Logistics</div>
         <div class="nav-tile-grid">
-          ${menuItem("Cargo Hold &amp; Transfers", `${cargoUsed}/${cargoMax}t Hold · ${state.shipTravel ? "Paused in Transit" : "0s Dock Transfer"}`, "data-action=\"open-popup\" data-popup=\"cargo\"")}
+          ${menuItem("Cargo Hold &amp; Storage", `${cargoUsed}/${cargoMax}t · ${state.shipTravel ? "Locked in Transit" : "Ready to transfer"}`, "data-action=\"open-popup\" data-popup=\"cargo\"")}
         </div>
       </section>
 
@@ -12049,9 +12137,9 @@ ${state.activeCardRun ? `          ${menuItem("Active Field Deck (Cards)", state
         <details class="nav-disclosure" data-nav-section="crew">
         <summary class="nav-group-title">Crew, Operations &amp; Standing</summary>
         <div class="nav-tile-grid">
-          ${menuItem("Crew &amp; Assignments", `1+${officers}/${offCap} Off · ${enlisted}/${crewCap} Enlisted`, "data-action=\"open-popup\" data-popup=\"crew\"")}
-          ${menuItem("Factions &amp; Reputation", `League ${state.reputation.league} · Guild ${state.reputation.guild} · Syn ${state.reputation.syndicate}`, "data-action=\"open-popup\" data-popup=\"factions\"")}
-${state.fleet.length > 0 ? `          ${menuItem("Fleet Hangar", state.fleet.length > 0 ? `${state.fleet.length}/${fleetCap} Inspectable` : "Gated until Stage 5 economy", "data-action=\"open-popup\" data-popup=\"fleet\"")}` : ""}
+          ${menuItem("Crew Roster", `${officers}/${offCap} Officers · ${enlisted}/${crewCap} Crew`, "data-action=\"open-popup\" data-popup=\"crew\"")}
+          ${menuItem("Factions &amp; Standing", `League ${state.reputation.league} · Guild ${state.reputation.guild} · Syn ${state.reputation.syndicate}`, "data-action=\"open-popup\" data-popup=\"factions\"")}
+${state.fleet.length > 0 ? `          ${menuItem("Fleet Hangar", `${state.fleet.length}/${fleetCap} Ships`, "data-action=\"open-popup\" data-popup=\"fleet\"")}` : ""}
         </div>
         </details>
       </section>
@@ -12060,14 +12148,188 @@ ${state.fleet.length > 0 ? `          ${menuItem("Fleet Hangar", state.fleet.len
         <details class="nav-disclosure" data-nav-section="records">
         <summary class="nav-group-title">Records &amp; Settings</summary>
         <div class="nav-tile-grid">
-          ${menuItem("Discoveries Codex", `${state.discoveries.length} Logged Findings`, "data-action=\"open-popup\" data-popup=\"codex\" data-codex-tab=\"discoveries\"")}
-          ${menuItem("Flight Log", `${state.feed.length} Recent Entries`, "data-action=\"open-popup\" data-popup=\"codex\" data-codex-tab=\"feed\"")}
-          ${menuItem("Settings, Saves &amp; Reset", `Slot ${state.slotId.replace("slot-", "")} Active · Audio &amp; Reset`, "data-action=\"open-popup\" data-popup=\"codex\" data-codex-tab=\"settings\"")}
+          ${menuItem("Discoveries", `${state.discoveries.length} Logged`, "data-action=\"open-popup\" data-popup=\"codex\" data-codex-tab=\"discoveries\"")}
+          ${menuItem("Captain’s Log", `${state.feed.length} Recent Entries`, "data-action=\"open-popup\" data-popup=\"codex\" data-codex-tab=\"feed\"")}
+          ${menuItem("Save, Audio &amp; Settings", `Slot ${state.slotId.replace("slot-", "")} Active`, "data-action=\"open-popup\" data-popup=\"codex\" data-codex-tab=\"settings\"")}
         </div>
         </details>
       </section>
     </div>
   `;
+}
+// src/scripts/settlements.ts
+var FIRST_NAMES = [
+	"Maren",
+	"Tomas",
+	"Darek",
+	"Nia",
+	"Hector",
+	"Sora",
+	"Bram",
+	"Lin",
+	"Oren",
+	"Kira",
+	"Vance",
+	"Tessa"
+];
+var LAST_NAMES = [
+	"Voss",
+	"Kerr",
+	"Mendez",
+	"Okafor",
+	"Sato",
+	"Halvors",
+	"Bain",
+	"Cade",
+	"Reyes",
+	"Noel",
+	"Tarn",
+	"Pike"
+];
+var ARCHETYPE_DETAILS = {
+	Mining: {
+		label: "Mining Boomtown",
+		mottos: ["Dust pays the bills; water keeps you alive.", "Deep veins, short shifts, louder rigs."],
+		sceneKey: "workshop",
+		roles: [
+			"Rig Foreman",
+			"Ore Broker",
+			"Shift Mechanic"
+		]
+	},
+	Industrial: {
+		label: "Foundry Port",
+		mottos: ["If it burns clean, it wasn’t forged here.", "Hot steel, cold rain, steady contracts."],
+		sceneKey: "workshop",
+		roles: [
+			"Bay Chief",
+			"Salvage Broker",
+			"Hull Welder"
+		]
+	},
+	Agrarian: {
+		label: "Agrarian Dome",
+		mottos: ["Under cracked glass, green still holds.", "Soil over steel every season."],
+		sceneKey: "launchpad",
+		roles: [
+			"Dome Warden",
+			"Seed Trader",
+			"Water Engineer"
+		]
+	},
+	Research: {
+		label: "Research Enclave",
+		mottos: ["Measure twice. Launch when the static clears.", "Quiet instruments hear the deep rim."],
+		sceneKey: "launchpad",
+		roles: [
+			"Field Archivist",
+			"Sensor Tech",
+			"Supply Clerk"
+		]
+	},
+	Orbital: {
+		label: "Orbital Trade Port",
+		mottos: ["Every hold passes through; few stay empty.", "Fair rates for punctual captains."],
+		sceneKey: "launchpad",
+		roles: [
+			"Portmaster",
+			"Dock Broker",
+			"Fuel Steward"
+		]
+	},
+	Medical: {
+		label: "Medical Station",
+		mottos: ["Clean air, steady hands, honest ledgers.", "No ship turns away with an empty medbay."],
+		sceneKey: "launchpad",
+		roles: [
+			"Med Officer",
+			"Supply Broker",
+			"Dock Warden"
+		]
+	},
+	Frontier: {
+		label: "Frontier Port",
+		mottos: ["Last warm lantern before the deep dark.", "Patches hold longer when you weld them yourself."],
+		sceneKey: "launchpad",
+		roles: [
+			"Portmaster",
+			"Salvage Broker",
+			"Fuel Hand"
+		]
+	},
+	Refinery: {
+		label: "Refinery Station",
+		mottos: ["Crack the rock, bottle the spark.", "No sparks near the lower tanks."],
+		sceneKey: "workshop",
+		roles: [
+			"Reactor Lead",
+			"Tank Broker",
+			"Dock Mechanic"
+		]
+	},
+	Outpost: {
+		label: "Frontier Outpost",
+		mottos: ["Small lights hold back a wide dark.", "Built by hand. Held by grit."],
+		sceneKey: "launchpad",
+		roles: [
+			"Site Steward",
+			"Comms Hand",
+			"Supply Runner"
+		]
+	}
+};
+function buildMarketReason(poi, fallbackLabel) {
+	const market = poi.station?.market || poi.hub?.market;
+	if (!market) return `${fallbackLabel} living off local reserves — survey deposits or settle a foothold to unlock regular freight.`;
+	const produces = market.produces.slice(0, 2).map((id) => getGoodDef(id).name);
+	const consumes = market.consumes.slice(0, 2).map((id) => getGoodDef(id).name);
+	if (produces.length && consumes.length) return `Local crews turn out cheap ${produces.join(" & ")}, but are paying high for ${consumes.join(" & ")}.`;
+	if (produces.length) return `Surplus ${produces.join(" & ")} stacked along the docks — good spot to load cheap before jumping.`;
+	if (consumes.length) return `Dock warehouses are running thin on ${consumes.join(" & ")} — haulers get top rates here.`;
+	return `Balanced stocks at this ${fallbackLabel.toLowerCase()} — check neighboring docks for sharper spreads.`;
+}
+function buildRumor(archetype, marketReason, rng) {
+	const pool = [
+		marketReason,
+		`Keep your hull lights low past the outer buoys — freighters have been spotting salvage drifting silent.`,
+		`A tired hauler captain left half a ledger behind saying remote rim stations pay double when a shift burns dry.`,
+		archetype === "Mining" || archetype === "Industrial" ? `One rig boss told me his crews work double shifts whenever fresh rations hit the bay.` : `Dock hands always remember captains who haul what’s actually needed instead of dumping scrap.`
+	];
+	return pool[Math.floor(rng() * pool.length)];
+}
+/**
+* Generates a reproducible, atmospheric settlement profile for any civilized planet hub or station.
+*/
+function generateSettlementProfile(poi, sectorSeed, nodeId) {
+	const rng = mulberry32(hashSeed(`${sectorSeed}:${nodeId}:${poi.id}:settlement`));
+	const key = poi.station?.specialty || poi.hub?.archetype || "Outpost";
+	const meta = ARCHETYPE_DETAILS[key] || ARCHETYPE_DETAILS.Outpost;
+	const motto = meta.mottos[Math.floor(rng() * meta.mottos.length)];
+	const marketReason = buildMarketReason(poi, meta.label);
+	const usedNames = /* @__PURE__ */ new Set();
+	const pickName = () => {
+		for (let i = 0; i < 8; i++) {
+			const name = `${FIRST_NAMES[Math.floor(rng() * FIRST_NAMES.length)]} ${LAST_NAMES[Math.floor(rng() * LAST_NAMES.length)]}`;
+			if (!usedNames.has(name)) {
+				usedNames.add(name);
+				return name;
+			}
+		}
+		return "J. Mercer";
+	};
+	const contacts = meta.roles.slice(0, 2).map((role, idx) => ({
+		name: pickName(),
+		role,
+		speakerKey: idx === 1 ? "kael" : "local",
+		rumor: idx === 0 ? marketReason : buildRumor(key, marketReason, rng)
+	}));
+	return {
+		archetypeLabel: meta.label,
+		motto,
+		marketReason,
+		sceneKey: meta.sceneKey,
+		contacts
+	};
 }
 // src/ui/panels.ts
 function isShipStationedAt(state, nodeId) {
@@ -12459,7 +12721,7 @@ function renderContextDrawerHtml(state, selection, now = Date.now(), activeSyste
 			const probeStatusText = activeMission ? `${activeMission.kind === "crew" ? "Crew" : "Probe"} En Route (${formatDuration(Math.max(0, (activeMission.endTime - now) / 1e3))})` : probeCount > 0 ? `Recon Complete (${probeCount}×)` : "Not Yet Probed";
 			const installationsLabel = !poi.installationsRevealed && !hub?.outpostSettled ? "Unknown (Survey Reveals)" : hub?.outpostSettled ? `Outpost Lv.${hub.outpostLevel}${commercialKnown ? ` · ${hub.archetype} Hub` : ""}` : commercialKnown && hub ? `${hub.archetype} Hub` : "No Pre-Existing Market";
 			const marketStatusText = commercialKnown && hub ? marketAccess?.allowed ? `Open (${formatNum(hub.market.creditReserve ?? 900)} CR Liquidity)` : marketAccess?.reason || "Locked" : poi.explored ? "None Discovered" : "Unconfirmed";
-			const bodyDescription = !poi.explored && poi.kind === "planet" ? `Fixed-coordinate planetary body in ${node.name}. Surface Survey (in range) reveals installations & commercial hubs; Unmanned Probes gather telemetry from anywhere in-system.` : commercialKnown && hub ? `${hub.archetype} commercial hub active (${FACTIONS_CATALOG[hub.faction].shortName}). Approach to trade goods or expand Outpost infrastructure.` : poi.description;
+			const bodyDescription = !poi.explored && poi.kind === "planet" ? `Uncharted planet in ${node.name}. Survey up close to uncover deposits, settlements, or markets.` : commercialKnown && hub ? generateSettlementProfile(poi, state.sector.seed, node.id).marketReason : poi.description;
 			hub && !hub.outpostSettled && canOperateLocal && state.credits >= INITIAL_PRICES.outpost.settleCredits && getUnreservedGoodQty(state, "rations") >= INITIAL_PRICES.outpost.settleRations && (getUnreservedGoodQty(state, "water"), INITIAL_PRICES.outpost.settleWater);
 			hub?.outpostSettled && getLocationInventoryView(state, {
 				kind: "outpost",
@@ -12531,13 +12793,20 @@ function renderContextDrawerHtml(state, selection, now = Date.now(), activeSyste
 			const stPower = poi.locationPower;
 			const stRunning = stFacilities.filter((f) => f.activeJob && f.activeJob.status === "running").length;
 			const storageRightLabel = isAnchor ? "League Leased Starter" : st.claimed ? "Player Owned" : stView?.storageRights === "withdraw_only" ? "Withdraw Only (Unclaimed)" : "Locked (Unclaimed)";
+			const settlement = generateSettlementProfile(poi, state.sector.seed, node.id);
+			const leadContact = settlement.contacts[0];
 			return `
         <div class="drawer-head">
           <div>
-            <div class="popup-kicker">${escapeHtml(st.specialty)} Station · Mk.${st.level}${dockedHere ? " · DOCKED" : ""}</div>
+            <div class="popup-kicker">${escapeHtml(settlement.archetypeLabel)} · Mk.${st.level}${dockedHere ? " · DOCKED" : ""}</div>
             <h3>${escapeHtml(poi.name)}</h3>
           </div>
           <button type="button" class="drawer-close" data-action="close-overlay" aria-label="Close inspector">✕</button>
+        </div>
+        <div class="settlement-drawer-note">
+          <p class="settlement-motto">“${escapeHtml(settlement.motto)}”</p>
+          <p class="dim" style="font-size:0.78rem;margin:4px 0 0">${escapeHtml(settlement.marketReason)}</p>
+          ${leadContact ? `<div class="dim" style="font-size:0.73rem;margin-top:4px">Contact: <b>${escapeHtml(leadContact.name)}</b> · ${escapeHtml(leadContact.role)}</div>` : ""}
         </div>
         <div class="cap-strip">
           ${caps.map((c) => `<span class="cap-tag">${escapeHtml(CAPABILITY_LABELS[c])}</span>`).join("")}
@@ -13040,8 +13309,29 @@ function renderMarketConsoleHtml(state, node, poi, market, faction, facilityLabe
              ${transferMoveQty > 0 ? `Transfer ${transferMoveQty} to Ship Hold` : "Ship Hold Full"}
            </button>
          </div>` : "";
+	const settlementInfo = generateSettlementProfile(poi, state.sector.seed, node.id);
+	let bestBuyer = null;
+	if (side === "buy") {
+		const buyUnit = order.firstUnit;
+		for (const candNode of state.sector.nodes) {
+			if (!candNode.revealed || !candNode.system) continue;
+			for (const candPoi of candNode.system.pois) {
+				if (candNode.id === node.id && candPoi.id === poi.id) continue;
+				if (!(candPoi.station?.market || (candPoi.commercialFacilityDiscovered ? candPoi.hub?.market : void 0))) continue;
+				const sellPrice = quoteTrade(selectedDef.id, candPoi, "sell", state, skillsTrade, 1).firstUnit;
+				const profit = sellPrice - buyUnit;
+				if (profit > 0 && (!bestBuyer || profit > bestBuyer.profit)) bestBuyer = {
+					label: candNode.id === node.id ? candPoi.name : `${candPoi.name} (${candNode.name})`,
+					sellPrice,
+					profit
+				};
+			}
+		}
+	}
+	const profitHintHtml = side === "buy" ? bestBuyer ? `<div class="profit-hint">Best known buyer: <b>${escapeHtml(bestBuyer.label)}</b> pays ~<span class="num">${bestBuyer.sellPrice} CR</span> (<b class="num">+${bestBuyer.profit} CR/u</b>)</div>` : `<div class="profit-hint muted">Explore more docks to compare nearby sell prices for ${escapeHtml(selectedDef.name)}.</div>` : "";
 	return `
     ${!marketAccess.allowed && marketAccess.stage === "embargoed" ? `<div class="warn-callout" style="margin-bottom:10px">${escapeHtml(marketAccess.reason)}</div>` : ""}
+    <div class="market-reason-banner">${escapeHtml(settlementInfo.marketReason)}</div>
     <div class="market-overview-grid">
       <div class="stat-tile">
         <span>Facility &amp; Tariff</span>
@@ -13126,6 +13416,7 @@ function renderMarketConsoleHtml(state, node, poi, market, faction, facilityLabe
           <div>Market Stock: <b class="num">${selectedStock} → ${afterMarketStock}</b> · Reserve: <b class="num">${formatNum(reserveCr)} → ${formatNum(afterReserveCr)} CR</b></div>
         </div>
 
+        ${profitHintHtml}
         ${disabledReason ? `<div class="warn-callout">${escapeHtml(disabledReason)}</div>` : ""}
         ${transferActionHtml}
         ${feedbackHtml}
@@ -13465,6 +13756,9 @@ function renderSystemPoiPopup(state, nodeId, poiId, tradeTab, detailId, tradeSli
            <b>Consumes:</b> ${hub.market.consumes.map((id) => getGoodDef(id).name).join(", ")}
          </div>` : `<p class="dim" style="margin:0 0 8px">Unconfirmed planetary surface in ${escapeHtml(node.name)}.</p>
          <div class="dim" style="font-size:0.8rem">Survey surface sites within approach range to reveal any pre-existing installations or commercial markets.</div>`;
+		const planetSettlement = commercialKnown ? generateSettlementProfile(poi, state.sector.seed, nodeId) : null;
+		const planetBanner = planetSettlement ? `${renderSceneBanner(planetSettlement.sceneKey, kickerLabel, poi.name, planetSettlement.motto)}
+         ${planetSettlement.contacts[0] ? `<div class="settlement-card">${renderPortraitFrame(planetSettlement.contacts[0].speakerKey === "kael" ? "Kael" : poi.name, "sm")}<div><div class="settlement-contact-head"><b>${escapeHtml(planetSettlement.contacts[0].name)}</b><span>${escapeHtml(planetSettlement.contacts[0].role)}</span></div><p>${escapeHtml(planetSettlement.contacts[0].rumor)}</p></div></div>` : ""}` : "";
 		return wrapWithDrawer(`
       <div class="popup-head">
         <div>
@@ -13473,12 +13767,7 @@ function renderSystemPoiPopup(state, nodeId, poiId, tradeTab, detailId, tradeSli
         </div>
         ${renderOverlayControls(backLabel, "Close")}
       </div>
-      <div class="node-hero">
-        <div class="node-emblem">${poiEmblemSvg(poi)}</div>
-        <div>
-          ${heroSummary}
-        </div>
-      </div>
+      ${planetBanner || `<div class="node-hero"><div class="node-emblem">${poiEmblemSvg(poi)}</div><div>${heroSummary}</div></div>`}
       ${surveyCredit}
       ${scienceHtml}
       ${tabBar}
@@ -13640,23 +13929,18 @@ function renderSystemPoiPopup(state, nodeId, poiId, tradeTab, detailId, tradeSli
                  </button>`}
         </div>
       `;
+		const stationSettlement = generateSettlementProfile(poi, state.sector.seed, nodeId);
+		const stationContact = stationSettlement.contacts[1] || stationSettlement.contacts[0];
 		return wrapWithDrawer(`
       <div class="popup-head">
         <div>
-          <div class="popup-kicker" style="color:${factionMeta.color}">${escapeHtml(node.name)} · ${escapeHtml(factionMeta.shortName)} · ${st.claimed ? "Owned" : isAnchor ? "League Starter" : "Neutral"} ${st.specialty} Mk.${st.level}${dockedHere ? " · DOCKED" : ""}</div>
+          <div class="popup-kicker" style="color:${factionMeta.color}">${escapeHtml(node.name)} · ${escapeHtml(factionMeta.shortName)} · ${st.claimed ? "Owned" : isAnchor ? "League Starter" : "Neutral"} ${escapeHtml(stationSettlement.archetypeLabel)} Mk.${st.level}${dockedHere ? " · DOCKED" : ""}</div>
           <h2>${escapeHtml(poi.name)}</h2>
         </div>
         ${renderOverlayControls(backLabel, "Close")}
       </div>
-      <div class="node-hero">
-        <div class="node-emblem">${poiEmblemSvg(poi)}</div>
-        <div>
-          <p class="dim" style="margin:0 0 8px">${escapeHtml(poi.description)}</p>
-          <div class="stat-grid" style="margin:0">
-            <div class="stat-tile"><span>System Bonus</span><b>x${getSystemStationBonus(node).toFixed(2)}</b></div>
-          </div>
-        </div>
-      </div>
+      ${renderSceneBanner(stationSettlement.sceneKey, `${stationSettlement.archetypeLabel} · Bonus ×${getSystemStationBonus(node).toFixed(2)}`, poi.name, stationSettlement.motto)}
+      ${stationContact ? `<div class="settlement-card">${renderPortraitFrame(stationContact.speakerKey === "kael" ? "Kael" : poi.name, "sm")}<div><div class="settlement-contact-head"><b>${escapeHtml(stationContact.name)}</b><span>${escapeHtml(stationContact.role)}</span></div><p>${escapeHtml(stationContact.rumor)}</p></div></div>` : ""}
       ${tabBar}
       ${inner}
     `, drawerHtml);
@@ -18583,23 +18867,25 @@ var StarwardShell = class {
 	}
 	renderAnchorHome() {
 		return `<section class="anchor-world-view" aria-label="Anchor district">
-      <header class="anchor-world-header"><div><div class="popup-kicker">ANCHOR · LOWER PORT</div><h1 id="anchor-district-name">Lower Port</h1><p>Walk through the port settlement. Choose a district or move with WASD / arrow keys.</p></div>
+      <header class="anchor-world-header"><div><div class="popup-kicker">ANCHOR · LOWER PORT</div><h1 id="anchor-district-name">Lower Port</h1><p>Walk the rain-slick port. Tap a district or move with WASD / arrow keys.</p></div>
         <button type="button" class="primary" data-action="leave-anchor-home">Return to space</button></header>
       <nav class="anchor-district-choices" aria-label="Anchor districts">${anchorDistrictChoices().map(([id, name]) => `<button type="button" data-action="anchor-select-district" data-anchor-district="${id}" aria-current="${id === this.anchorDistrictId}">${name}</button>`).join("")}</nav>
-      <div id="anchor-life-hint" class="anchor-life-hint">${this.anchorLifeHint()}</div>
+      <div id="anchor-life-hint" class="anchor-life-hint next-step-strip">${this.anchorLifeHint()}</div>
       <div class="anchor-world-canvas-wrap"><canvas id="anchor-scene-canvas" aria-label="Walkable Anchor district. Use arrow keys or WASD to move, tap to walk."></canvas></div>
-      <footer class="anchor-world-footer"><span>WASD / arrows · click to walk · E to enter</span><div><button type="button" class="primary" data-action="anchor-enter-interior">Enter Home Alley</button> <button type="button" data-action="anchor-workshop">Enter Elenar’s workshop</button> <button type="button" data-action="anchor-leave-building" hidden>Leave building</button> <button type="button" data-action="anchor-terminal" hidden>Home terminal</button> <button type="button" data-action="anchor-customize" hidden>Customize home</button> <button type="button" data-action="anchor-story">Chapter 01</button></div></footer>
+      <footer class="anchor-world-footer"><span>WASD / arrows · tap to walk · E to enter</span><div><button type="button" class="primary" data-action="anchor-enter-interior">Enter Home Alley</button> <button type="button" data-action="anchor-workshop">Elenar’s workshop</button> <button type="button" data-action="anchor-leave-building" hidden>Leave building</button> <button type="button" data-action="anchor-terminal" hidden>Home terminal</button> <button type="button" data-action="anchor-customize" hidden>Customize home</button> <button type="button" data-action="anchor-story">Chapter 01</button></div></footer>
       <div id="anchor-panel" class="anchor-panel" role="dialog" aria-modal="true" aria-label="Anchor interaction" hidden></div>
     </section>`;
 	}
 	anchorLifeHint() {
 		const quest = this.state.anchorProgress.life?.quest;
+		const launched = this.state.anchorProgress.story.completed || Boolean(this.state.anchorProgress.story.flags.launched);
 		const elenar = anchorNpcPositions(this.state.calendar.simTimeMs).find((npc) => npc.id === "elenar");
 		const district = anchorDistrictChoices().find(([id]) => id === elenar?.district)?.[1] ?? "Lower Port";
-		if (quest === "accepted") return "Workshop check · Inspect the assembly bench in Elenar’s workshop.";
-		if (quest === "checked") return `Workshop check · Report to Elenar in ${district}.`;
-		if (quest === "complete") return `Workshop check complete · Elenar is in ${district}.`;
-		return `Elenar is in ${district} · Click a person or press E nearby to talk.`;
+		if (!launched) return `Next step · Open Chapter 01 or visit Elenar in ${district}.`;
+		if (quest === "accepted") return "Next step · Inspect the assembly bench inside Elenar’s workshop.";
+		if (quest === "checked") return `Next step · Report back to Elenar in ${district}.`;
+		if (quest === "complete") return `Elenar is in ${district} · Check your home terminal for new notes.`;
+		return `Elenar is in ${district} · Tap someone or press E nearby to talk.`;
 	}
 	closeAnchorPanel() {
 		this.anchorPanel = null;
@@ -18669,20 +18955,22 @@ var StarwardShell = class {
 			rig: rigs.some((rig) => rig.depositId === site.id)
 		})));
 		const needsScan = !poi.explored || (poi.deposits ?? []).some((deposit) => !deposit.depleted && deposit.surveyState !== "surveyed");
-		panel.innerHTML = `<div class="surface-operations-head"><strong>Surface scanner</strong><button class="primary" data-action="surface-scan" ${needsScan ? "" : "disabled"}>${needsScan ? "Scan terrain" : "Scan complete"}</button></div>
+		panel.innerHTML = `<div class="surface-operations-head"><div><strong>Surface ops</strong> <span class="surface-hint">${escapeHtml(needsScan ? "Next step · Scan terrain to uncover mineral veins and outpost sites." : rigs.length > 0 ? `${rigs.length} active rig${rigs.length === 1 ? "" : "s"} running · Walk close to collect or upgrade.` : known.length ? "Walk to a site to collect samples or deploy a mining rig." : "No active veins remaining on this surface.")}</span></div><button class="primary" data-action="surface-scan" ${needsScan ? "" : "disabled"}>${needsScan ? "Scan terrain" : "Scanned"}</button></div>
       ${known.length ? known.map((site) => {
 			const deposit = poi.deposits?.find((item) => item.id === site.id);
 			const rig = rigs.find((item) => item.depositId === site.id);
-			const label = site.kind === "outpost" ? poi.hub?.outpostSettled ? "Your outpost" : poi.hasCommercialInfrastructure ? "Commercial hub · outpost site" : "Unclaimed outpost site" : `${getGoodDef(deposit.resourceId).name} · ${deposit.remainingQuantity} units`;
+			const label = site.kind === "outpost" ? poi.hub?.outpostSettled ? "Your outpost" : poi.hasCommercialInfrastructure ? "Commercial hub · outpost site" : "Outpost site" : `${getGoodDef(deposit.resourceId).name} · ${deposit.remainingQuantity} left`;
 			const near = this.surfaceScene.isNear(site.id);
-			return `<div class="surface-site"><span>${escapeHtml(label)}</span><button data-action="surface-walk" data-site="${escapeHtml(site.id)}">Walk to site</button>
+			const fillPct = rig ? Math.min(100, Math.round(rig.stored / 40 * 100)) : 0;
+			return `<div class="surface-site"><div class="surface-site-main"><span>${escapeHtml(label)}</span>${rig ? `<div class="rig-buffer-wrap"><div class="rig-buffer-bar"><i data-rig-bar="${escapeHtml(site.id)}" style="width:${fillPct}%"></i></div><small data-rig-readout="${escapeHtml(site.id)}"></small></div>` : ""}</div><div class="surface-site-actions"><button data-action="surface-walk" data-site="${escapeHtml(site.id)}">Walk here</button>
           ${near && site.kind === "deposit" ? `<button class="primary" data-action="surface-collect" data-site="${escapeHtml(site.id)}">Collect sample</button>` : ""}
-          ${near && deposit && !rig && !deposit.depleted && deposit.suitableFacilityTypes.includes("mine") ? `<button class="primary" data-action="rig-deploy" data-site="${escapeHtml(site.id)}">Deploy mining rig</button><small>Requires a Surface Mining Rig in ship cargo.</small>` : ""}
-          ${rig ? `<small data-rig-readout="${escapeHtml(site.id)}"></small><small>${poi.hub?.outpostSettled ? "Output feeds local outpost storage. Overflow stays in the rig." : "Output is buffered in rig storage. Settle an outpost to automate delivery."}</small>${near ? `<button data-action="rig-toggle" data-site="${escapeHtml(site.id)}">${rig.enabled ? "Pause rig" : "Resume rig"}</button>
-            <button data-action="rig-upgrade" data-site="${escapeHtml(site.id)}" ${rig.tier >= 4 ? "disabled" : ""}>Upgrade rig</button>
-            <button class="primary" data-action="rig-collect" data-site="${escapeHtml(site.id)}">Collect output</button><button data-action="rig-recover" data-site="${escapeHtml(site.id)}">Recover rig</button><small>Recovery loses upgrades and partial progress.</small>` : ""}` : ""}
-          ${near && site.kind === "outpost" && !poi.hub?.outpostSettled ? `<button class="primary" data-action="surface-settle">Settle outpost</button><small>${INITIAL_PRICES.outpost.settleCredits} CR · ${INITIAL_PRICES.outpost.settleRations} rations · ${INITIAL_PRICES.outpost.settleWater} water</small>` : ""}</div>`;
-		}).join("") : `<p>${needsScan ? "Scan to locate mineral deposits and settlement sites." : "No active sites detected."}</p>`}`;
+          ${near && deposit && !rig && !deposit.depleted && deposit.suitableFacilityTypes.includes("mine") ? `<button class="primary" data-action="rig-deploy" data-site="${escapeHtml(site.id)}">Deploy rig</button>` : ""}
+          ${rig && near ? `<button data-action="rig-toggle" data-site="${escapeHtml(site.id)}">${rig.enabled ? "Pause" : "Resume"}</button>
+            <button data-action="rig-upgrade" data-site="${escapeHtml(site.id)}" ${rig.tier >= 4 ? "disabled" : ""}>Upgrade</button>
+            <button class="primary" data-action="rig-collect" data-site="${escapeHtml(site.id)}">Collect</button><button data-action="rig-recover" data-site="${escapeHtml(site.id)}">Recover</button>` : ""}
+          ${near && site.kind === "outpost" && !poi.hub?.outpostSettled ? `<button class="primary" data-action="surface-settle">Settle (${INITIAL_PRICES.outpost.settleCredits} CR)</button>` : ""}</div>
+          ${rig ? `<small class="surface-site-note">${poi.hub?.outpostSettled ? "Feeds outpost storage automatically · overflow stays in rig." : "Buffered in rig · settle an outpost to automate pickup."}${near ? " · Recover loses upgrades." : ""}</small>` : near && deposit && !rig && !deposit.depleted && deposit.suitableFacilityTypes.includes("mine") ? `<small class="surface-site-note">Requires a Surface Mining Rig in your ship hold.</small>` : near && site.kind === "outpost" && !poi.hub?.outpostSettled ? `<small class="surface-site-note">Costs ${INITIAL_PRICES.outpost.settleCredits} CR · ${INITIAL_PRICES.outpost.settleRations} rations · ${INITIAL_PRICES.outpost.settleWater} water</small>` : ""}</div>`;
+		}).join("") : `<p class="surface-site-note">${needsScan ? "Scan to locate mineral deposits and settlement sites." : "No active sites detected."}</p>`}`;
 		this.updateRigReadout();
 	}
 	updateRigReadout() {
@@ -18691,7 +18979,11 @@ var StarwardShell = class {
 		const poi = this.state.sector.nodes.find((n) => n.id === nodeId)?.system?.pois.find((p) => p.id === poiId);
 		for (const label of this.mapEl.querySelectorAll("[data-rig-readout]")) {
 			const rig = poi && getSurfaceRigs(poi).find((item) => item.depositId === label.dataset.rigReadout);
-			if (rig) label.textContent = `Tier ${rig.tier} · ${RIG_RATES[rig.tier]} u / 60s · ${rig.stored}/40 stored · ${Math.floor(rig.progress * 100)}% next unit${rig.enabled ? "" : " · stopped"}${rig.stored >= 40 ? " · storage full" : ""}`;
+			if (rig) label.textContent = `Mk.${rig.tier} · ${RIG_RATES[rig.tier]}/min · ${rig.stored}/40 stored${rig.enabled ? "" : " · paused"}${rig.stored >= 40 ? " · full" : ` · ${Math.floor(rig.progress * 100)}%`}`;
+		}
+		for (const bar of this.mapEl.querySelectorAll("[data-rig-bar]")) {
+			const rig = poi && getSurfaceRigs(poi).find((item) => item.depositId === bar.dataset.rigBar);
+			if (rig) bar.style.width = `${Math.min(100, Math.round(rig.stored / 40 * 100))}%`;
 		}
 	}
 	leaveSurface() {
@@ -18724,43 +19016,86 @@ var StarwardShell = class {
 			"\"": "&quot;",
 			"'": "&#39;"
 		})[c] || c);
+		const fmtText = (value) => escape(value).replace(/\n+/g, "</p><p>").replace(/\*([^*]+)\*/g, "<em>$1</em>");
 		let body = "";
-		if (this.anchorPanel === "terminal") body = `<h2>Home terminal</h2><p>Flagship cargo and home locker</p><div class="anchor-inventory">${GOODS_LIST.map((good) => {
-			const cargo = this.state.cargo[good.id] || 0, locker = this.state.anchorProgress.locker[good.id] || 0;
-			const free = cargo - (this.state.shipReservedCargo[good.id] || 0);
-			if (!cargo && !locker) return "";
-			return `<div class="anchor-inventory-row"><span><strong>${escape(good.name)}</strong><small>Ship ${cargo} · Locker ${locker}</small></span><button data-action="anchor-store" data-good="${good.id}" ${free < 1 ? "disabled" : ""}>Store 1</button><button data-action="anchor-retrieve" data-good="${good.id}" ${locker < 1 ? "disabled" : ""}>Retrieve 1</button></div>`;
-		}).join("") || "<p>No cargo in either location.</p>"}</div><h3>Local notes</h3><p>Keep your parts dry. Check the seals before launch. And come back with a story.</p>`;
-		else if (this.anchorPanel === "npc") {
+		if (this.anchorPanel === "terminal") {
+			const letter = getElenarLetter(this.state);
+			body = `${renderSceneBanner("workshop", "Home Alley · Terminal", "Home Terminal", "Ship cargo locker and messages from Elenar")}
+        <div class="elenar-letter">
+          <div class="story-dialogue-layout">
+            ${renderPortraitFrame("Elenar", "sm")}
+            <div class="story-dialogue-text">
+              <div class="story-speaker-line"><strong>From Elenar</strong><span>${escape(letter.stamp)}</span></div>
+              <div class="elenar-letter-subject">${escape(letter.subject)}</div>
+              <p>${fmtText(letter.body)}</p>
+            </div>
+          </div>
+        </div>
+        <h3>Cargo Locker</h3>
+        <div class="anchor-inventory">${GOODS_LIST.map((good) => {
+				const cargo = this.state.cargo[good.id] || 0, locker = this.state.anchorProgress.locker[good.id] || 0;
+				const free = cargo - (this.state.shipReservedCargo[good.id] || 0);
+				if (!cargo && !locker) return "";
+				return `<div class="anchor-inventory-row"><span><strong>${escape(good.name)}</strong><small>Ship ${cargo} · Locker ${locker}</small></span><button data-action="anchor-store" data-good="${good.id}" ${free < 1 ? "disabled" : ""}>Store 1</button><button data-action="anchor-retrieve" data-good="${good.id}" ${locker < 1 ? "disabled" : ""}>Retrieve 1</button></div>`;
+			}).join("") || "<p class=\"dim\">Locker is empty. Keep spare gear dry between runs.</p>"}</div>`;
+		} else if (this.anchorPanel === "npc") {
 			const npc = ANCHOR_NPCS[this.anchorNpc], life = this.state.anchorProgress.life;
-			body = `<h2>${npc.name}</h2><p>Relationship · ${life.relationships[this.anchorNpc] ?? 0}</p><p>${npc.lines[this.anchorNpc === "elenar" && life.quest === "checked" ? 1 : 0]}</p>`;
-			if (this.anchorNpc === "elenar" && life.quest === "available") body += "<button class=\"primary\" data-action=\"anchor-life\" data-life=\"accept\">Accept workshop check</button>";
-			if (this.anchorNpc === "elenar" && life.quest === "checked") body += "<button class=\"primary\" data-action=\"anchor-life\" data-life=\"report\">Report · 75 CR + Survey Kit</button> <button data-action=\"anchor-life\" data-life=\"report_cash\">Report · 125 CR</button>";
-			if (life.quest === "accepted") body += "<p>Inspect the assembly bench in Elenar’s workshop.</p>";
+			const lineIdx = this.anchorNpc === "elenar" ? life.quest === "checked" ? 1 : life.quest === "complete" ? 2 : 0 : 0;
+			body = `${renderSceneBanner(this.anchorNpc === "elenar" ? "workshop" : "launchpad", npc.role, npc.name, `Trust · ${life.relationships[this.anchorNpc] ?? 0}/100`)}
+        <div class="story-dialogue-layout">
+          ${renderPortraitFrame(npc.name)}
+          <div class="story-dialogue-text">
+            <p>${fmtText(npc.lines[lineIdx] ?? npc.lines[0])}</p>
+          </div>
+        </div>
+        <div class="anchor-story-choices">
+          ${this.anchorNpc === "elenar" && life.quest === "available" ? "<button class=\"primary\" data-action=\"anchor-life\" data-life=\"accept\">Accept workshop check</button>" : ""}
+          ${this.anchorNpc === "elenar" && life.quest === "checked" ? "<button class=\"primary\" data-action=\"anchor-life\" data-life=\"report\">Take Survey Kit + 75 CR</button><button data-action=\"anchor-life\" data-life=\"report_cash\">Take 125 CR</button>" : ""}
+        </div>
+        ${life.quest === "accepted" ? "<p class=\"next-step-strip\">Next step · Inspect the assembly bench inside Elenar’s workshop.</p>" : ""}`;
 		} else if (this.anchorPanel === "customize") {
 			const life = this.state.anchorProgress.life;
-			body = `<h2>Home furnishings</h2><p>Level ${1 + Math.floor(life.xp / 100)} · ${life.xp} XP</p><div class="anchor-story-choices">${[
+			body = `${renderSceneBanner("workshop", "Home Alley · Quarters", "Home Furnishings", `Level ${1 + Math.floor(life.xp / 100)} · ${life.xp} XP`)}
+        <h3>Lighting &amp; Finish</h3><div class="anchor-story-choices">${[
 				"standard",
 				"amber",
 				"teal"
-			].map((decor) => `<button data-action="anchor-life" data-life="${decor}" ${life.decor === decor ? "disabled" : ""}>${decor} furnishings</button>`).join("")}</div>`;
-			body += `<h3>Floor furnishings</h3><div class="anchor-story-choices">${[
+			].map((decor) => `<button data-action="anchor-life" data-life="${decor}" ${life.decor === decor ? "disabled" : ""}>${decor}</button>`).join("")}</div>
+        <h3>Floor Item</h3><div class="anchor-story-choices">${[
 				"none",
 				"plant",
 				"lamp",
 				"rug"
-			].map((item) => `<button data-action="anchor-life" data-life="${item}" ${(life.furniture ?? "none") === item ? "disabled" : ""}>${item}</button>`).join("")}</div>`;
-			if (life.quest === "complete") body += `<p>Equipment · ${life.equipment === "survey_kit" ? "Survey Kit equipped" : "Standard gear"}</p>${life.kitUnlocked ? "<button data-action=\"anchor-life\" data-life=\"equip\">Switch equipment</button>" : "<button data-action=\"anchor-life\" data-life=\"buy_kit\">Buy Survey Kit · 100 CR</button>"}<p>Survey Kit doubles surface samples.</p>`;
+			].map((item) => `<button data-action="anchor-life" data-life="${item}" ${(life.furniture ?? "none") === item ? "disabled" : ""}>${item}</button>`).join("")}</div>
+        ${life.quest === "complete" ? `<div class="anchor-gear-row"><p>Gear · ${life.equipment === "survey_kit" ? "Survey Kit (2× surface samples)" : "Standard gear"}</p>${life.kitUnlocked ? "<button data-action=\"anchor-life\" data-life=\"equip\">Switch gear</button>" : "<button data-action=\"anchor-life\" data-life=\"buy_kit\">Buy Survey Kit · 100 CR</button>"}</div>` : ""}`;
 		} else {
 			const story = anchorStory(this.state), scene = story.scene(), node = story.node();
-			if (this.state.anchorProgress.story.completed) body = "<h2>Before the Launch</h2><p>Chapter 01 complete. Your flagship is ready for spaceflight.</p>";
-			else if (scene.type === "cinematic") body = `<div class="popup-kicker">Chapter 01 · ${escape(scene.locationId)}</div><h2>Before the Launch</h2><p>${escape(scene.cameraCue || "")}</p><button class="primary" data-action="anchor-story-next">Continue</button> <button data-action="anchor-story-next">Skip scene</button>`;
-			else if (node) body = `<div class="popup-kicker">Chapter 01 · ${escape(scene.locationId)}</div><h2>${escape(node.speaker)}</h2><p>${escape(node.text)}</p><div class="anchor-story-choices">${node.choices?.length ? node.choices.map((choice, index) => `<button data-action="anchor-story-choice" data-choice="${index}">${escape(choice.text)}</button>`).join("") : "<button class=\"primary\" data-action=\"anchor-story-next\">Continue</button>"}</div>`;
-			if (scene.id === "lantern_quarter" && !this.state.anchorProgress.story.completed) body += "<button data-action=\"anchor-story-skip\">Skip optional visit</button>";
+			const locLabel = (scene.locationId || "Anchor").replace(/([a-z])([A-Z])/g, "$1 $2");
+			if (this.state.anchorProgress.story.completed) body = `${renderSceneBanner("launchpad", "Chapter 01 · Complete", "Before the Launch", "Anchor stays behind in the rain, light burning in Bay 4.")}
+          <div class="story-dialogue-layout">
+            ${renderPortraitFrame("Pilot")}
+            <div class="story-dialogue-text"><p>Your ship is cleared for deep space. Come back to Anchor whenever you want to check the locker or read new notes from Elenar.</p></div>
+          </div>`;
+			else if (scene.type === "cinematic") body = `${renderSceneBanner(scene.locationId, `Chapter 01 · ${locLabel}`, "Before the Launch")}
+          <div class="story-dialogue-layout">
+            ${renderPortraitFrame("Pilot")}
+            <div class="story-dialogue-text"><p>${fmtText(scene.cameraCue || "")}</p></div>
+          </div>
+          <div class="anchor-story-choices"><button class="primary" data-action="anchor-story-next">Continue</button><button data-action="anchor-story-next">Skip scene</button></div>`;
+			else if (node) {
+				const showPortrait = node.speaker === "Elenar" || node.speaker === "Kael" || node.speaker === "Pilot";
+				body = `${renderSceneBanner(scene.locationId, `Chapter 01 · ${locLabel}`, node.speaker)}
+          <div class="${showPortrait ? "story-dialogue-layout" : "story-narration-block"}">
+            ${showPortrait ? renderPortraitFrame(node.speaker) : ""}
+            <div class="story-dialogue-text"><p>${fmtText(node.text)}</p></div>
+          </div>
+          <div class="anchor-story-choices">${node.choices?.length ? node.choices.map((choice, index) => `<button class="${index === 0 ? "primary" : ""}" data-action="anchor-story-choice" data-choice="${index}">${escape(choice.text)}</button>`).join("") : "<button class=\"primary\" data-action=\"anchor-story-next\">Continue</button>"}</div>`;
+			}
+			if (scene.id === "lantern_quarter" && !this.state.anchorProgress.story.completed) body += "<button class=\"story-skip-link\" data-action=\"anchor-story-skip\">Skip optional visit</button>";
 		}
 		panel.innerHTML = `<div class="anchor-panel-card"><button class="anchor-panel-close" data-action="anchor-panel-close" aria-label="Close panel">Close</button>${body}</div>`;
 		panel.hidden = false;
-		panel.querySelector("button")?.focus();
+		panel.querySelector("button.primary, button:not(.anchor-panel-close)")?.focus();
 	}
 	leaveAnchorHome() {
 		window.clearTimeout(this.anchorLaunchTimer);

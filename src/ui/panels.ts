@@ -13,6 +13,7 @@ import {
   STARWARD_HOUR_MS,
 } from '../scripts/calendar';
 import { FACTIONS_CATALOG, HUB_CHAINS, STATION_CHAINS, getTotalHoardedQty, isMarketCornered } from '../scripts/economy';
+import { generateSettlementProfile } from '../scripts/settlements';
 import {
   filterEvents,
   getUnacknowledgedCriticalEvents,
@@ -736,9 +737,9 @@ export function renderContextDrawerHtml(
           : 'Unconfirmed';
       const bodyDescription =
         !poi.explored && poi.kind === 'planet'
-          ? `Fixed-coordinate planetary body in ${node.name}. Surface Survey (in range) reveals installations & commercial hubs; Unmanned Probes gather telemetry from anywhere in-system.`
+          ? `Uncharted planet in ${node.name}. Survey up close to uncover deposits, settlements, or markets.`
           : commercialKnown && hub
-            ? `${hub.archetype} commercial hub active (${FACTIONS_CATALOG[hub.faction].shortName}). Approach to trade goods or expand Outpost infrastructure.`
+            ? generateSettlementProfile(poi, state.sector.seed, node.id).marketReason
             : poi.description;
       const canSettle =
         hub &&
@@ -873,13 +874,20 @@ export function renderContextDrawerHtml(
             ? 'Withdraw Only (Unclaimed)'
             : 'Locked (Unclaimed)';
 
+      const settlement = generateSettlementProfile(poi, state.sector.seed, node.id);
+      const leadContact = settlement.contacts[0];
       return `
         <div class="drawer-head">
           <div>
-            <div class="popup-kicker">${escapeHtml(st.specialty)} Station · Mk.${st.level}${dockedHere ? ' · DOCKED' : ''}</div>
+            <div class="popup-kicker">${escapeHtml(settlement.archetypeLabel)} · Mk.${st.level}${dockedHere ? ' · DOCKED' : ''}</div>
             <h3>${escapeHtml(poi.name)}</h3>
           </div>
           <button type="button" class="drawer-close" data-action="close-overlay" aria-label="Close inspector">✕</button>
+        </div>
+        <div class="settlement-drawer-note">
+          <p class="settlement-motto">“${escapeHtml(settlement.motto)}”</p>
+          <p class="dim" style="font-size:0.78rem;margin:4px 0 0">${escapeHtml(settlement.marketReason)}</p>
+          ${leadContact ? `<div class="dim" style="font-size:0.73rem;margin-top:4px">Contact: <b>${escapeHtml(leadContact.name)}</b> · ${escapeHtml(leadContact.role)}</div>` : ''}
         </div>
         <div class="cap-strip">
           ${caps.map((c) => `<span class="cap-tag">${escapeHtml(CAPABILITY_LABELS[c])}</span>`).join('')}

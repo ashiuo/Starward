@@ -87,7 +87,7 @@ export function renderHudBar(
       </div>
 
       <button type="button" class="hud-stat-btn ${cargoPct >= 95 ? 'warn-btn' : ''}" data-action="open-popup" data-popup="cargo" title="Ship Cargo Hold">
-        <span class="hud-stat-label">Cargo</span>
+        <span class="hud-stat-label">Hold</span>
         <span class="hud-stat-val num" data-bind="cargo-hold">${cargoUsed} / ${cargoMax} t</span>
       </button>
 
@@ -112,12 +112,12 @@ export function renderHudBar(
         </details>
       </div>
 
-      <button type="button" class="hud-alert-btn ${critCount > 0 ? 'danger crit-pulse' : impCount > 0 ? 'warn-btn' : ''}" data-action="open-popup" data-popup="${critCount > 0 ? 'criticalAlerts' : 'events'}" title="Alerts &amp; Telemetry Log">
-        <span>Alerts</span>
+      <button type="button" class="hud-alert-btn ${critCount > 0 ? 'danger crit-pulse' : impCount > 0 ? 'warn-btn' : ''}" data-action="open-popup" data-popup="${critCount > 0 ? 'criticalAlerts' : 'events'}" title="Alerts &amp; Log">
+        <span>Log</span>
         ${critCount > 0 ? `<span class="hud-count crit">${critCount}!</span>` : impCount > 0 ? `<span class="hud-count">${impCount}</span>` : ''}
       </button>
 
-      <button type="button" class="hud-menu-btn ${menuOpen ? 'active' : 'primary'}" data-action="toggle-nav-menu" aria-expanded="${menuOpen ? 'true' : 'false'}" title="Open Ship, Exploration &amp; Operations Menu">
+      <button type="button" class="hud-menu-btn ${menuOpen ? 'active' : 'primary'}" data-action="toggle-nav-menu" aria-expanded="${menuOpen ? 'true' : 'false'}" title="Open Ship &amp; Sector Menu">
         <span>${menuOpen ? 'Close' : 'Menu'}</span>
       </button>
     </div>

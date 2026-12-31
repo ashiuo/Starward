@@ -13,6 +13,8 @@ import {
   getPoiFaction,
   isMarketCornered,
 } from '../scripts/economy';
+import { generateSettlementProfile } from '../scripts/settlements';
+import { renderPortraitFrame, renderSceneBanner } from './storyVisuals';
 import { activeProbeCount, canLandOnSurface, isCrewBusy, isNodeBusy, isPoiBusy } from '../scripts/engine';
 import { getGoodDef, goodIconSvg, GOODS_LIST, type GoodId } from '../scripts/goods';
 import { INITIAL_PRICES } from '../scripts/initialPrices';
@@ -398,8 +400,39 @@ function renderMarketConsoleHtml(
          </div>`
       : '';
 
+  const settlementInfo = generateSettlementProfile(poi, state.sector.seed, node.id);
+  // Real best nearby buyer across revealed stations/hubs in this sector (zero fabricated prices)
+  let bestBuyer: { label: string; sellPrice: number; profit: number } | null = null;
+  if (side === 'buy') {
+    const buyUnit = order.firstUnit;
+    for (const candNode of state.sector.nodes) {
+      if (!candNode.revealed || !candNode.system) continue;
+      for (const candPoi of candNode.system.pois) {
+        if (candNode.id === node.id && candPoi.id === poi.id) continue;
+        const candMarket = candPoi.station?.market || (candPoi.commercialFacilityDiscovered ? candPoi.hub?.market : undefined);
+        if (!candMarket) continue;
+        const sellPrice = quoteTrade(selectedDef.id, candPoi, 'sell', state, skillsTrade, 1).firstUnit;
+        const profit = sellPrice - buyUnit;
+        if (profit > 0 && (!bestBuyer || profit > bestBuyer.profit)) {
+          bestBuyer = {
+            label: candNode.id === node.id ? candPoi.name : `${candPoi.name} (${candNode.name})`,
+            sellPrice,
+            profit,
+          };
+        }
+      }
+    }
+  }
+  const profitHintHtml =
+    side === 'buy'
+      ? bestBuyer
+        ? `<div class="profit-hint">Best known buyer: <b>${escapeHtml(bestBuyer.label)}</b> pays ~<span class="num">${bestBuyer.sellPrice} CR</span> (<b class="num">+${bestBuyer.profit} CR/u</b>)</div>`
+        : `<div class="profit-hint muted">Explore more docks to compare nearby sell prices for ${escapeHtml(selectedDef.name)}.</div>`
+      : '';
+
   return `
     ${!marketAccess.allowed && marketAccess.stage === 'embargoed' ? `<div class="warn-callout" style="margin-bottom:10px">${escapeHtml(marketAccess.reason)}</div>` : ''}
+    <div class="market-reason-banner">${escapeHtml(settlementInfo.marketReason)}</div>
     <div class="market-overview-grid">
       <div class="stat-tile">
         <span>Facility &amp; Tariff</span>
@@ -494,6 +527,7 @@ function renderMarketConsoleHtml(
           <div>Market Stock: <b class="num">${selectedStock} → ${afterMarketStock}</b> · Reserve: <b class="num">${formatNum(reserveCr)} → ${formatNum(afterReserveCr)} CR</b></div>
         </div>
 
+        ${profitHintHtml}
         ${disabledReason ? `<div class="warn-callout">${escapeHtml(disabledReason)}</div>` : ''}
         ${transferActionHtml}
         ${feedbackHtml}
@@ -1041,6 +1075,12 @@ function renderSystemPoiPopup(
       : `<p class="dim" style="margin:0 0 8px">Unconfirmed planetary surface in ${escapeHtml(node.name)}.</p>
          <div class="dim" style="font-size:0.8rem">Survey surface sites within approach range to reveal any pre-existing installations or commercial markets.</div>`;
 
+    const planetSettlement = commercialKnown ? generateSettlementProfile(poi, state.sector.seed, nodeId) : null;
+    const planetBanner = planetSettlement
+      ? `${renderSceneBanner(planetSettlement.sceneKey, kickerLabel, poi.name, planetSettlement.motto)}
+         ${planetSettlement.contacts[0] ? `<div class="settlement-card">${renderPortraitFrame(planetSettlement.contacts[0].speakerKey === 'kael' ? 'Kael' : poi.name, 'sm')}<div><div class="settlement-contact-head"><b>${escapeHtml(planetSettlement.contacts[0].name)}</b><span>${escapeHtml(planetSettlement.contacts[0].role)}</span></div><p>${escapeHtml(planetSettlement.contacts[0].rumor)}</p></div></div>` : ''}`
+      : '';
+
     const mainHtml = `
       <div class="popup-head">
         <div>
@@ -1049,12 +1089,7 @@ function renderSystemPoiPopup(
         </div>
         ${renderOverlayControls(backLabel, 'Close')}
       </div>
-      <div class="node-hero">
-        <div class="node-emblem">${poiEmblemSvg(poi)}</div>
-        <div>
-          ${heroSummary}
-        </div>
-      </div>
+      ${planetBanner || `<div class="node-hero"><div class="node-emblem">${poiEmblemSvg(poi)}</div><div>${heroSummary}</div></div>`}
       ${surveyCredit}
       ${scienceHtml}
       ${tabBar}
@@ -1285,23 +1320,18 @@ function renderSystemPoiPopup(
       `;
     }
 
+    const stationSettlement = generateSettlementProfile(poi, state.sector.seed, nodeId);
+    const stationContact = stationSettlement.contacts[1] || stationSettlement.contacts[0];
     const mainHtml = `
       <div class="popup-head">
         <div>
-          <div class="popup-kicker" style="color:${factionMeta.color}">${escapeHtml(node.name)} · ${escapeHtml(factionMeta.shortName)} · ${st.claimed ? 'Owned' : isAnchor ? 'League Starter' : 'Neutral'} ${st.specialty} Mk.${st.level}${dockedHere ? ' · DOCKED' : ''}</div>
+          <div class="popup-kicker" style="color:${factionMeta.color}">${escapeHtml(node.name)} · ${escapeHtml(factionMeta.shortName)} · ${st.claimed ? 'Owned' : isAnchor ? 'League Starter' : 'Neutral'} ${escapeHtml(stationSettlement.archetypeLabel)} Mk.${st.level}${dockedHere ? ' · DOCKED' : ''}</div>
           <h2>${escapeHtml(poi.name)}</h2>
         </div>
         ${renderOverlayControls(backLabel, 'Close')}
       </div>
-      <div class="node-hero">
-        <div class="node-emblem">${poiEmblemSvg(poi)}</div>
-        <div>
-          <p class="dim" style="margin:0 0 8px">${escapeHtml(poi.description)}</p>
-          <div class="stat-grid" style="margin:0">
-            <div class="stat-tile"><span>System Bonus</span><b>x${getSystemStationBonus(node).toFixed(2)}</b></div>
-          </div>
-        </div>
-      </div>
+      ${renderSceneBanner(stationSettlement.sceneKey, `${stationSettlement.archetypeLabel} · Bonus ×${getSystemStationBonus(node).toFixed(2)}`, poi.name, stationSettlement.motto)}
+      ${stationContact ? `<div class="settlement-card">${renderPortraitFrame(stationContact.speakerKey === 'kael' ? 'Kael' : poi.name, 'sm')}<div><div class="settlement-contact-head"><b>${escapeHtml(stationContact.name)}</b><span>${escapeHtml(stationContact.role)}</span></div><p>${escapeHtml(stationContact.rumor)}</p></div></div>` : ''}
       ${tabBar}
       ${inner}
     `;

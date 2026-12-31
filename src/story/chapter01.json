@@ -7,8 +7,8 @@
       "locationId": "PlayerHome",
       "type": "cinematic",
       "durationSeconds": 12,
-      "cameraCue": "Slow pan across a cramped room. A worn bunk, a workbench with scattered tools, and a single window showing the industrial haze of Anchor.",
-      "audioCue": "Distant hum of heavy machinery, rhythmic dripping of water, soft ambient synth.",
+      "cameraCue": "Rain ticks down a patched pane above Anchor’s lower stacks. In the cramped room below: a dented bunk you finally stopped sleeping on with your boots laced, a workbench scarred by soldering burns, and two chipped mugs beside the window—one hers, one yours. Out past the rust haze, floodlights catch the hull you built together.",
+      "audioCue": "Low thrum of refinery vents, rain on sheet tin, the soft hiss of a kettle cooling.",
       "skippable": true,
       "nextSceneId": "home_terminal"
     },
@@ -20,10 +20,14 @@
         {
           "id": "term_start",
           "speaker": "Terminal",
-          "text": "[MESSAGE: ELENAR] Fuel cells are primed. Don’t make me come over there and drag you to the pad. I’ve got the coffee on.",
+          "text": "[MESSAGE: ELENAR — 05:42]\nFuel cells are primed and the bay smells like burned sealant again. Don’t make me haul myself up those wet stairs just to throw a wrench at your door.\n\nCoffee’s on the bench. The dark kind. And grab the spare thermal jacket before you forget—Anchor rain doesn’t care how big your ship is.",
           "choices": [
             {
-              "text": "Time to go.",
+              "text": "Grab the jacket and head down to the workshop.",
+              "nextNodeId": "term_exit"
+            },
+            {
+              "text": "Look around the room one last time, then go.",
               "nextNodeId": "term_exit"
             }
           ]
@@ -31,7 +35,7 @@
         {
           "id": "term_exit",
           "speaker": "System",
-          "text": "Terminal powering down.",
+          "text": "The screen fades to amber embers. Behind you, the bunk looks smaller than it used to.",
           "effects": [
             {
               "type": "setFlag",
@@ -52,51 +56,51 @@
         {
           "id": "elenar_greet",
           "speaker": "Elenar",
-          "text": "Look at you. Actually awake before noon. I almost thought you’d changed your mind about leaving this rust-bucket of a town.",
+          "text": "Look at you. Up before the shift siren. For a minute there I wondered if you’d crawled back into the rafters just to avoid packing.\n\nCome in out of the wet. You’re dripping rust water over my clean floor—well, the least filthy square meter of it.",
           "choices": [
             {
-              "text": "I’m ready, Elenar.",
+              "text": "I’m ready, Elenar. Really ready.",
               "nextNodeId": "elenar_ready"
             },
             {
-              "text": "You really want me to go?",
+              "text": "Do you actually want me gone?",
               "nextNodeId": "elenar_doubt"
-            }
-          ]
-        },
-        {
-          "id": "elenar_ready",
-          "speaker": "Elenar",
-          "text": "Good. Because I’m tired of looking at that ship taking up my best bay. She’s tight, she’s clean, and she’s yours.",
-          "choices": [
-            {
-              "text": "Check the ship one last time.",
-              "nextNodeId": "ship_inspect"
-            },
-            {
-              "text": "I’ll head to the pad.",
-              "nextNodeId": "workshop_exit"
             }
           ]
         },
         {
           "id": "elenar_doubt",
           "speaker": "Elenar",
-          "text": "Don’t be thick. You’ve spent your whole life fixing other people’s dreams. It’s about time you flew your own.",
+          "text": "Hey. Look at me. Do you remember the first night I dragged you out of those lower-stack alleys? Scrawny thing, boots still laced, sleeping with one eye cracked on the door waiting for somebody to swing.\n\nI didn’t patch you up and teach you every trick in this bay just to watch you rot under Anchor’s smog forever. I raised you to walk out that hatch like you own the sky.",
           "choices": [
             {
-              "text": "Thanks for everything.",
+              "text": "You took me in when nobody else looked twice.",
               "nextNodeId": "elenar_ready"
+            }
+          ]
+        },
+        {
+          "id": "elenar_ready",
+          "speaker": "Elenar",
+          "text": "Hmph. Don’t go getting soft on me while there’s still grease under your nails. Remember those half-dead freighters we pulled back from the graveyard? Every custom stabilizer, every spliced relay—you learned half my trade, then quietly got better than me at the tricky half.\n\nStill drives me crazy when you tune by ear, mind you. Now look at her. You built a real ship out of Anchor scrap.",
+          "choices": [
+            {
+              "text": "Let’s check the seals one last time together.",
+              "nextNodeId": "ship_inspect"
+            },
+            {
+              "text": "She’s solid. I’ll meet you at the pad.",
+              "nextNodeId": "workshop_exit"
             }
           ]
         },
         {
           "id": "ship_inspect",
           "speaker": "Elenar",
-          "text": "Check the seals on the thrusters. I noticed a slight vibration during the static test. Tighten the bolt on the left manifold.",
+          "text": "Here—listen to that idle. Slight shiver on the left thruster manifold. Let me guess, you bypassed the regulator and routed the bleed line *your* way again?\n\n*She rolls her eyes, catches herself smiling anyway, and taps the brass collar with her wrench.* Fine. Your burn curves beat mine by three percent. Tighten the third bolt and call it genius.",
           "choices": [
             {
-              "text": "(Tighten the bolt) There. Perfect.",
+              "text": "(Tighten the bolt and wipe your hands) Smooth as glass.",
               "nextNodeId": "ship_fixed"
             }
           ]
@@ -104,10 +108,10 @@
         {
           "id": "ship_fixed",
           "speaker": "Elenar",
-          "text": "That’s my kid. Now get moving before the launch window closes.",
+          "text": "*The hum settles into a steady, chest-deep purr.* That’s my kid. You always did hear when a machine was holding its breath.\n\nTake the wrench—no, keep it. The brass one with the cracked handle. If anything out there knocks loose, let it remind you how to fix it right.",
           "choices": [
             {
-              "text": "I’m going.",
+              "text": "I’ll keep it within reach. See you at the pad.",
               "nextNodeId": "workshop_exit"
             }
           ]
@@ -115,7 +119,7 @@
         {
           "id": "workshop_exit",
           "speaker": "Elenar",
-          "text": "Go on. I’ll see you at the pad. Or I’ll see you in the logs when you find something worth reporting.",
+          "text": "Go on, then. Say bye to old Kael down in Lantern Quarter if you’ve got a minute—he’ll pretend he doesn’t care, same as me. I’ll be waiting by the floodlights when the rain breaks.",
           "effects": [
             {
               "type": "setFlag",
@@ -136,14 +140,14 @@
         {
           "id": "shop_greet",
           "speaker": "Kael",
-          "text": "Leaving, eh? I saw the ship in the bay. Bold lines. A bit too much chrome for my taste, but it’ll do.",
+          "text": "Well, spill my rivets. The alley runner grew wings.\n\nI still remember you trading bent copper coils for soup scraps behind my bins. Look at you now—Elenar’s handiwork written right across your jacket, and a hull with sharper lines than half the Guild freighters in dock.",
           "choices": [
             {
-              "text": "Just passing through, Kael.",
+              "text": "Any advice before I clear orbit, Kael?",
               "nextNodeId": "kael_advice"
             },
             {
-              "text": "You think it’ll hold up?",
+              "text": "Think our scrap-built ship will hold out there?",
               "nextNodeId": "kael_critique"
             }
           ]
@@ -151,10 +155,10 @@
         {
           "id": "kael_advice",
           "speaker": "Kael",
-          "text": "The void is a hungry place. Keep your sensors sharp and your fuel reserves higher than you think you need. Safe travels.",
+          "text": "Watch what ports are starving, not what’s cheap. Everybody buys low; smart captains notice *why* a dock is begging for water or parts.\n\nAnd keep your credits dry enough to cover fuel and hull patches. The black doesn’t hand out second chances like Elenar did.",
           "choices": [
             {
-              "text": "I will. Goodbye.",
+              "text": "I won’t forget it. Thanks, Kael.",
               "nextNodeId": "kael_exit"
             }
           ]
@@ -162,10 +166,10 @@
         {
           "id": "kael_critique",
           "speaker": "Kael",
-          "text": "Elenar built the core, didn’t she? If she touched it, it’ll outlast the stars. Just don’t push the overdrive too hard.",
+          "text": "She taught you, didn’t she? You spent three winters cutting mods I wouldn’t dare bolt onto a tug, and somehow none of them blew a bay door off. That ship’s got stubborn roots. Just don’t push the burn harder than you need to on your first haul.",
           "choices": [
             {
-              "text": "I’ll keep that in mind.",
+              "text": "Steady hands. I’ll bring back a clean log.",
               "nextNodeId": "kael_exit"
             }
           ]
@@ -173,7 +177,7 @@
         {
           "id": "kael_exit",
           "speaker": "System",
-          "text": "Kael returns to sorting his scrap.",
+          "text": "Kael nudges a spare tin of seal grease into your coat pocket without looking up, then turns back to his amber-lit workbench.",
           "effects": [
             {
               "type": "setFlag",
@@ -194,14 +198,14 @@
         {
           "id": "pad_arrival",
           "speaker": "Elenar",
-          "text": "Here she is. Ready for the jump. You’ve got your coordinates? Your rations?",
+          "text": "There she sits. Rain steaming off the hull plates, amber lights cutting the dark—looks like we actually pulled it off.\n\nCheck your list for me: nav charts loaded? Rations stowed? And please tell me you packed real clothes and not just five shirts with engine oil printed into the weave.",
           "choices": [
             {
-              "text": "I’ve got everything.",
+              "text": "Everything’s aboard. I’m ready to fly.",
               "nextNodeId": "elenar_final"
             },
             {
-              "text": "I’m actually nervous.",
+              "text": "Truth? My stomach’s in knots.",
               "nextNodeId": "elenar_comfort"
             }
           ]
@@ -209,7 +213,7 @@
         {
           "id": "elenar_comfort",
           "speaker": "Elenar",
-          "text": "Good. Nervous means you’re paying attention. Just remember: if it makes a sound it shouldn’t, shut it down and check the wiring.",
+          "text": "Good. Means your brain’s still bolted on straight. Only fools step off a world without feeling the drop.\n\nListen to me: eat something that doesn’t come in a foil brick when you dock. Sleep with your boots off now and then. And if it ever gets too quiet out past the beacons… you still have a door with your name on it right here.",
           "choices": [
             {
               "text": "I remember. Thanks, Mom.",
@@ -220,14 +224,14 @@
         {
           "id": "elenar_final",
           "speaker": "Elenar",
-          "text": "Go on. Get in the seat. The universe isn’t going to explore itself.",
+          "text": "*She wipes her palm on her jacket, catches your shoulder for one fierce second, and steps back into the steam.*\n\nGo on, captain. Get in that seat before I find another bolt to tighten.",
           "choices": [
             {
-              "text": "Launch the ship.",
+              "text": "Climb aboard and launch.",
               "nextNodeId": "decision_launch"
             },
             {
-              "text": "Wait… I’m not ready yet.",
+              "text": "Wait… give me one more minute on Anchor.",
               "nextNodeId": "decision_stay"
             }
           ]
@@ -235,7 +239,7 @@
         {
           "id": "decision_launch",
           "speaker": "System",
-          "text": "Initiating launch sequence.",
+          "text": "Clamps unlock with a heavy iron sigh. Through the rain-beaded glass, Elenar raises two fingers from her brow—small against the bright bay door, steady until the exhaust swallows the deck.",
           "effects": [
             {
               "type": "setFlag",
@@ -249,7 +253,7 @@
         {
           "id": "decision_stay",
           "speaker": "Elenar",
-          "text": "Still here? Fine. The ship isn’t going anywhere. Go take a walk, clear your head. I’ll be here when you’re actually ready.",
+          "text": "Yeah, alright. Take your time. Anchor waited twenty years to let go of you; it won’t grudge you another lap around the alleys. I’ll keep the bay warm until you’re ready.",
           "effects": [
             {
               "type": "setFlag",
@@ -267,15 +271,15 @@
       "locationId": "Cockpit",
       "type": "cinematic",
       "durationSeconds": 15,
-      "cameraCue": "First-person view from the cockpit. The ground of Anchor drops away rapidly, the industrial spires shrinking. The atmosphere thins from orange to deep black, and suddenly, the stars snap into focus.",
-      "audioCue": "Rumble of engines building to a crescendo, then a sudden, heavy silence as the ship hits vacuum. A soft chime of the navigation computer.",
+      "cameraCue": "From the pilot seat, Anchor shrinks beneath you—rust spires, amber docks, the smudge of workshop light that raised you. Orange rain haze tears open into ink-black silence, and the stars snap sharp across the canopy.",
+      "audioCue": "Thrusters roar up through your ribs, then cut clean to hush as vacuum takes the hull. A single warm chime wakes the star chart.",
       "skippable": true,
       "nextSceneId": "game_start"
     }
   ],
   "reviewNotes": [
-    "The ‘Stay on Anchor’ option loops the player back to the Lantern Quarter to allow exploration before the final launch.",
-    "The relationship between the player and Elenar is established through technical guidance rather than emotional declarations.",
-    "The ‘Mom’ dialogue option is optional to allow the player to define the intimacy of the bond."
+    "Owner canon: orphaned in Anchor’s slums, escaped abuse, raised by Elenar like a son, learned and surpassed her craft with warm teasing banter, built the ship together.",
+    "The Stay on Anchor choice keeps the player on the launch pad with hesitation recorded so they can linger before launching.",
+    "The Mom choice stays optional so players shape how directly they speak the bond."
   ]
 }

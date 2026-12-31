@@ -68,7 +68,8 @@ import { fx } from '../scripts/fx';
 import { getGoodDef, type GoodId } from '../scripts/goods';
 import { GOODS_LIST } from '../scripts/goods';
 import { anchorStory, moveAnchorCargo } from '../scripts/anchor';
-import { ANCHOR_NPCS, anchorLifeAction, anchorNpcPositions, type AnchorNpcId } from '../scripts/anchorLife';
+import { ANCHOR_NPCS, anchorLifeAction, anchorNpcPositions, getElenarLetter, type AnchorNpcId } from '../scripts/anchorLife';
+import { renderPortraitFrame, renderSceneBanner } from './storyVisuals';
 import { MUSIC_TRACKS, musicSynth } from '../scripts/music';
 import {
   clampSystemCoord,
@@ -1016,24 +1017,26 @@ export class StarwardShell {
 
   private renderAnchorHome(): string {
     return `<section class="anchor-world-view" aria-label="Anchor district">
-      <header class="anchor-world-header"><div><div class="popup-kicker">ANCHOR · LOWER PORT</div><h1 id="anchor-district-name">Lower Port</h1><p>Walk through the port settlement. Choose a district or move with WASD / arrow keys.</p></div>
+      <header class="anchor-world-header"><div><div class="popup-kicker">ANCHOR · LOWER PORT</div><h1 id="anchor-district-name">Lower Port</h1><p>Walk the rain-slick port. Tap a district or move with WASD / arrow keys.</p></div>
         <button type="button" class="primary" data-action="leave-anchor-home">Return to space</button></header>
       <nav class="anchor-district-choices" aria-label="Anchor districts">${anchorDistrictChoices().map(([id, name]) => `<button type="button" data-action="anchor-select-district" data-anchor-district="${id}" aria-current="${id === this.anchorDistrictId}">${name}</button>`).join('')}</nav>
-      <div id="anchor-life-hint" class="anchor-life-hint">${this.anchorLifeHint()}</div>
+      <div id="anchor-life-hint" class="anchor-life-hint next-step-strip">${this.anchorLifeHint()}</div>
       <div class="anchor-world-canvas-wrap"><canvas id="anchor-scene-canvas" aria-label="Walkable Anchor district. Use arrow keys or WASD to move, tap to walk."></canvas></div>
-      <footer class="anchor-world-footer"><span>WASD / arrows · click to walk · E to enter</span><div><button type="button" class="primary" data-action="anchor-enter-interior">Enter Home Alley</button> <button type="button" data-action="anchor-workshop">Enter Elenar’s workshop</button> <button type="button" data-action="anchor-leave-building" hidden>Leave building</button> <button type="button" data-action="anchor-terminal" hidden>Home terminal</button> <button type="button" data-action="anchor-customize" hidden>Customize home</button> <button type="button" data-action="anchor-story">Chapter 01</button></div></footer>
+      <footer class="anchor-world-footer"><span>WASD / arrows · tap to walk · E to enter</span><div><button type="button" class="primary" data-action="anchor-enter-interior">Enter Home Alley</button> <button type="button" data-action="anchor-workshop">Elenar’s workshop</button> <button type="button" data-action="anchor-leave-building" hidden>Leave building</button> <button type="button" data-action="anchor-terminal" hidden>Home terminal</button> <button type="button" data-action="anchor-customize" hidden>Customize home</button> <button type="button" data-action="anchor-story">Chapter 01</button></div></footer>
       <div id="anchor-panel" class="anchor-panel" role="dialog" aria-modal="true" aria-label="Anchor interaction" hidden></div>
     </section>`;
   }
 
   private anchorLifeHint(): string {
     const quest = this.state.anchorProgress.life?.quest;
+    const launched = this.state.anchorProgress.story.completed || Boolean(this.state.anchorProgress.story.flags.launched);
     const elenar = anchorNpcPositions(this.state.calendar.simTimeMs).find(npc => npc.id === 'elenar');
     const district = anchorDistrictChoices().find(([id]) => id === elenar?.district)?.[1] ?? 'Lower Port';
-    if (quest === 'accepted') return 'Workshop check · Inspect the assembly bench in Elenar’s workshop.';
-    if (quest === 'checked') return `Workshop check · Report to Elenar in ${district}.`;
-    if (quest === 'complete') return `Workshop check complete · Elenar is in ${district}.`;
-    return `Elenar is in ${district} · Click a person or press E nearby to talk.`;
+    if (!launched) return `Next step · Open Chapter 01 or visit Elenar in ${district}.`;
+    if (quest === 'accepted') return 'Next step · Inspect the assembly bench inside Elenar’s workshop.';
+    if (quest === 'checked') return `Next step · Report back to Elenar in ${district}.`;
+    if (quest === 'complete') return `Elenar is in ${district} · Check your home terminal for new notes.`;
+    return `Elenar is in ${district} · Tap someone or press E nearby to talk.`;
   }
 
   private closeAnchorPanel(): void {
@@ -1091,20 +1094,29 @@ export class StarwardShell {
       poi.deposits?.some((deposit) => deposit.id === site.id && ((deposit.surveyState === 'surveyed' && !deposit.depleted) || rigs.some(rig => rig.depositId === deposit.id))));
     this.surfaceScene.setSites(known.map((site) => ({ ...site, rig: rigs.some(rig => rig.depositId === site.id) })));
     const needsScan = !poi.explored || (poi.deposits ?? []).some((deposit) => !deposit.depleted && deposit.surveyState !== 'surveyed');
-    panel.innerHTML = `<div class="surface-operations-head"><strong>Surface scanner</strong><button class="primary" data-action="surface-scan" ${needsScan ? '' : 'disabled'}>${needsScan ? 'Scan terrain' : 'Scan complete'}</button></div>
+    const surfaceHint = needsScan
+      ? 'Next step · Scan terrain to uncover mineral veins and outpost sites.'
+      : rigs.length > 0
+        ? `${rigs.length} active rig${rigs.length === 1 ? '' : 's'} running · Walk close to collect or upgrade.`
+        : known.length
+          ? 'Walk to a site to collect samples or deploy a mining rig.'
+          : 'No active veins remaining on this surface.';
+    panel.innerHTML = `<div class="surface-operations-head"><div><strong>Surface ops</strong> <span class="surface-hint">${escapeHtml(surfaceHint)}</span></div><button class="primary" data-action="surface-scan" ${needsScan ? '' : 'disabled'}>${needsScan ? 'Scan terrain' : 'Scanned'}</button></div>
       ${known.length ? known.map((site) => {
         const deposit = poi.deposits?.find((item) => item.id === site.id);
         const rig = rigs.find(item => item.depositId === site.id);
-        const label = site.kind === 'outpost' ? (poi.hub?.outpostSettled ? 'Your outpost' : poi.hasCommercialInfrastructure ? 'Commercial hub · outpost site' : 'Unclaimed outpost site') : `${getGoodDef(deposit!.resourceId).name} · ${deposit!.remainingQuantity} units`;
+        const label = site.kind === 'outpost' ? (poi.hub?.outpostSettled ? 'Your outpost' : poi.hasCommercialInfrastructure ? 'Commercial hub · outpost site' : 'Outpost site') : `${getGoodDef(deposit!.resourceId).name} · ${deposit!.remainingQuantity} left`;
         const near = this.surfaceScene!.isNear(site.id);
-        return `<div class="surface-site"><span>${escapeHtml(label)}</span><button data-action="surface-walk" data-site="${escapeHtml(site.id)}">Walk to site</button>
+        const fillPct = rig ? Math.min(100, Math.round((rig.stored / RIG_CAPACITY) * 100)) : 0;
+        return `<div class="surface-site"><div class="surface-site-main"><span>${escapeHtml(label)}</span>${rig ? `<div class="rig-buffer-wrap"><div class="rig-buffer-bar"><i data-rig-bar="${escapeHtml(site.id)}" style="width:${fillPct}%"></i></div><small data-rig-readout="${escapeHtml(site.id)}"></small></div>` : ''}</div><div class="surface-site-actions"><button data-action="surface-walk" data-site="${escapeHtml(site.id)}">Walk here</button>
           ${near && site.kind === 'deposit' ? `<button class="primary" data-action="surface-collect" data-site="${escapeHtml(site.id)}">Collect sample</button>` : ''}
-          ${near && deposit && !rig && !deposit.depleted && deposit.suitableFacilityTypes.includes('mine') ? `<button class="primary" data-action="rig-deploy" data-site="${escapeHtml(site.id)}">Deploy mining rig</button><small>Requires a Surface Mining Rig in ship cargo.</small>` : ''}
-          ${rig ? `<small data-rig-readout="${escapeHtml(site.id)}"></small><small>${poi.hub?.outpostSettled ? 'Output feeds local outpost storage. Overflow stays in the rig.' : 'Output is buffered in rig storage. Settle an outpost to automate delivery.'}</small>${near ? `<button data-action="rig-toggle" data-site="${escapeHtml(site.id)}">${rig.enabled ? 'Pause rig' : 'Resume rig'}</button>
-            <button data-action="rig-upgrade" data-site="${escapeHtml(site.id)}" ${rig.tier >= 4 ? 'disabled' : ''}>Upgrade rig</button>
-            <button class="primary" data-action="rig-collect" data-site="${escapeHtml(site.id)}">Collect output</button><button data-action="rig-recover" data-site="${escapeHtml(site.id)}">Recover rig</button><small>Recovery loses upgrades and partial progress.</small>` : ''}` : ''}
-          ${near && site.kind === 'outpost' && !poi.hub?.outpostSettled ? `<button class="primary" data-action="surface-settle">Settle outpost</button><small>${INITIAL_PRICES.outpost.settleCredits} CR · ${INITIAL_PRICES.outpost.settleRations} rations · ${INITIAL_PRICES.outpost.settleWater} water</small>` : ''}</div>`;
-      }).join('') : `<p>${needsScan ? 'Scan to locate mineral deposits and settlement sites.' : 'No active sites detected.'}</p>`}`;
+          ${near && deposit && !rig && !deposit.depleted && deposit.suitableFacilityTypes.includes('mine') ? `<button class="primary" data-action="rig-deploy" data-site="${escapeHtml(site.id)}">Deploy rig</button>` : ''}
+          ${rig && near ? `<button data-action="rig-toggle" data-site="${escapeHtml(site.id)}">${rig.enabled ? 'Pause' : 'Resume'}</button>
+            <button data-action="rig-upgrade" data-site="${escapeHtml(site.id)}" ${rig.tier >= 4 ? 'disabled' : ''}>Upgrade</button>
+            <button class="primary" data-action="rig-collect" data-site="${escapeHtml(site.id)}">Collect</button><button data-action="rig-recover" data-site="${escapeHtml(site.id)}">Recover</button>` : ''}
+          ${near && site.kind === 'outpost' && !poi.hub?.outpostSettled ? `<button class="primary" data-action="surface-settle">Settle (${INITIAL_PRICES.outpost.settleCredits} CR)</button>` : ''}</div>
+          ${rig ? `<small class="surface-site-note">${poi.hub?.outpostSettled ? 'Feeds outpost storage automatically · overflow stays in rig.' : 'Buffered in rig · settle an outpost to automate pickup.'}${near ? ' · Recover loses upgrades.' : ''}</small>` : near && deposit && !rig && !deposit.depleted && deposit.suitableFacilityTypes.includes('mine') ? `<small class="surface-site-note">Requires a Surface Mining Rig in your ship hold.</small>` : near && site.kind === 'outpost' && !poi.hub?.outpostSettled ? `<small class="surface-site-note">Costs ${INITIAL_PRICES.outpost.settleCredits} CR · ${INITIAL_PRICES.outpost.settleRations} rations · ${INITIAL_PRICES.outpost.settleWater} water</small>` : ''}</div>`;
+      }).join('') : `<p class="surface-site-note">${needsScan ? 'Scan to locate mineral deposits and settlement sites.' : 'No active sites detected.'}</p>`}`;
     this.updateRigReadout();
   }
 
@@ -1114,7 +1126,11 @@ export class StarwardShell {
     const poi = this.state.sector.nodes.find((n) => n.id === nodeId)?.system?.pois.find((p) => p.id === poiId);
     for (const label of this.mapEl.querySelectorAll<HTMLElement>('[data-rig-readout]')) {
       const rig = poi && getSurfaceRigs(poi).find(item => item.depositId === label.dataset.rigReadout);
-      if (rig) label.textContent = `Tier ${rig.tier} · ${RIG_RATES[rig.tier]} u / 60s · ${rig.stored}/${RIG_CAPACITY} stored · ${Math.floor(rig.progress * 100)}% next unit${rig.enabled ? '' : ' · stopped'}${rig.stored >= RIG_CAPACITY ? ' · storage full' : ''}`;
+      if (rig) label.textContent = `Mk.${rig.tier} · ${RIG_RATES[rig.tier]}/min · ${rig.stored}/${RIG_CAPACITY} stored${rig.enabled ? '' : ' · paused'}${rig.stored >= RIG_CAPACITY ? ' · full' : ` · ${Math.floor(rig.progress * 100)}%`}`;
+    }
+    for (const bar of this.mapEl.querySelectorAll<HTMLElement>('[data-rig-bar]')) {
+      const rig = poi && getSurfaceRigs(poi).find(item => item.depositId === bar.dataset.rigBar);
+      if (rig) bar.style.width = `${Math.min(100, Math.round((rig.stored / RIG_CAPACITY) * 100))}%`;
     }
   }
 
@@ -1138,35 +1154,82 @@ export class StarwardShell {
     const panel = this.mapEl.querySelector<HTMLElement>('#anchor-panel');
     if (!panel || !this.anchorPanel) return;
     const escape = (value: string) => value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] || c);
+    const fmtText = (value: string) => escape(value).replace(/\n+/g, '</p><p>').replace(/\*([^*]+)\*/g, '<em>$1</em>');
     let body = '';
     if (this.anchorPanel === 'terminal') {
-      body = `<h2>Home terminal</h2><p>Flagship cargo and home locker</p><div class="anchor-inventory">${GOODS_LIST.map((good) => {
-        const cargo = this.state.cargo[good.id] || 0, locker = this.state.anchorProgress.locker[good.id] || 0;
-        const free = cargo - (this.state.shipReservedCargo[good.id] || 0);
-        if (!cargo && !locker) return '';
-        return `<div class="anchor-inventory-row"><span><strong>${escape(good.name)}</strong><small>Ship ${cargo} · Locker ${locker}</small></span><button data-action="anchor-store" data-good="${good.id}" ${free < 1 ? 'disabled' : ''}>Store 1</button><button data-action="anchor-retrieve" data-good="${good.id}" ${locker < 1 ? 'disabled' : ''}>Retrieve 1</button></div>`;
-      }).join('') || '<p>No cargo in either location.</p>'}</div><h3>Local notes</h3><p>Keep your parts dry. Check the seals before launch. And come back with a story.</p>`;
+      const letter = getElenarLetter(this.state);
+      body = `${renderSceneBanner('workshop', 'Home Alley · Terminal', 'Home Terminal', 'Ship cargo locker and messages from Elenar')}
+        <div class="elenar-letter">
+          <div class="story-dialogue-layout">
+            ${renderPortraitFrame('Elenar', 'sm')}
+            <div class="story-dialogue-text">
+              <div class="story-speaker-line"><strong>From Elenar</strong><span>${escape(letter.stamp)}</span></div>
+              <div class="elenar-letter-subject">${escape(letter.subject)}</div>
+              <p>${fmtText(letter.body)}</p>
+            </div>
+          </div>
+        </div>
+        <h3>Cargo Locker</h3>
+        <div class="anchor-inventory">${GOODS_LIST.map((good) => {
+          const cargo = this.state.cargo[good.id] || 0, locker = this.state.anchorProgress.locker[good.id] || 0;
+          const free = cargo - (this.state.shipReservedCargo[good.id] || 0);
+          if (!cargo && !locker) return '';
+          return `<div class="anchor-inventory-row"><span><strong>${escape(good.name)}</strong><small>Ship ${cargo} · Locker ${locker}</small></span><button data-action="anchor-store" data-good="${good.id}" ${free < 1 ? 'disabled' : ''}>Store 1</button><button data-action="anchor-retrieve" data-good="${good.id}" ${locker < 1 ? 'disabled' : ''}>Retrieve 1</button></div>`;
+        }).join('') || '<p class="dim">Locker is empty. Keep spare gear dry between runs.</p>'}</div>`;
     } else if (this.anchorPanel === 'npc') {
       const npc = ANCHOR_NPCS[this.anchorNpc], life = this.state.anchorProgress.life!;
-      body = `<h2>${npc.name}</h2><p>Relationship · ${life.relationships[this.anchorNpc] ?? 0}</p><p>${npc.lines[this.anchorNpc === 'elenar' && life.quest === 'checked' ? 1 : 0]}</p>`;
-      if (this.anchorNpc === 'elenar' && life.quest === 'available') body += '<button class="primary" data-action="anchor-life" data-life="accept">Accept workshop check</button>';
-      if (this.anchorNpc === 'elenar' && life.quest === 'checked') body += '<button class="primary" data-action="anchor-life" data-life="report">Report · 75 CR + Survey Kit</button> <button data-action="anchor-life" data-life="report_cash">Report · 125 CR</button>';
-      if (life.quest === 'accepted') body += '<p>Inspect the assembly bench in Elenar’s workshop.</p>';
+      const lineIdx = this.anchorNpc === 'elenar'
+        ? (life.quest === 'checked' ? 1 : life.quest === 'complete' ? 2 : 0)
+        : 0;
+      const sceneKey = this.anchorNpc === 'elenar' ? 'workshop' : 'launchpad';
+      body = `${renderSceneBanner(sceneKey, npc.role, npc.name, `Trust · ${life.relationships[this.anchorNpc] ?? 0}/100`)}
+        <div class="story-dialogue-layout">
+          ${renderPortraitFrame(npc.name)}
+          <div class="story-dialogue-text">
+            <p>${fmtText(npc.lines[lineIdx] ?? npc.lines[0])}</p>
+          </div>
+        </div>
+        <div class="anchor-story-choices">
+          ${this.anchorNpc === 'elenar' && life.quest === 'available' ? '<button class="primary" data-action="anchor-life" data-life="accept">Accept workshop check</button>' : ''}
+          ${this.anchorNpc === 'elenar' && life.quest === 'checked' ? '<button class="primary" data-action="anchor-life" data-life="report">Take Survey Kit + 75 CR</button><button data-action="anchor-life" data-life="report_cash">Take 125 CR</button>' : ''}
+        </div>
+        ${life.quest === 'accepted' ? '<p class="next-step-strip">Next step · Inspect the assembly bench inside Elenar’s workshop.</p>' : ''}`;
     } else if (this.anchorPanel === 'customize') {
       const life = this.state.anchorProgress.life!;
-      body = `<h2>Home furnishings</h2><p>Level ${1 + Math.floor(life.xp / 100)} · ${life.xp} XP</p><div class="anchor-story-choices">${(['standard', 'amber', 'teal'] as const).map(decor => `<button data-action="anchor-life" data-life="${decor}" ${life.decor === decor ? 'disabled' : ''}>${decor} furnishings</button>`).join('')}</div>`;
-      body += `<h3>Floor furnishings</h3><div class="anchor-story-choices">${(['none', 'plant', 'lamp', 'rug'] as const).map(item => `<button data-action="anchor-life" data-life="${item}" ${(life.furniture ?? 'none') === item ? 'disabled' : ''}>${item}</button>`).join('')}</div>`;
-      if (life.quest === 'complete') body += `<p>Equipment · ${life.equipment === 'survey_kit' ? 'Survey Kit equipped' : 'Standard gear'}</p>${life.kitUnlocked ? '<button data-action="anchor-life" data-life="equip">Switch equipment</button>' : '<button data-action="anchor-life" data-life="buy_kit">Buy Survey Kit · 100 CR</button>'}<p>Survey Kit doubles surface samples.</p>`;
+      body = `${renderSceneBanner('workshop', 'Home Alley · Quarters', 'Home Furnishings', `Level ${1 + Math.floor(life.xp / 100)} · ${life.xp} XP`)}
+        <h3>Lighting &amp; Finish</h3><div class="anchor-story-choices">${(['standard', 'amber', 'teal'] as const).map(decor => `<button data-action="anchor-life" data-life="${decor}" ${life.decor === decor ? 'disabled' : ''}>${decor}</button>`).join('')}</div>
+        <h3>Floor Item</h3><div class="anchor-story-choices">${(['none', 'plant', 'lamp', 'rug'] as const).map(item => `<button data-action="anchor-life" data-life="${item}" ${(life.furniture ?? 'none') === item ? 'disabled' : ''}>${item}</button>`).join('')}</div>
+        ${life.quest === 'complete' ? `<div class="anchor-gear-row"><p>Gear · ${life.equipment === 'survey_kit' ? 'Survey Kit (2× surface samples)' : 'Standard gear'}</p>${life.kitUnlocked ? '<button data-action="anchor-life" data-life="equip">Switch gear</button>' : '<button data-action="anchor-life" data-life="buy_kit">Buy Survey Kit · 100 CR</button>'}</div>` : ''}`;
     } else {
       const story = anchorStory(this.state), scene = story.scene(), node = story.node();
-      if (this.state.anchorProgress.story.completed) body = '<h2>Before the Launch</h2><p>Chapter 01 complete. Your flagship is ready for spaceflight.</p>';
-      else if (scene.type === 'cinematic') body = `<div class="popup-kicker">Chapter 01 · ${escape(scene.locationId)}</div><h2>Before the Launch</h2><p>${escape(scene.cameraCue || '')}</p><button class="primary" data-action="anchor-story-next">Continue</button> <button data-action="anchor-story-next">Skip scene</button>`;
-      else if (node) body = `<div class="popup-kicker">Chapter 01 · ${escape(scene.locationId)}</div><h2>${escape(node.speaker)}</h2><p>${escape(node.text)}</p><div class="anchor-story-choices">${node.choices?.length ? node.choices.map((choice: { text: string }, index: number) => `<button data-action="anchor-story-choice" data-choice="${index}">${escape(choice.text)}</button>`).join('') : '<button class="primary" data-action="anchor-story-next">Continue</button>'}</div>`;
-      if (scene.id === 'lantern_quarter' && !this.state.anchorProgress.story.completed) body += '<button data-action="anchor-story-skip">Skip optional visit</button>';
+      const locLabel = (scene.locationId || 'Anchor').replace(/([a-z])([A-Z])/g, '$1 $2');
+      if (this.state.anchorProgress.story.completed) {
+        body = `${renderSceneBanner('launchpad', 'Chapter 01 · Complete', 'Before the Launch', 'Anchor stays behind in the rain, light burning in Bay 4.')}
+          <div class="story-dialogue-layout">
+            ${renderPortraitFrame('Pilot')}
+            <div class="story-dialogue-text"><p>Your ship is cleared for deep space. Come back to Anchor whenever you want to check the locker or read new notes from Elenar.</p></div>
+          </div>`;
+      } else if (scene.type === 'cinematic') {
+        body = `${renderSceneBanner(scene.locationId, `Chapter 01 · ${locLabel}`, 'Before the Launch')}
+          <div class="story-dialogue-layout">
+            ${renderPortraitFrame('Pilot')}
+            <div class="story-dialogue-text"><p>${fmtText(scene.cameraCue || '')}</p></div>
+          </div>
+          <div class="anchor-story-choices"><button class="primary" data-action="anchor-story-next">Continue</button><button data-action="anchor-story-next">Skip scene</button></div>`;
+      } else if (node) {
+        const showPortrait = node.speaker === 'Elenar' || node.speaker === 'Kael' || node.speaker === 'Pilot';
+        body = `${renderSceneBanner(scene.locationId, `Chapter 01 · ${locLabel}`, node.speaker)}
+          <div class="${showPortrait ? 'story-dialogue-layout' : 'story-narration-block'}">
+            ${showPortrait ? renderPortraitFrame(node.speaker) : ''}
+            <div class="story-dialogue-text"><p>${fmtText(node.text)}</p></div>
+          </div>
+          <div class="anchor-story-choices">${node.choices?.length ? node.choices.map((choice: { text: string }, index: number) => `<button class="${index === 0 ? 'primary' : ''}" data-action="anchor-story-choice" data-choice="${index}">${escape(choice.text)}</button>`).join('') : '<button class="primary" data-action="anchor-story-next">Continue</button>'}</div>`;
+      }
+      if (scene.id === 'lantern_quarter' && !this.state.anchorProgress.story.completed) body += '<button class="story-skip-link" data-action="anchor-story-skip">Skip optional visit</button>';
     }
     panel.innerHTML = `<div class="anchor-panel-card"><button class="anchor-panel-close" data-action="anchor-panel-close" aria-label="Close panel">Close</button>${body}</div>`;
     panel.hidden = false;
-    panel.querySelector<HTMLButtonElement>('button')?.focus();
+    panel.querySelector<HTMLButtonElement>('button.primary, button:not(.anchor-panel-close)')?.focus();
   }
 
   private leaveAnchorHome(): void {

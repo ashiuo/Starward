@@ -42,19 +42,21 @@ export function renderNavMenuHtml(state: GameState, activeSystemNodeId: number |
   `;
 
   return `
-    <div class="popup-head">
-      <div>
-        <div class="popup-kicker">Command</div>
-        <h2>Operations</h2>
+    <div class="nav-head-row">
+      <div class="popup-head">
+        <div>
+          <div class="popup-kicker">Ship &amp; Chart</div>
+          <h2>Menu</h2>
+        </div>
+        <button type="button" class="popup-close" data-action="close-overlay">Map</button>
       </div>
-      <button type="button" class="popup-close" data-action="close-overlay">Map</button>
     </div>
 
     <div class="nav-status-line num">
       <span>Data <b>${formatNum(state.data)}</b></span>
-      <span>DM <b style="color:var(--purple)">${formatNum(state.darkMatter)}</b></span>
+      <span>Dark Matter <b style="color:var(--purple)">${formatNum(state.darkMatter)}</b></span>
       <span>Probes <b>${freeProbes}/${maxActiveProbes(state)}</b></span>
-      <span>Range <b>${warpSpecs.maxRangeLy} LY Warp</b></span>
+      <span>Jump <b>${warpSpecs.maxRangeLy} LY</b></span>
     </div>
 
     <div class="nav-groups">
@@ -62,21 +64,21 @@ export function renderNavMenuHtml(state: GameState, activeSystemNodeId: number |
         <div class="nav-group-title">Navigate &amp; Explore</div>
         <div class="nav-tile-grid">
           ${menuItem(
-            'Sector Map &amp; Jump Horizon',
-            `S${state.sector.depth}/${state.unlockedSectorDepth} · ${jumpInfo.chartedCount}/2 Charted`,
+            'Sector Map &amp; Jump',
+            `Sector ${state.sector.depth}/${state.unlockedSectorDepth} · ${jumpInfo.chartedCount}/2 Charted`,
             'data-action="open-popup" data-popup="jump"',
             jumpInfo.chartedCount >= 2 ? 'accent' : 'default',
           )}
           ${menuItem(
             `Current System: ${escapeHtml(curNode.name)}`,
-            `${revealedCount}/${state.sector.nodes.length} Revealed · Probes &amp; Ops`,
+            `${revealedCount}/${state.sector.nodes.length} Revealed · Scans &amp; Sites`,
             `data-action="inspect-node" data-node="${curNode.id}"`,
           )}
 ${state.activeCardRun ? `          ${menuItem(
-            'Active Field Deck (Cards)',
-            state.activeCardRun ? `Active: ${escapeHtml(state.activeCardRun.sourceLabel)}` : 'Belts, Encounters &amp; Patrols',
+            'Active Expedition',
+            `In progress: ${escapeHtml(state.activeCardRun.sourceLabel)}`,
             'data-action="open-popup" data-popup="cards"',
-            state.activeCardRun ? 'warn' : 'default',
+            'warn',
           )}` : ''}
         </div>
       </section>
@@ -85,8 +87,8 @@ ${state.activeCardRun ? `          ${menuItem(
         <div class="nav-group-title">Cargo &amp; Logistics</div>
         <div class="nav-tile-grid">
           ${menuItem(
-            'Cargo Hold &amp; Transfers',
-            `${cargoUsed}/${cargoMax}t Hold · ${state.shipTravel ? 'Paused in Transit' : '0s Dock Transfer'}`,
+            'Cargo Hold &amp; Storage',
+            `${cargoUsed}/${cargoMax}t · ${state.shipTravel ? 'Locked in Transit' : 'Ready to transfer'}`,
             'data-action="open-popup" data-popup="cargo"',
           )}
         </div>
@@ -97,18 +99,18 @@ ${state.activeCardRun ? `          ${menuItem(
         <summary class="nav-group-title">Crew, Operations &amp; Standing</summary>
         <div class="nav-tile-grid">
           ${menuItem(
-            'Crew &amp; Assignments',
-            `1+${officers}/${offCap} Off · ${enlisted}/${crewCap} Enlisted`,
+            'Crew Roster',
+            `${officers}/${offCap} Officers · ${enlisted}/${crewCap} Crew`,
             'data-action="open-popup" data-popup="crew"',
           )}
           ${menuItem(
-            'Factions &amp; Reputation',
+            'Factions &amp; Standing',
             `League ${state.reputation.league} · Guild ${state.reputation.guild} · Syn ${state.reputation.syndicate}`,
             'data-action="open-popup" data-popup="factions"',
           )}
 ${state.fleet.length > 0 ? `          ${menuItem(
             'Fleet Hangar',
-            state.fleet.length > 0 ? `${state.fleet.length}/${fleetCap} Inspectable` : 'Gated until Stage 5 economy',
+            `${state.fleet.length}/${fleetCap} Ships`,
             'data-action="open-popup" data-popup="fleet"',
           )}` : ''}
         </div>
@@ -120,18 +122,18 @@ ${state.fleet.length > 0 ? `          ${menuItem(
         <summary class="nav-group-title">Records &amp; Settings</summary>
         <div class="nav-tile-grid">
           ${menuItem(
-            'Discoveries Codex',
-            `${state.discoveries.length} Logged Findings`,
+            'Discoveries',
+            `${state.discoveries.length} Logged`,
             'data-action="open-popup" data-popup="codex" data-codex-tab="discoveries"',
           )}
           ${menuItem(
-            'Flight Log',
+            'Captain’s Log',
             `${state.feed.length} Recent Entries`,
             'data-action="open-popup" data-popup="codex" data-codex-tab="feed"',
           )}
           ${menuItem(
-            'Settings, Saves &amp; Reset',
-            `Slot ${state.slotId.replace('slot-', '')} Active · Audio &amp; Reset`,
+            'Save, Audio &amp; Settings',
+            `Slot ${state.slotId.replace('slot-', '')} Active`,
             'data-action="open-popup" data-popup="codex" data-codex-tab="settings"',
           )}
         </div>

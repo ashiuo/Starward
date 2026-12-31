@@ -11,11 +11,14 @@
   --accent-2: #62baf4;
   --accent-ink: #041821;
   --warn: #e5b064;
+  --brass: #c8a05e;
+  --brass-dim: rgba(200, 160, 94, 0.34);
+  --slate-deep: #070c14;
   --purple: #b78cff;
   --danger: #ff7a7a;
-  --control-bg: rgba(14, 29, 52, 0.92);
-  --control-border: rgba(132, 178, 220, 0.3);
-  --control-hover: rgba(24, 48, 80, 0.96);
+  --control-bg: rgba(14, 24, 38, 0.92);
+  --control-border: rgba(182, 164, 134, 0.28);
+  --control-hover: rgba(24, 39, 58, 0.96);
 
   --radius-xs: 4px;
   --radius-sm: 8px;
@@ -182,7 +185,10 @@ h3 {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: radial-gradient(ellipse at 50% 48%, rgba(14, 38, 72, 0.52) 0%, rgba(5, 14, 32, 0.72) 58%, rgba(2, 6, 16, 0.84) 100%);
+  background:
+    radial-gradient(ellipse at 50% 48%, rgba(7, 14, 24, 0.36) 0%, rgba(5, 10, 18, 0.68) 60%, rgba(3, 6, 12, 0.88) 100%),
+    url('/art/bg-space-horizon.jpg') center / cover no-repeat,
+    #050a12;
   touch-action: none;
   user-select: none;
 }
@@ -224,18 +230,63 @@ h3 {
 .anchor-world-footer { min-height:36px; display:flex; align-items:center; justify-content:space-between; gap:10px; color:#a4bcd2; font-size:.78rem; padding:4px 8px; border-radius:8px; border:1px solid rgba(120,174,218,0.16); background:rgba(7,16,30,0.7); }
 .anchor-world-footer button { min-height:32px; padding:4px 11px; }
 .anchor-world-footer [hidden], .anchor-panel[hidden] { display:none !important; }
-.anchor-panel { position:absolute; inset:0; z-index:20; display:grid; place-items:center; padding:16px; background:rgba(3,9,19,0.78); backdrop-filter:blur(4px); }
-.anchor-panel-card { position:relative; width:min(580px,100%); max-height:85%; overflow:auto; padding:20px 22px; border:1px solid rgba(100,244,223,0.28); border-radius:12px; background:linear-gradient(160deg,rgba(12,26,46,0.96),rgba(7,15,28,0.98)); box-shadow:0 20px 64px rgba(0,0,0,0.72), inset 0 1px 0 rgba(210,244,255,0.08); }
-.anchor-panel-card h2 { margin:4px 70px 12px 0; }
-.anchor-panel-card p { line-height:1.5; color:#c4d6e8; }
-.anchor-panel-close { position:absolute; right:14px; top:14px; }
+.anchor-panel { position:absolute; inset:0; z-index:20; display:grid; place-items:center; padding:14px; background:rgba(4,8,14,0.82); backdrop-filter:blur(5px); }
+.anchor-panel-card { position:relative; width:min(640px,100%); max-height:88%; overflow:auto; padding:0 0 18px; border:1px solid var(--brass-dim); border-radius:10px; background:linear-gradient(170deg,rgba(14,22,32,0.97),rgba(7,12,20,0.99)); box-shadow:0 24px 72px rgba(0,0,0,0.78), inset 0 1px 0 rgba(226,196,142,0.14); }
+.anchor-panel-card > h3, .anchor-panel-card > p, .anchor-panel-card > .anchor-inventory, .anchor-panel-card > .anchor-story-choices, .anchor-panel-card > .story-dialogue-layout, .anchor-panel-card > .story-narration-block, .anchor-panel-card > .elenar-letter, .anchor-panel-card > .anchor-gear-row, .anchor-panel-card > .next-step-strip, .anchor-panel-card > .story-skip-link { margin-left:18px; margin-right:18px; }
+.anchor-panel-card h2 { margin:0; }
+.anchor-panel-card h3 { margin-top:14px; margin-bottom:6px; font-size:0.86rem; letter-spacing:0.06em; text-transform:uppercase; color:var(--brass); }
+.anchor-panel-card p { line-height:1.58; color:#d2dde8; margin:0 0 10px; }
+.anchor-panel-card em { color:#e9cfa0; font-style:italic; }
+.anchor-panel-close { position:absolute; right:10px; top:10px; z-index:3; min-height:32px; padding:4px 11px; background:rgba(7,12,20,0.82); border-color:var(--brass-dim); color:#e8d9bd; }
 .anchor-inventory { display:grid; gap:5px; }
-.anchor-inventory-row { display:flex; align-items:center; gap:6px; padding:6px; border-bottom:1px solid #284057; }
+.anchor-inventory-row { display:flex; align-items:center; gap:6px; padding:6px; border-bottom:1px solid rgba(200,160,94,0.16); }
 .anchor-inventory-row span { flex:1; }
 .anchor-inventory-row small { display:block; color:#a9bfd7; }
-.anchor-story-choices { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
-.planet-surface-view { position:absolute; inset:0; display:flex; flex-direction:column; gap:8px; padding:clamp(14px,2.4vh,26px) clamp(12px,2.6vw,32px); background:radial-gradient(ellipse at 25% 18%,rgba(100,244,223,0.09) 0%,transparent 48%),radial-gradient(ellipse at 50% 44%,#15313e,#07111e 76%); color:#edf4ff; }
+.anchor-story-choices { display:flex; flex-direction:column; gap:7px; margin:14px 0 4px; }
+.anchor-story-choices button { text-align:left; justify-content:flex-start; }
+.story-skip-link { margin-top:8px; font-size:0.76rem; color:#9eb2c6; background:transparent; border-color:transparent; padding:4px 8px; }
+.anchor-gear-row { margin-top:12px; padding-top:10px; border-top:1px solid rgba(200,160,94,0.18); display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.anchor-gear-row p { margin:0; font-size:0.84rem; color:#d8e2ec; }
+
+/* Painted Star Traders scene banners, portraits & story layout */
+.scene-banner { position:relative; min-height:108px; border-radius:9px 9px 0 0; overflow:hidden; background-color:#0b131d; background-size:cover; background-position:center; border-bottom:1px solid var(--brass-dim); margin-bottom:12px; }
+.popup-main > .scene-banner { border-radius:8px; margin-bottom:10px; min-height:92px; }
+.scene-banner-scrim { min-height:inherit; display:flex; flex-direction:column; justify-content:flex-end; padding:14px 72px 12px 16px; background:linear-gradient(180deg,rgba(6,10,16,0.22) 0%,rgba(6,10,16,0.72) 60%,rgba(6,10,16,0.92) 100%); }
+.scene-banner-kicker { font:600 0.68rem "JetBrains Mono",monospace; letter-spacing:0.12em; text-transform:uppercase; color:var(--brass); }
+.scene-banner-title { font-size:clamp(1.12rem,2.4vw,1.45rem); color:#f2e7d3; margin:2px 0 0; text-shadow:0 2px 12px rgba(0,0,0,0.85); }
+.scene-banner-sub { margin:3px 0 0; font-size:0.8rem; color:#c8d4e0; font-style:italic; }
+
+.story-dialogue-layout { display:grid; grid-template-columns:86px 1fr; gap:14px; align-items:start; margin-top:4px; }
+.story-dialogue-text { font-size:0.95rem; line-height:1.58; color:#dce6f0; }
+.story-dialogue-text p:last-child { margin-bottom:0; }
+.story-narration-block { padding:10px 12px; border-radius:7px; background:rgba(20,30,44,0.52); border:1px solid rgba(200,160,94,0.18); margin-top:4px; }
+.story-speaker-line { display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin-bottom:2px; font-size:0.78rem; color:var(--brass); }
+.story-speaker-line span { font-size:0.7rem; color:#96a8ba; }
+
+.portrait-frame { width:86px; aspect-ratio:1/1; border-radius:7px; overflow:hidden; border:1px solid var(--brass-dim); background:#0c141e; box-shadow:0 8px 24px rgba(0,0,0,0.55); flex-shrink:0; }
+.portrait-frame.portrait-sm { width:56px; border-radius:6px; }
+.portrait-frame img, .portrait-frame svg { display:block; width:100%; height:100%; object-fit:cover; }
+
+.elenar-letter { padding:12px; border-radius:8px; background:rgba(24,22,18,0.62); border:1px solid rgba(200,160,94,0.28); margin-bottom:10px; }
+.elenar-letter .story-dialogue-layout { grid-template-columns:56px 1fr; gap:12px; margin:0; }
+.elenar-letter-subject { font:600 0.94rem "Chakra Petch",sans-serif; color:#f3dfb8; margin-bottom:4px; }
+
+.settlement-card { display:grid; grid-template-columns:56px 1fr; gap:12px; align-items:center; padding:9px 11px; margin:0 0 10px; border-radius:8px; background:rgba(16,24,34,0.72); border:1px solid rgba(200,160,94,0.22); }
+.settlement-card p { margin:2px 0 0; font-size:0.8rem; line-height:1.45; color:#c8d4e0; }
+.settlement-contact-head { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; }
+.settlement-contact-head b { color:#f0dfc0; font-size:0.86rem; }
+.settlement-contact-head span { font-size:0.72rem; color:var(--brass); text-transform:uppercase; letter-spacing:0.06em; }
+.settlement-drawer-note { padding:8px 10px; margin-bottom:8px; border-radius:7px; background:rgba(18,26,38,0.68); border:1px solid rgba(200,160,94,0.2); }
+.settlement-motto { margin:0; font-size:0.8rem; font-style:italic; color:#e6d1a8; }
+
+.next-step-strip { padding:4px 10px; border-radius:6px; border:1px solid rgba(200,160,94,0.26); background:rgba(20,26,34,0.76); color:#ebd2a0; font-size:0.79rem; }
+.market-reason-banner { padding:7px 11px; margin-bottom:10px; border-radius:7px; border:1px solid rgba(200,160,94,0.24); background:rgba(22,26,32,0.72); color:#e4d3b3; font-size:0.8rem; line-height:1.42; }
+.profit-hint { padding:7px 10px; border-radius:6px; border:1px solid rgba(100,244,223,0.26); background:rgba(14,42,46,0.52); color:#c9fff5; font-size:0.78rem; }
+.profit-hint.muted { border-color:rgba(152,178,208,0.2); background:rgba(14,22,34,0.55); color:#9fb3c8; }
+
+.planet-surface-view { position:absolute; inset:0; display:flex; flex-direction:column; gap:8px; padding:clamp(14px,2.4vh,26px) clamp(12px,2.6vw,32px); background:radial-gradient(ellipse at 25% 18%,rgba(200,160,94,0.08) 0%,transparent 48%),radial-gradient(ellipse at 50% 44%,#152936,#070f18 76%); color:#edf4ff; }
 .planet-surface-view header, .surface-operations-head { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+.surface-hint { color:#dbc499; font-size:0.76rem; font-weight:400; margin-left:6px; }
 .planet-surface-view h1 { margin:2px 0; font-size:clamp(1.22rem,2.6vw,1.9rem); letter-spacing:0.015em; }
 .planet-surface-view p { margin:2px 0; color:#a5bdd4; font-size:.82rem; }
 .planet-surface-view::after { content:""; position:absolute; inset:0; z-index:5; pointer-events:none; background:linear-gradient(180deg,rgba(190,246,255,0.92) 0%,#284e70 42%,#07111e 100%); opacity:0; animation:surface-descent .75s ease-out both; }
@@ -257,11 +308,17 @@ h3 {
   border:1px solid #bdebef90; background:#7dcbd06b; transform:translate(var(--stick-x,0%),var(--stick-y,0%)); pointer-events:none; }
 .surface-trackpad.active { border-color:#bcf7f5aa; background-color:#4b8d9630; }
 @media (any-pointer:coarse) { .surface-trackpad { display:block; } }
-.surface-operations { max-height:26vh; overflow:auto; padding:8px 12px; border:1px solid rgba(114,174,218,0.22); border-radius:9px; background:linear-gradient(180deg,rgba(11,26,44,0.92),rgba(7,16,30,0.95)); box-shadow:inset 0 1px 0 rgba(210,242,255,0.06); }
-.surface-site { display:flex; align-items:center; flex-wrap:wrap; gap:8px; border-top:1px solid rgba(114,174,218,0.16); padding:5px 0; }
-.surface-site span { flex:1; font-variant-numeric:tabular-nums; }
-.surface-site small { color:#a4bcd2; }
-@media(max-width:620px) { .anchor-world-view { padding:60px 8px 8px; gap:6px; } .anchor-world-header { align-items:flex-start; } .anchor-world-header p { max-width:58vw; } .anchor-district-choices { gap:3px; } .anchor-district-choices button { padding:3px 6px; font-size:.67rem; } }
+.surface-operations { max-height:28vh; overflow:auto; padding:8px 12px; border:1px solid rgba(200,160,94,0.22); border-radius:9px; background:linear-gradient(180deg,rgba(12,20,32,0.94),rgba(7,12,22,0.97)); box-shadow:inset 0 1px 0 rgba(226,196,142,0.08); }
+.surface-site { display:flex; flex-direction:column; gap:5px; border-top:1px solid rgba(114,174,218,0.16); padding:7px 0; }
+.surface-site-main { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.surface-site-main > span { font-variant-numeric:tabular-nums; font-weight:600; color:#e6eef6; }
+.surface-site-actions { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.surface-site-note { color:#9cb1c6; font-size:0.74rem; margin:0; }
+.rig-buffer-wrap { display:flex; align-items:center; gap:8px; min-width:190px; }
+.rig-buffer-bar { width:72px; height:6px; border-radius:999px; background:rgba(12,20,32,0.9); border:1px solid rgba(200,160,94,0.3); overflow:hidden; flex-shrink:0; }
+.rig-buffer-bar > i { display:block; height:100%; background:linear-gradient(90deg,#c8a05e,#64f4df); transition:width 220ms var(--ease-out); }
+.surface-site small { color:#a4bcd2; font-variant-numeric:tabular-nums; }
+@media(max-width:620px) { .anchor-world-view { padding:60px 8px 8px; gap:6px; } .anchor-world-header { align-items:flex-start; } .anchor-world-header p { max-width:58vw; } .anchor-district-choices { gap:3px; } .anchor-district-choices button { padding:3px 6px; font-size:.67rem; } .story-dialogue-layout { grid-template-columns:62px 1fr; gap:10px; } .portrait-frame { width:62px; } }
 
 /* ==========================================================================
    LEVEL 2 MINIMAL PERSISTENT TOP HUD RAIL
