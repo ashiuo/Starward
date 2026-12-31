@@ -10,7 +10,7 @@ import { StarwardShell } from './ui/shell';
 import type { OfflineReturnSummary } from './scripts/types';
 
 function needsOfflineDebrief(summary: OfflineReturnSummary): boolean {
-  return summary.elapsedRealSec >= 300 || summary.completedActivities.length > 0 || summary.cancelledScheduled.length > 0;
+  return summary.completedActivities.length > 0 || summary.cancelledScheduled.length > 0 || summary.elapsedRealSec >= 1800;
 }
 
 function renderBootStorageError(root: HTMLElement, err: unknown, onRetry: () => void): void {

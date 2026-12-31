@@ -956,6 +956,7 @@ export class StarwardShell {
       if (!this.anchorScene) {
         this.mapEl.innerHTML = this.renderAnchorHome();
         const canvas = this.mapEl.querySelector<HTMLCanvasElement>('#anchor-scene-canvas');
+        const pad = this.mapEl.querySelector<HTMLElement>('.anchor-trackpad');
         if (canvas) this.anchorScene = new AnchorDistrictScene(canvas, (id) => {
           this.anchorDistrictId = id;
           this.mapEl.querySelectorAll<HTMLElement>('[data-anchor-district]').forEach((button) => {
@@ -966,10 +967,10 @@ export class StarwardShell {
           const homeButton = this.mapEl.querySelector<HTMLButtonElement>('[data-action="anchor-enter-interior"]');
           if (homeButton) {
             homeButton.disabled = id !== 'center';
-            homeButton.textContent = id === 'center' ? (this.anchorScene?.inHome && !this.anchorScene.inWorkshop ? 'Leave Home Alley' : 'Enter Home Alley') : 'Home Alley · Lower Port';
+            homeButton.textContent = id === 'center' ? (this.anchorScene?.inHome && !this.anchorScene.inWorkshop ? 'Leave Home' : 'Home') : 'Home';
           }
           const workshop = this.mapEl.querySelector<HTMLButtonElement>('[data-action="anchor-workshop"]');
-          if (workshop) { workshop.hidden = id !== 'center'; workshop.textContent = this.anchorScene?.inWorkshop ? 'Leave workshop' : 'Enter Elenar’s workshop'; }
+          if (workshop) { workshop.hidden = id !== 'center'; workshop.textContent = this.anchorScene?.inWorkshop ? 'Leave Workshop' : 'Workshop'; }
           const terminal = this.mapEl.querySelector<HTMLButtonElement>('[data-action="anchor-terminal"]');
           if (terminal) terminal.hidden = !this.anchorScene?.inHome;
           const customize = this.mapEl.querySelector<HTMLButtonElement>('[data-action="anchor-customize"]');
@@ -1000,7 +1001,14 @@ export class StarwardShell {
           else this.showToast(message);
         }, (visit) => { this.state.anchorProgress.visit = visit; }, this.state.anchorProgress.visit,
         () => ({ time: this.state.calendar.simTimeMs, decor: this.state.anchorProgress.life?.decor ?? 'standard',
-          furniture: this.state.anchorProgress.life?.furniture ?? 'none' }));
+          furniture: this.state.anchorProgress.life?.furniture ?? 'none' }),
+        pad,
+        (prompt) => {
+          const btn = this.mapEl.querySelector<HTMLButtonElement>('[data-action="anchor-interact"]');
+          if (!btn) return;
+          btn.hidden = !prompt;
+          if (prompt) btn.textContent = prompt;
+        });
       }
     } else {
       this.anchorScene?.destroy();
@@ -1016,13 +1024,28 @@ export class StarwardShell {
   }
 
   private renderAnchorHome(): string {
+    const activeName = anchorDistrictChoices().find(([id]) => id === this.anchorDistrictId)?.[1] ?? 'Lower Port';
     return `<section class="anchor-world-view" aria-label="Anchor district">
-      <header class="anchor-world-header"><div><div class="popup-kicker">ANCHOR · LOWER PORT</div><h1 id="anchor-district-name">Lower Port</h1><p>Walk the rain-slick port. Tap a district or move with WASD / arrow keys.</p></div>
-        <button type="button" class="primary" data-action="leave-anchor-home">Return to space</button></header>
-      <nav class="anchor-district-choices" aria-label="Anchor districts">${anchorDistrictChoices().map(([id, name]) => `<button type="button" data-action="anchor-select-district" data-anchor-district="${id}" aria-current="${id === this.anchorDistrictId}">${name}</button>`).join('')}</nav>
-      <div id="anchor-life-hint" class="anchor-life-hint next-step-strip">${this.anchorLifeHint()}</div>
-      <div class="anchor-world-canvas-wrap"><canvas id="anchor-scene-canvas" aria-label="Walkable Anchor district. Use arrow keys or WASD to move, tap to walk."></canvas></div>
-      <footer class="anchor-world-footer"><span>WASD / arrows · tap to walk · E to enter</span><div><button type="button" class="primary" data-action="anchor-enter-interior">Enter Home Alley</button> <button type="button" data-action="anchor-workshop">Elenar’s workshop</button> <button type="button" data-action="anchor-leave-building" hidden>Leave building</button> <button type="button" data-action="anchor-terminal" hidden>Home terminal</button> <button type="button" data-action="anchor-customize" hidden>Customize home</button> <button type="button" data-action="anchor-story">Chapter 01</button></div></footer>
+      <div class="anchor-world-canvas-wrap"><canvas id="anchor-scene-canvas" aria-label="Walkable Anchor district. Use arrow keys, WASD, touch pad, or tap to walk."></canvas></div>
+      <div class="anchor-float-top">
+        <details class="anchor-district-picker">
+          <summary><span class="anchor-picker-kicker">ANCHOR</span><span id="anchor-district-name">${escapeHtml(activeName)}</span></summary>
+          <nav class="anchor-district-choices" aria-label="Anchor districts">${anchorDistrictChoices().map(([id, name]) => `<button type="button" data-action="anchor-select-district" data-anchor-district="${id}" aria-current="${id === this.anchorDistrictId}">${name}</button>`).join('')}</nav>
+        </details>
+        <div id="anchor-life-hint" class="anchor-life-hint">${this.anchorLifeHint()}</div>
+        <div class="anchor-float-actions">
+          <button type="button" data-action="anchor-enter-interior">Home</button>
+          <button type="button" data-action="anchor-workshop">Workshop</button>
+          <button type="button" data-action="anchor-leave-building" hidden>Exit</button>
+          <button type="button" data-action="anchor-terminal" hidden>Terminal</button>
+          <button type="button" data-action="anchor-customize" hidden>Decor</button>
+          <button type="button" data-action="anchor-story">Ch. 01</button>
+          <button type="button" data-action="anchor-toggle-zoom" aria-label="Toggle street zoom or overview">Overview</button>
+          <button type="button" class="primary" data-action="leave-anchor-home">Space</button>
+        </div>
+      </div>
+      <div class="anchor-trackpad" aria-label="Touch movement pad" role="group"><span class="surface-trackpad-knob"></span></div>
+      <button type="button" class="primary anchor-interact-btn" data-action="anchor-interact" hidden></button>
       <div id="anchor-panel" class="anchor-panel" role="dialog" aria-modal="true" aria-label="Anchor interaction" hidden></div>
     </section>`;
   }
@@ -1032,11 +1055,11 @@ export class StarwardShell {
     const launched = this.state.anchorProgress.story.completed || Boolean(this.state.anchorProgress.story.flags.launched);
     const elenar = anchorNpcPositions(this.state.calendar.simTimeMs).find(npc => npc.id === 'elenar');
     const district = anchorDistrictChoices().find(([id]) => id === elenar?.district)?.[1] ?? 'Lower Port';
-    if (!launched) return `Next step · Open Chapter 01 or visit Elenar in ${district}.`;
-    if (quest === 'accepted') return 'Next step · Inspect the assembly bench inside Elenar’s workshop.';
-    if (quest === 'checked') return `Next step · Report back to Elenar in ${district}.`;
-    if (quest === 'complete') return `Elenar is in ${district} · Check your home terminal for new notes.`;
-    return `Elenar is in ${district} · Tap someone or press E nearby to talk.`;
+    if (!launched) return `Ch. 01 · Elenar in ${district}`;
+    if (quest === 'accepted') return 'Inspect the bench inside Elenar’s workshop';
+    if (quest === 'checked') return `Report back to Elenar in ${district}`;
+    if (quest === 'complete') return `Elenar in ${district} · Check home terminal`;
+    return `Elenar in ${district}`;
   }
 
   private closeAnchorPanel(): void {
@@ -1049,6 +1072,10 @@ export class StarwardShell {
   private updateAnchorInteriorHeading(): void {
     const heading = this.mapEl.querySelector<HTMLElement>('#anchor-district-name');
     if (heading) heading.textContent = this.anchorScene?.buildingLabel ?? (this.anchorScene?.inWorkshop ? 'Elenar’s Workshop' : this.anchorScene?.inHome ? 'Home Alley' : anchorDistrictChoices().find(([id]) => id === this.anchorDistrictId)?.[1] ?? 'Anchor');
+    const root = this.mapEl.querySelector<HTMLElement>('.anchor-world-view');
+    if (root) root.classList.toggle('anchor-in-room', Boolean(this.anchorScene?.inHome || this.anchorScene?.inWorkshop || this.anchorScene?.buildingLabel));
+    const zoomBtn = this.mapEl.querySelector<HTMLButtonElement>('[data-action="anchor-toggle-zoom"]');
+    if (zoomBtn) zoomBtn.hidden = Boolean(this.anchorScene?.inHome || this.anchorScene?.inWorkshop || this.anchorScene?.buildingLabel);
   }
 
   private syncAnchorBuildingControls(): void {
@@ -1678,31 +1705,46 @@ export class StarwardShell {
 
       case 'anchor-select-district': {
         const districtId = trigger.dataset.anchorDistrict;
+        const picker = this.mapEl.querySelector<HTMLDetailsElement>('.anchor-district-picker');
+        if (picker) picker.open = false;
         if (districtId && anchorDistrictChoices().some(([id]) => id === districtId)) {
           void this.anchorScene?.setDistrict(districtId as ReturnType<typeof anchorDistrictChoices>[number][0]);
         }
         return;
       }
 
+      case 'anchor-toggle-zoom': {
+        if (!this.anchorScene) return;
+        const mode = this.anchorScene.toggleZoom();
+        trigger.textContent = mode === 'overview' ? 'Street' : 'Overview';
+        this.mapEl.querySelector<HTMLElement>('.anchor-world-view')?.classList.toggle('anchor-overview-mode', mode === 'overview');
+        return;
+      }
+
+      case 'anchor-interact': {
+        this.anchorScene?.interactNearby();
+        return;
+      }
+
       case 'anchor-enter-interior': {
         if (!this.anchorScene || this.anchorScene.activeDistrict !== 'center') return;
         if (this.anchorScene.inHome && !this.anchorScene.inWorkshop) this.anchorScene.leaveHome(); else this.anchorScene.enterHome();
-        trigger.textContent = this.anchorScene.inHome ? 'Leave Home Alley' : 'Enter Home Alley';
+        trigger.textContent = this.anchorScene.inHome ? 'Leave Home' : 'Home';
         const terminal = this.mapEl.querySelector<HTMLButtonElement>('[data-action="anchor-terminal"]');
         if (terminal) terminal.hidden = !this.anchorScene.inHome;
         const customize = this.mapEl.querySelector<HTMLButtonElement>('[data-action="anchor-customize"]');
         if (customize) customize.hidden = !this.anchorScene.inHome || this.anchorScene.inWorkshop;
         const workshop = this.mapEl.querySelector<HTMLButtonElement>('[data-action="anchor-workshop"]');
-        if (workshop) workshop.textContent = 'Enter Elenar’s workshop';
+        if (workshop) workshop.textContent = 'Workshop';
         this.updateAnchorInteriorHeading();
         return;
       }
       case 'anchor-workshop': {
         if (!this.anchorScene || this.anchorScene.activeDistrict !== 'center') return;
         if (this.anchorScene.inWorkshop) this.anchorScene.leaveHome(); else this.anchorScene.enterHome(true);
-        trigger.textContent = this.anchorScene.inWorkshop ? 'Leave workshop' : 'Enter Elenar’s workshop';
+        trigger.textContent = this.anchorScene.inWorkshop ? 'Leave Workshop' : 'Workshop';
         const home = this.mapEl.querySelector<HTMLButtonElement>('[data-action="anchor-enter-interior"]');
-        if (home) home.textContent = 'Enter Home Alley';
+        if (home) home.textContent = 'Home';
         const terminal = this.mapEl.querySelector<HTMLButtonElement>('[data-action="anchor-terminal"]');
         if (terminal) terminal.hidden = true;
         const customize = this.mapEl.querySelector<HTMLButtonElement>('[data-action="anchor-customize"]');

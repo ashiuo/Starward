@@ -108,13 +108,14 @@ test('reusable SVG builders emit well-formed markup without NaN or undefined', (
   assert.doesNotMatch(bhSvg, /NaN|undefined/);
 });
 
-test('renderStarMap includes orbital guides, upgraded ship/station markers, and clean output', () => {
+test('renderStarMap includes compass rose, no concentric orbit rings, upgraded ship/station markers, and clean output', () => {
   const state = createFreshState('slot-1', 2000);
   const node = state.sector.nodes[0];
   const sysSvg = renderStarMap(state, node.id);
   assert.match(sysSvg, /flagship-sprite/);
   assert.match(sysSvg, /faction-traffic/);
-  assert.match(sysSvg, /<ellipse[^>]*stroke-dasharray/);
+  assert.match(sysSvg, /chart-compass-rose/);
+  assert.doesNotMatch(sysSvg, /<ellipse[^>]*cx="450"[^>]*cy="260"[^>]*stroke-dasharray/);
   assert.doesNotMatch(sysSvg, /NaN|undefined/);
 
   const sectorSvg = renderStarMap(state, null);

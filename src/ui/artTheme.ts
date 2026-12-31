@@ -386,131 +386,136 @@ export function rgba(hex: string, alpha: number): string {
  */
 export function renderShipSilhouetteSvg(
   kind: 'crew' | 'probe' | 'fleet' | 'league' | 'guild',
-  accentColor = '#64f4df',
+  accentColor = '#d8aa5c',
   thrusterActive = true,
 ): string {
   if (kind === 'probe') {
     const plume = thrusterActive
-      ? `<path d="M-4,0 L-12,-2.2 L-10,0 L-12,2.2 Z" fill="#ffb469" opacity="0.72"/>
-         <ellipse cx="-6" cy="0" rx="3.4" ry="1.3" fill="#fff0c2" opacity="0.9"/>`
+      ? `<path d="M-4.5,0 L-12.5,-2.4 L-10,0 L-12.5,2.4 Z" fill="#e59a4a" opacity="0.72"/>
+         <ellipse cx="-6.2" cy="0" rx="3.2" ry="1.3" fill="#ffeec2" opacity="0.9"/>`
       : '';
     return `
       ${plume}
-      <line x1="-1" y1="-7.5" x2="-1" y2="7.5" stroke="#6d92a8" stroke-width="1"/>
-      <rect x="-2.4" y="-7.5" width="2.8" height="3.2" rx="0.6" fill="#2e6b82" stroke="#9adfff" stroke-width="0.45"/>
-      <rect x="-2.4" y="4.3" width="2.8" height="3.2" rx="0.6" fill="#2e6b82" stroke="#9adfff" stroke-width="0.45"/>
-      <polygon points="8.5,0 3,-3.6 -4.5,-2.6 -3.2,0 -4.5,2.6 3,3.6" fill="#e6b773" stroke="#fff3d6" stroke-width="0.8"/>
-      <circle cx="4.5" cy="0" r="1.4" fill="#64f4df"/>
-      <line x1="8.5" y1="0" x2="11.5" y2="0" stroke="#fff3d6" stroke-width="0.75"/>
+      <line x1="-1.5" y1="-7.5" x2="-1.5" y2="7.5" stroke="#b98a4a" stroke-width="1"/>
+      <rect x="-3" y="-7.8" width="3" height="3.2" rx="0.6" fill="#5e432c" stroke="#e4bc73" stroke-width="0.5"/>
+      <rect x="-3" y="4.6" width="3" height="3.2" rx="0.6" fill="#5e432c" stroke="#e4bc73" stroke-width="0.5"/>
+      <polygon points="8.5,0 3,-3.8 -4.5,-2.8 -3.2,0 -4.5,2.8 3,3.8" fill="#8b5a34" stroke="#f0d39a" stroke-width="0.8"/>
+      <circle cx="4.2" cy="0" r="1.4" fill="#ffcf78"/>
+      <line x1="8.5" y1="0" x2="11.5" y2="0" stroke="#f0d39a" stroke-width="0.75"/>
     `;
   }
 
   if (kind === 'fleet') {
     const plume = thrusterActive
-      ? `<path d="M-5.5,0 L-14.5,-2.6 L-11.5,0 L-14.5,2.6 Z" fill="${accentColor}" opacity="0.62"/>
-         <ellipse cx="-7.5" cy="0" rx="3.8" ry="1.3" fill="#ffffff" opacity="0.85"/>`
+      ? `<path d="M-5.5,0 L-15,-2.8 L-11.8,0 L-15,2.8 Z" fill="#e69e4f" opacity="0.64"/>
+         <ellipse cx="-7.5" cy="0" rx="3.6" ry="1.3" fill="#fff3cc" opacity="0.88"/>`
       : '';
     return `
       ${plume}
-      <polygon points="10.5,0 4.5,-3 -1.5,-5.8 -6.5,-5 -4.2,-1.6 -5.5,0 -4.2,1.6 -6.5,5 -1.5,5.8 4.5,3" fill="${shadeColor(accentColor, -0.32)}" stroke="${accentColor}" stroke-width="0.9"/>
-      <polygon points="9.2,0 2.8,-2.1 -2.8,-1.8 -3.6,0 -2.8,1.8 2.8,2.1" fill="${accentColor}" stroke="#f2f9ff" stroke-width="0.5"/>
-      <rect x="2.2" y="-1" width="3.2" height="2" rx="0.8" fill="#091a2a"/>
+      <polygon points="10.8,0 4.8,-3.2 -1.6,-6 -6.8,-5.2 -4.2,-1.6 -5.6,0 -4.2,1.6 -6.8,5.2 -1.6,6 4.8,3.2" fill="#3a454f" stroke="#d8ab60" stroke-width="0.9"/>
+      <polygon points="9.2,0 2.8,-2.1 -2.8,-1.8 -3.6,0 -2.8,1.8 2.8,2.1" fill="${accentColor}" stroke="#f7e7c4" stroke-width="0.5"/>
+      <rect x="2.2" y="-1" width="3.2" height="2" rx="0.6" fill="#181f26"/>
     `;
   }
 
   if (kind === 'league') {
     return `
-      <path d="M-8,0 L-13.5,-2.4 L-11.5,0 L-13.5,2.4 Z" fill="#59d4c4" opacity="0.55"/>
-      <rect x="-7" y="-4" width="10.5" height="8" rx="1.4" fill="#274f52" stroke="#7fe6d8" stroke-width="0.75"/>
-      <line x1="-3.5" y1="-4" x2="-3.5" y2="4" stroke="#183436" stroke-width="0.9"/>
-      <line x1="0.2" y1="-4" x2="0.2" y2="4" stroke="#183436" stroke-width="0.9"/>
-      <polygon points="3.5,-3.6 9.5,-1.2 9.5,1.2 3.5,3.6" fill="#55dcca" stroke="#e9fffb" stroke-width="0.6"/>
-      <rect x="5.2" y="-1.1" width="2.2" height="2.2" rx="0.5" fill="#102b30"/>
-      <circle cx="-5.2" cy="-2.2" r="0.8" fill="#f0c271"/>
-      <circle cx="-5.2" cy="2.2" r="0.8" fill="#f0c271"/>
+      <path d="M-8,0 L-14.2,-2.6 L-11.8,0 L-14.2,2.6 Z" fill="#e89e4e" opacity="0.62"/>
+      <rect x="-7.4" y="-4.4" width="11" height="8.8" rx="1.4" fill="#5e2f2e" stroke="#d8ab60" stroke-width="0.8"/>
+      <line x1="-3.6" y1="-4.4" x2="-3.6" y2="4.4" stroke="#2c1718" stroke-width="1"/>
+      <line x1="0.2" y1="-4.4" x2="0.2" y2="4.4" stroke="#2c1718" stroke-width="1"/>
+      <polygon points="3.6,-3.8 10,-1.4 10,1.4 3.6,3.8" fill="#8b6239" stroke="#f2d8a6" stroke-width="0.65"/>
+      <rect x="5.2" y="-1.1" width="2.4" height="2.2" rx="0.5" fill="#161b20"/>
+      <circle cx="-5.4" cy="-2.2" r="0.9" fill="#ffd27d"/>
+      <circle cx="-5.4" cy="2.2" r="0.9" fill="#ffd27d"/>
     `;
   }
 
   if (kind === 'guild') {
     return `
-      <path d="M-8,0 L-13,-2.1 L-11,0 L-13,2.1 Z" fill="#9ec5ff" opacity="0.58"/>
-      <ellipse cx="0" cy="0" rx="4.4" ry="5.6" fill="none" stroke="#9ec5ff" stroke-width="1"/>
-      <polygon points="9.8,0 2.5,-2.6 -7.2,-2.2 -5.8,0 -7.2,2.2 2.5,2.6" fill="#3a5d8e" stroke="#e8f3ff" stroke-width="0.7"/>
-      <circle cx="1.8" cy="0" r="1.7" fill="#a8d4ff"/>
-      <circle cx="-1.5" cy="0" r="0.9" fill="#0d1e38"/>
+      <path d="M-8,0 L-13.5,-2.2 L-11.2,0 L-13.5,2.2 Z" fill="#7cb8b8" opacity="0.58"/>
+      <ellipse cx="0" cy="0" rx="4.6" ry="6" fill="none" stroke="#c89e56" stroke-width="1.05"/>
+      <polygon points="9.8,0 2.5,-2.7 -7.4,-2.2 -5.8,0 -7.4,2.2 2.5,2.7" fill="#2f4f54" stroke="#e9d2a2" stroke-width="0.75"/>
+      <circle cx="1.8" cy="0" r="1.7" fill="#9cded6"/>
+      <circle cx="-1.5" cy="0" r="0.9" fill="#102124"/>
     `;
   }
 
-  // Flagship ('crew') — detailed explorer corvette silhouette
+  // Flagship ('crew') — riveted iron & brass steam corvette
   const plume = thrusterActive
-    ? `<path d="M-6.2,-2.1 L-17.5,-3.2 L-13.5,-1.8 L-17.5,-0.6 Z" fill="#64f4df" opacity="0.58"/>
-       <path d="M-6.2,2.1 L-17.5,0.6 L-13.5,1.8 L-17.5,3.2 Z" fill="#64f4df" opacity="0.58"/>
-       <ellipse cx="-8.5" cy="-2" rx="3.4" ry="1.05" fill="#e6fffb" opacity="0.9"/>
-       <ellipse cx="-8.5" cy="2" rx="3.4" ry="1.05" fill="#e6fffb" opacity="0.9"/>`
-    : `<ellipse cx="-7.5" cy="-2" rx="2.4" ry="0.9" fill="#64f4df" opacity="0.55"/>
-       <ellipse cx="-7.5" cy="2" rx="2.4" ry="0.9" fill="#64f4df" opacity="0.55"/>`;
+    ? `<path d="M-6.4,-2.4 L-18.2,-3.6 L-13.8,-2.1 L-18.2,-0.7 Z" fill="#e89a48" opacity="0.68"/>
+       <path d="M-6.4,2.4 L-18.2,0.7 L-13.8,2.1 L-18.2,3.6 Z" fill="#e89a48" opacity="0.68"/>
+       <ellipse cx="-8.6" cy="-2.2" rx="3.4" ry="1.1" fill="#fff0c6" opacity="0.92"/>
+       <ellipse cx="-8.6" cy="2.2" rx="3.4" ry="1.1" fill="#fff0c6" opacity="0.92"/>`
+    : `<ellipse cx="-7.5" cy="-2.2" rx="2.4" ry="0.9" fill="#e8a458" opacity="0.58"/>
+       <ellipse cx="-7.5" cy="2.2" rx="2.4" ry="0.9" fill="#e8a458" opacity="0.58"/>`;
   return `
     ${plume}
-    <polygon points="12.5,0 5.5,-3.2 0.2,-7.6 -6.2,-6.8 -4.8,-3.1 -6.6,-2.5 -6.6,2.5 -4.8,3.1 -6.2,6.8 0.2,7.6 5.5,3.2" fill="#2c5363" stroke="#e9fffb" stroke-width="0.9"/>
-    <polygon points="11.2,0 4.5,-2.6 -2.6,-3.2 -5.4,-1.8 -5.4,1.8 -2.6,3.2 4.5,2.6" fill="#64f4df" stroke="#ffffff" stroke-width="0.5"/>
-    <line x1="-1.2" y1="-6.8" x2="2.6" y2="-3.1" stroke="#b8fff4" stroke-width="0.7" opacity="0.75"/>
-    <line x1="-1.2" y1="6.8" x2="2.6" y2="3.1" stroke="#b8fff4" stroke-width="0.7" opacity="0.75"/>
-    <polygon points="5.8,0 2.6,-1.6 0.4,-1.2 0.4,1.2 2.6,1.6" fill="#071929" stroke="#d9fff8" stroke-width="0.45"/>
-    <circle cx="-1.8" cy="-4.6" r="0.8" fill="#ffd17d"/>
-    <circle cx="-1.8" cy="4.6" r="0.8" fill="#ffd17d"/>
+    <rect x="-7.2" y="-5.8" width="6.2" height="2.6" rx="0.9" fill="#8b5c36" stroke="#e2be79" stroke-width="0.6"/>
+    <rect x="-7.2" y="3.2" width="6.2" height="2.6" rx="0.9" fill="#8b5c36" stroke="#e2be79" stroke-width="0.6"/>
+    <polygon points="13,0 5.6,-3.4 0.4,-7.4 -5.8,-6.6 -4.4,-3 -6.6,-2.4 -6.6,2.4 -4.4,3 -5.8,6.6 0.4,7.4 5.6,3.4" fill="#2e3c47" stroke="#e4bc72" stroke-width="0.95"/>
+    <polygon points="11.4,0 4.6,-2.5 -2.6,-3.1 -5.2,-1.8 -5.2,1.8 -2.6,3.1 4.6,2.5" fill="#4c6b66" stroke="#f0dbb0" stroke-width="0.55"/>
+    <line x1="-1.2" y1="-6.6" x2="2.8" y2="-2.9" stroke="#d8ab60" stroke-width="0.75" opacity="0.85"/>
+    <line x1="-1.2" y1="6.6" x2="2.8" y2="2.9" stroke="#d8ab60" stroke-width="0.75" opacity="0.85"/>
+    <polygon points="5.8,0 2.6,-1.6 0.4,-1.2 0.4,1.2 2.6,1.6" fill="#ffcf78" stroke="#181c20" stroke-width="0.45"/>
+    <circle cx="-1.8" cy="-4.6" r="0.85" fill="#ffd98a"/>
+    <circle cx="-1.8" cy="4.6" r="0.85" fill="#ffd98a"/>
   `;
 }
 
 /**
- * Reusable orbital station SVG with tiered modules, solar arrays, docking rings and beacons.
+ * Reusable orbital foundry/harbor station SVG with brass docking rings,
+ * riveted iron hull, copper dish arrays, and warm amber portholes.
  */
 export function renderStationSvg(poi: SystemPoi): string {
   const lv = poi.station?.level ?? 1;
   const claimed = Boolean(poi.station?.claimed);
-  const strokeCol = claimed ? '#64f4df' : poi.color;
-  const hullFill = claimed ? '#16465c' : '#1b3556';
-  const lightCol = claimed ? '#64f4df' : '#f0c474';
+  const strokeCol = claimed ? '#7fd6c8' : '#d8aa5c';
+  const hullFill = claimed ? '#244542' : '#323a42';
+  const lightCol = claimed ? '#98f0df' : '#ffd27d';
 
   const outerRing =
     lv >= 3 || claimed
-      ? `<circle cx="${poi.x}" cy="${poi.y}" r="16" fill="none" stroke="${claimed ? '#64f4df' : '#8cb8f0'}" stroke-opacity="0.7" stroke-width="1.4" stroke-dasharray="${claimed ? 'none' : '4 2.5'}"/>
-         <circle cx="${poi.x + 16}" cy="${poi.y}" r="1.4" fill="${lightCol}"/>
-         <circle cx="${poi.x - 16}" cy="${poi.y}" r="1.4" fill="${lightCol}"/>`
+      ? `<circle cx="${poi.x}" cy="${poi.y}" r="16.5" fill="none" stroke="${strokeCol}" stroke-opacity="0.78" stroke-width="1.6" stroke-dasharray="${claimed ? 'none' : '5 2.5'}"/>
+         <circle cx="${poi.x + 16.5}" cy="${poi.y}" r="1.5" fill="${lightCol}"/>
+         <circle cx="${poi.x - 16.5}" cy="${poi.y}" r="1.5" fill="${lightCol}"/>
+         <circle cx="${poi.x}" cy="${poi.y - 16.5}" r="1.3" fill="#e6ba70"/>
+         <circle cx="${poi.x}" cy="${poi.y + 16.5}" r="1.3" fill="#e6ba70"/>`
       : '';
 
-  const solarArrays =
+  const copperArrays =
     lv >= 2
       ? `<g pointer-events="none">
-           <line x1="${poi.x - 9}" y1="${poi.y}" x2="${poi.x - 19}" y2="${poi.y}" stroke="#7aa3bd" stroke-width="1.3"/>
-           <rect x="${poi.x - 21}" y="${poi.y - 4.5}" width="8" height="3.5" rx="0.6" fill="#234f78" stroke="#85cbff" stroke-width="0.55"/>
-           <rect x="${poi.x - 21}" y="${poi.y + 1}" width="8" height="3.5" rx="0.6" fill="#234f78" stroke="#85cbff" stroke-width="0.55"/>
-           <line x1="${poi.x + 9}" y1="${poi.y}" x2="${poi.x + 19}" y2="${poi.y}" stroke="#7aa3bd" stroke-width="1.3"/>
-           <rect x="${poi.x + 13}" y="${poi.y - 4.5}" width="8" height="3.5" rx="0.6" fill="#234f78" stroke="#85cbff" stroke-width="0.55"/>
-           <rect x="${poi.x + 13}" y="${poi.y + 1}" width="8" height="3.5" rx="0.6" fill="#234f78" stroke="#85cbff" stroke-width="0.55"/>
+           <line x1="${poi.x - 9}" y1="${poi.y}" x2="${poi.x - 19}" y2="${poi.y}" stroke="#b48349" stroke-width="1.4"/>
+           <rect x="${poi.x - 21.5}" y="${poi.y - 4.8}" width="8" height="3.6" rx="0.6" fill="#5e3e28" stroke="#dfb46b" stroke-width="0.6"/>
+           <rect x="${poi.x - 21.5}" y="${poi.y + 1.2}" width="8" height="3.6" rx="0.6" fill="#5e3e28" stroke="#dfb46b" stroke-width="0.6"/>
+           <line x1="${poi.x + 9}" y1="${poi.y}" x2="${poi.x + 19}" y2="${poi.y}" stroke="#b48349" stroke-width="1.4"/>
+           <rect x="${poi.x + 13.5}" y="${poi.y - 4.8}" width="8" height="3.6" rx="0.6" fill="#5e3e28" stroke="#dfb46b" stroke-width="0.6"/>
+           <rect x="${poi.x + 13.5}" y="${poi.y + 1.2}" width="8" height="3.6" rx="0.6" fill="#5e3e28" stroke="#dfb46b" stroke-width="0.6"/>
          </g>`
       : `<g pointer-events="none">
-           <rect x="${poi.x - 14}" y="${poi.y - 2}" width="5.5" height="4" rx="0.6" fill="#2b5573" stroke="#7ec1ee" stroke-width="0.45"/>
-           <rect x="${poi.x + 8.5}" y="${poi.y - 2}" width="5.5" height="4" rx="0.6" fill="#2b5573" stroke="#7ec1ee" stroke-width="0.45"/>
+           <rect x="${poi.x - 14.5}" y="${poi.y - 2.2}" width="5.8" height="4.4" rx="0.7" fill="#5e3e28" stroke="#dfb46b" stroke-width="0.55"/>
+           <rect x="${poi.x + 8.7}" y="${poi.y - 2.2}" width="5.8" height="4.4" rx="0.7" fill="#5e3e28" stroke="#dfb46b" stroke-width="0.55"/>
          </g>`;
 
   const crown =
     lv >= 4
-      ? `<line x1="${poi.x}" y1="${poi.y - 9}" x2="${poi.x}" y2="${poi.y - 16}" stroke="#b78cff" stroke-width="1.1"/>
-         <circle cx="${poi.x}" cy="${poi.y - 16}" r="2.2" fill="#d1b0ff" stroke="#ffffff" stroke-width="0.4"/>
-         <line x1="${poi.x}" y1="${poi.y + 9}" x2="${poi.x}" y2="${poi.y + 16}" stroke="#b78cff" stroke-width="1.1"/>
-         <circle cx="${poi.x}" cy="${poi.y + 16}" r="2.2" fill="#d1b0ff" stroke="#ffffff" stroke-width="0.4"/>`
-      : `<line x1="${poi.x}" y1="${poi.y - 8}" x2="${poi.x}" y2="${poi.y - 13}" stroke="#95b7d4" stroke-width="0.9"/>
-         <circle cx="${poi.x}" cy="${poi.y - 13.5}" r="1.4" fill="${lightCol}"/>`;
+      ? `<line x1="${poi.x}" y1="${poi.y - 9.5}" x2="${poi.x}" y2="${poi.y - 17}" stroke="#d8aa5c" stroke-width="1.2"/>
+         <circle cx="${poi.x}" cy="${poi.y - 17}" r="2.2" fill="#ffe0a0" stroke="#181c20" stroke-width="0.5"/>
+         <line x1="${poi.x}" y1="${poi.y + 9.5}" x2="${poi.x}" y2="${poi.y + 17}" stroke="#d8aa5c" stroke-width="1.2"/>
+         <circle cx="${poi.x}" cy="${poi.y + 17}" r="2.2" fill="#ffe0a0" stroke="#181c20" stroke-width="0.5"/>`
+      : `<line x1="${poi.x}" y1="${poi.y - 8.5}" x2="${poi.x}" y2="${poi.y - 13.5}" stroke="#c69852" stroke-width="1"/>
+         <circle cx="${poi.x}" cy="${poi.y - 14}" r="1.6" fill="${lightCol}"/>`;
 
   return `
     ${outerRing}
-    ${solarArrays}
+    ${copperArrays}
     ${crown}
-    <polygon class="node-core" points="${poi.x},${poi.y - 9.5} ${poi.x + 8.5},${poi.y - 4.5} ${poi.x + 8.5},${poi.y + 4.5} ${poi.x},${poi.y + 9.5} ${poi.x - 8.5},${poi.y + 4.5} ${poi.x - 8.5},${poi.y - 4.5}" fill="${hullFill}" stroke="${strokeCol}" stroke-width="1.7" style="color:${strokeCol}"/>
-    <polygon points="${poi.x},${poi.y - 5.5} ${poi.x + 4.8},${poi.y - 2.6} ${poi.x + 4.8},${poi.y + 2.6} ${poi.x},${poi.y + 5.5} ${poi.x - 4.8},${poi.y + 2.6} ${poi.x - 4.8},${poi.y - 2.6}" fill="${shadeColor(hullFill, 0.16)}" stroke="${strokeCol}" stroke-opacity="0.55" stroke-width="0.8"/>
-    <circle cx="${poi.x}" cy="${poi.y}" r="2.4" fill="${lightCol}"/>
-    <circle cx="${poi.x - 5.5}" cy="${poi.y}" r="0.8" fill="#ffd991"/>
-    <circle cx="${poi.x + 5.5}" cy="${poi.y}" r="0.8" fill="#ffd991"/>
+    <polygon class="node-core" points="${poi.x},${poi.y - 10} ${poi.x + 9},${poi.y - 4.8} ${poi.x + 9},${poi.y + 4.8} ${poi.x},${poi.y + 10} ${poi.x - 9},${poi.y + 4.8} ${poi.x - 9},${poi.y - 4.8}" fill="${hullFill}" stroke="${strokeCol}" stroke-width="1.8" style="color:${strokeCol}"/>
+    <polygon points="${poi.x},${poi.y - 5.8} ${poi.x + 5.2},${poi.y - 2.8} ${poi.x + 5.2},${poi.y + 2.8} ${poi.x},${poi.y + 5.8} ${poi.x - 5.2},${poi.y + 2.8} ${poi.x - 5.2},${poi.y - 2.8}" fill="#4a3a2b" stroke="${strokeCol}" stroke-opacity="0.7" stroke-width="0.85"/>
+    <circle cx="${poi.x}" cy="${poi.y}" r="2.5" fill="${lightCol}"/>
+    <circle cx="${poi.x - 5.8}" cy="${poi.y}" r="0.95" fill="#ffd991"/>
+    <circle cx="${poi.x + 5.8}" cy="${poi.y}" r="0.95" fill="#ffd991"/>
   `;
 }
 

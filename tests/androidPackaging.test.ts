@@ -35,6 +35,40 @@ test('package.json and package-lock.json pin Capacitor 8.7.1 at version 0.1.0', 
   assert.equal(lock.packages['node_modules/@capacitor/cli']?.version, '8.7.1');
 });
 
+test('package-lock.json stays complete and synced for clean GitHub Actions npm ci installs', () => {
+  const pkg = JSON.parse(readText('package.json')) as {
+    dependencies: Record<string, string>;
+    devDependencies: Record<string, string>;
+  };
+  const lock = JSON.parse(readText('package-lock.json')) as {
+    lockfileVersion: number;
+    packages: Record<
+      string,
+      {
+        resolved?: string;
+        integrity?: string;
+        link?: boolean;
+        dependencies?: Record<string, string>;
+        devDependencies?: Record<string, string>;
+      }
+    >;
+  };
+
+  assert.equal(lock.lockfileVersion, 3);
+  assert.deepEqual(lock.packages['']?.dependencies, pkg.dependencies);
+  assert.deepEqual(lock.packages['']?.devDependencies, pkg.devDependencies);
+
+  const entries = Object.entries(lock.packages).filter(([key, meta]) => key !== '' && !meta.link);
+  assert.ok(entries.length >= 100, `Expected full lockfile tree, found only ${entries.length} entries`);
+
+  const incomplete = entries.filter(([, meta]) => !meta.resolved?.startsWith('https://') || !meta.integrity?.startsWith('sha'));
+  assert.deepEqual(
+    incomplete.map(([key]) => key),
+    [],
+    'package-lock.json has entries missing resolved URLs or integrity hashes (breaks npm ci on CI)',
+  );
+});
+
 test('capacitor.config.ts bundles local dist assets for com.ashiuo.starward without a remote server URL', () => {
   assert.equal(capacitorConfig.appId, 'com.ashiuo.starward');
   assert.equal(capacitorConfig.appName, 'Starward');

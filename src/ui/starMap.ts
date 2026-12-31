@@ -31,46 +31,27 @@ import {
 } from './artTheme';
 
 function asteroidBeltArcSvg(poi: SystemPoi): string {
-  const cx = 450;
-  const cy = 260;
-  const rx = Math.round(poi.orbitRadius * 1.42);
-  const ry = Math.round(poi.orbitRadius * 0.84);
-  const span = poi.beltSpanDeg || 90;
-  const startDeg = poi.angleDeg - span / 2;
-  const endDeg = poi.angleDeg + span / 2;
-  const startRad = (startDeg * Math.PI) / 180;
-  const endRad = (endDeg * Math.PI) / 180;
-
-  const x1 = cx + Math.cos(startRad) * rx;
-  const y1 = cy + Math.sin(startRad) * ry;
-  const x2 = cx + Math.cos(endRad) * rx;
-  const y2 = cy + Math.sin(endRad) * ry;
-
-  const rng = mulberry32(poi.angleDeg * 97 + poi.orbitRadius * 13);
+  const rng = mulberry32(Math.round(poi.x * 31 + poi.y * 17 + (poi.angleDeg || 1) * 7));
   const shards: string[] = [];
-  const count = 24;
+  const count = 18;
   for (let i = 0; i < count; i++) {
-    const t = i / (count - 1);
-    const deg = startDeg + span * t + (rng() - 0.5) * 4;
-    const rad = (deg * Math.PI) / 180;
-    const radialOffset = (rng() - 0.5) * 20;
-    const sx = cx + Math.cos(rad) * (rx + radialOffset);
-    const sy = cy + Math.sin(rad) * (ry + radialOffset * 0.65);
-    const sz = 1.8 + rng() * 3.4;
-    const isCrystal = i % 5 === 0;
-    const fill = isCrystal ? '#64f4df' : i % 3 === 0 ? '#a87d56' : i % 2 === 0 ? '#7d624c' : '#574842';
-    const cls = i % 4 === 0 ? 'zoom-detail' : '';
+    const ang = (i / count) * Math.PI * 2 + (rng() - 0.5) * 0.4;
+    const dist = 10 + rng() * 22;
+    const sx = poi.x + Math.cos(ang) * dist;
+    const sy = poi.y + Math.sin(ang) * dist * 0.78;
+    const sz = 2.1 + rng() * 3.8;
+    const isCopper = i % 4 === 0;
+    const fill = isCopper ? '#b97b46' : i % 3 === 0 ? '#7c5f48' : i % 2 === 0 ? '#57463e' : '#3d3735';
     shards.push(
-      `<polygon class="${cls}" points="${(sx - sz).toFixed(1)},${sy.toFixed(1)} ${sx.toFixed(1)},${(sy - sz * 0.85).toFixed(1)} ${(sx + sz * 0.92).toFixed(1)},${(sy + sz * 0.25).toFixed(1)} ${(sx - sz * 0.22).toFixed(1)},${(sy + sz * 0.9).toFixed(1)}" fill="${fill}" stroke="${isCrystal ? '#cffff6' : shadeColor(fill, 0.35)}" stroke-width="0.55" opacity="0.9"/>`,
+      `<polygon points="${(sx - sz).toFixed(1)},${sy.toFixed(1)} ${sx.toFixed(1)},${(sy - sz * 0.8).toFixed(1)} ${(sx + sz * 0.9).toFixed(1)},${(sy + sz * 0.25).toFixed(1)} ${(sx - sz * 0.2).toFixed(1)},${(sy + sz * 0.9).toFixed(1)}" fill="${fill}" stroke="${isCopper ? '#f2cfa0' : shadeColor(fill, 0.3)}" stroke-width="0.55" opacity="0.92"/>`,
     );
   }
 
   return `
-    <path pointer-events="none" d="M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${rx} ${ry} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="rgba(218, 162, 104, 0.14)" stroke-width="24" stroke-linecap="round"/>
-    <path pointer-events="none" d="M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${rx} ${ry} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="rgba(255, 208, 145, 0.34)" stroke-width="1.2" stroke-dasharray="3 7"/>
-    <g class="node-core" style="color:${poi.color}">
+    <ellipse pointer-events="none" cx="${poi.x}" cy="${poi.y}" rx="34" ry="26" fill="rgba(168, 122, 68, 0.08)" stroke="rgba(216, 170, 92, 0.28)" stroke-width="0.9" stroke-dasharray="3 4"/>
+    <g class="node-core" style="color:#d8aa5c">
       ${shards.join('')}
-      <polygon points="${poi.x},${poi.y - 6.5} ${poi.x + 6},${poi.y - 1.5} ${poi.x + 4},${poi.y + 5.5} ${poi.x - 4.5},${poi.y + 4.5} ${poi.x - 6},${poi.y - 2}" fill="#c69156" stroke="#fff0d0" stroke-width="1"/>
+      <polygon points="${poi.x},${poi.y - 7} ${poi.x + 6.5},${poi.y - 1.5} ${poi.x + 4.2},${poi.y + 5.8} ${poi.x - 4.8},${poi.y + 4.5} ${poi.x - 6.2},${poi.y - 2}" fill="#a67242" stroke="#f5deb2" stroke-width="1"/>
       <polygon points="${poi.x - 1},${poi.y - 4.5} ${poi.x + 3.5},${poi.y - 1} ${poi.x},${poi.y + 1.5}" fill="#f5d29c" opacity="0.72"/>
     </g>
   `;
@@ -129,7 +110,7 @@ function renderSystemMap(
       if (poi.kind === 'moon') {
         const parent = poi.parentPlanetId ? activePois.find((p) => p.id === poi.parentPlanetId) : undefined;
         const tether = parent
-          ? `<line pointer-events="none" x1="${parent.x}" y1="${parent.y}" x2="${poi.x}" y2="${poi.y}" stroke="rgba(200,224,255,0.26)" stroke-width="0.9" stroke-dasharray="2 2"/>`
+          ? `<line pointer-events="none" x1="${parent.x}" y1="${parent.y}" x2="${poi.x}" y2="${poi.y}" stroke="rgba(216,170,92,0.34)" stroke-width="0.9" stroke-dasharray="2 2"/>`
           : '';
         shapeSvg = `
           ${tether}
@@ -214,7 +195,7 @@ function renderSystemMap(
           <circle class="poi-hit-target" cx="${poi.x}" cy="${poi.y}" r="${hitRadius}" fill="transparent"/>
           ${approachRingSvg}
           ${dockedRingSvg}
-          ${isSelected ? `<circle pointer-events="none" cx="${poi.x}" cy="${poi.y}" r="${poi.size + 9}" fill="none" stroke="#64f4df" stroke-width="1.8"/>` : ''}
+          ${isSelected ? `<circle pointer-events="none" cx="${poi.x}" cy="${poi.y}" r="${poi.size + 9}" fill="none" stroke="#e4bc72" stroke-width="1.8"/>` : ''}
           ${mission ? `<circle class="node-busy-ring" cx="${poi.x}" cy="${poi.y}" r="${poi.size + 12}"/>` : ''}
           ${shapeSvg}
           <text class="node-label" x="${poi.x}" y="${labelY}" text-anchor="middle">${escapeHtml(poi.name)}</text>
@@ -238,14 +219,14 @@ function renderSystemMap(
       const lx = Math.round((shipLocal.x + selPoi.x) / 2);
       const ly = Math.round((shipLocal.y + selPoi.y) / 2 - 8);
       navVectorLocalSvg = `
-        <line class="nav-vector-local" x1="${shipLocal.x.toFixed(1)}" y1="${shipLocal.y.toFixed(1)}" x2="${selPoi.x.toFixed(1)}" y2="${selPoi.y.toFixed(1)}" stroke="#64f4df" stroke-width="1.4" stroke-dasharray="5 4" opacity="0.82"/>
-        <rect x="${lx - 22}" y="${ly - 9}" width="44" height="15" rx="4" fill="#061224" stroke="#64f4df" stroke-width="0.9"/>
-        <text class="node-sublabel num" x="${lx}" y="${ly + 1}" text-anchor="middle" style="fill:#64f4df">${distPx}u</text>
+        <line class="nav-vector-local" x1="${shipLocal.x.toFixed(1)}" y1="${shipLocal.y.toFixed(1)}" x2="${selPoi.x.toFixed(1)}" y2="${selPoi.y.toFixed(1)}" stroke="#e4bc72" stroke-width="1.4" stroke-dasharray="5 4" opacity="0.86"/>
+        <rect x="${lx - 22}" y="${ly - 9}" width="44" height="15" rx="4" fill="#101318" stroke="#c89e56" stroke-width="0.9"/>
+        <text class="node-sublabel num" x="${lx}" y="${ly + 1}" text-anchor="middle" style="fill:#f2d8a6">${distPx}u</text>
       `;
     }
   } else if (selection?.kind === 'empty' && (selection.nodeId === undefined || selection.nodeId === node.id)) {
     const coordOk = validateSystemCoordinates(selection.worldX, selection.worldY).valid;
-    const retCol = coordOk ? '#64f4df' : '#ffb469';
+    const retCol = coordOk ? '#e4bc72' : '#ff8c66';
     const distPx = flagshipHere ? Math.round(Math.hypot(selection.worldX - shipLocal.x, selection.worldY - shipLocal.y)) : 0;
     const lx = Math.round((shipLocal.x + selection.worldX) / 2);
     const ly = Math.round((shipLocal.y + selection.worldY) / 2 - 8);
@@ -254,7 +235,7 @@ function renderSystemMap(
         ${
           flagshipHere && coordOk
             ? `<line class="nav-vector-local" x1="${shipLocal.x.toFixed(1)}" y1="${shipLocal.y.toFixed(1)}" x2="${selection.worldX.toFixed(1)}" y2="${selection.worldY.toFixed(1)}" stroke="${retCol}" stroke-width="1.4" stroke-dasharray="5 4" opacity="0.86"/>
-               <rect x="${lx - 22}" y="${ly - 9}" width="44" height="15" rx="4" fill="#061224" stroke="${retCol}" stroke-width="0.9"/>
+               <rect x="${lx - 22}" y="${ly - 9}" width="44" height="15" rx="4" fill="#101318" stroke="${retCol}" stroke-width="0.9"/>
                <text class="node-sublabel num" x="${lx}" y="${ly + 1}" text-anchor="middle" style="fill:${retCol}">${distPx}u</text>`
             : ''
         }
@@ -270,12 +251,12 @@ function renderSystemMap(
   const localTrailStart = lf ? flightTrailStart({ x: lf.fromX, y: lf.fromY }, shipLocal) : null;
   const localFlightSvg = lf
     ? `<g class="local-flight-group" aria-hidden="true">
-         <line class="local-flight-vector" x1="${lf.fromX.toFixed(1)}" y1="${lf.fromY.toFixed(1)}" x2="${lf.toX.toFixed(1)}" y2="${lf.toY.toFixed(1)}" stroke="rgba(100,244,223,0.35)" stroke-width="1.4" stroke-dasharray="4 4"/>
-         <line class="craft-trail local-flight-trail" data-origin-x="${lf.fromX}" data-origin-y="${lf.fromY}" x1="${localTrailStart!.x.toFixed(1)}" y1="${localTrailStart!.y.toFixed(1)}" x2="${shipLocal.x.toFixed(1)}" y2="${shipLocal.y.toFixed(1)}" stroke="#64f4df" stroke-opacity="0.78"/>
+         <line class="local-flight-vector" x1="${lf.fromX.toFixed(1)}" y1="${lf.fromY.toFixed(1)}" x2="${lf.toX.toFixed(1)}" y2="${lf.toY.toFixed(1)}" stroke="rgba(228,188,114,0.42)" stroke-width="1.4" stroke-dasharray="4 4"/>
+         <line class="craft-trail local-flight-trail" data-origin-x="${lf.fromX}" data-origin-y="${lf.fromY}" x1="${localTrailStart!.x.toFixed(1)}" y1="${localTrailStart!.y.toFixed(1)}" x2="${shipLocal.x.toFixed(1)}" y2="${shipLocal.y.toFixed(1)}" stroke="#e6b663" stroke-opacity="0.82"/>
          ${
            lf.targetPoiId === null
-             ? `<circle cx="${lf.toX.toFixed(1)}" cy="${lf.toY.toFixed(1)}" r="7" fill="none" stroke="#64f4df" stroke-width="1.3" stroke-dasharray="3 2"/>
-                <circle cx="${lf.toX.toFixed(1)}" cy="${lf.toY.toFixed(1)}" r="2.2" fill="#64f4df"/>`
+             ? `<circle cx="${lf.toX.toFixed(1)}" cy="${lf.toY.toFixed(1)}" r="7" fill="none" stroke="#e4bc72" stroke-width="1.3" stroke-dasharray="3 2"/>
+                <circle cx="${lf.toX.toFixed(1)}" cy="${lf.toY.toFixed(1)}" r="2.2" fill="#ffd27d"/>`
              : ''
          }
        </g>`
@@ -325,36 +306,40 @@ function renderSystemMap(
   const flagshipSysSvg = flagshipHere
     ? `<g class="flagship-sprite map-node ${isFlagshipSelected ? 'selected' : ''}" tabindex="0" role="button" data-action="select-flagship" data-flagship="system" data-x="${shipLocal.x.toFixed(1)}" data-y="${shipLocal.y.toFixed(1)}" data-heading="${shipLocal.headingDeg.toFixed(1)}" data-in-transit="${shipLocal.inFlight ? 'true' : 'false'}" data-docked="${dockedAnyHere ? 'true' : 'false'}" transform="translate(${shipLocal.x.toFixed(1)},${shipLocal.y.toFixed(1)}) rotate(${shipLocal.headingDeg.toFixed(1)})" aria-label="Flagship">
          <circle cx="0" cy="0" r="18" fill="transparent"/>
-         <circle cx="0" cy="0" r="${isFlagshipSelected ? 17 : shipLocal.inFlight ? 15.5 : 13.5}" fill="rgba(100,244,223,0.1)" stroke="rgba(100,244,223,${isFlagshipSelected ? '0.95' : dockedAnyHere ? '0.88' : shipLocal.inFlight ? '0.74' : '0.42'})" stroke-width="${isFlagshipSelected ? '1.8' : '1'}" stroke-dasharray="${isFlagshipSelected || dockedAnyHere ? 'none' : '2 2'}"/>
-         ${renderShipSilhouetteSvg('crew', '#64f4df', shipLocal.inFlight || !dockedAnyHere)}
+         <circle cx="0" cy="0" r="${isFlagshipSelected ? 17 : shipLocal.inFlight ? 15.5 : 13.5}" fill="rgba(216,170,92,0.12)" stroke="rgba(228,188,114,${isFlagshipSelected ? '0.96' : dockedAnyHere ? '0.88' : shipLocal.inFlight ? '0.74' : '0.45'})" stroke-width="${isFlagshipSelected ? '1.8' : '1'}" stroke-dasharray="${isFlagshipSelected || dockedAnyHere ? 'none' : '2 2'}"/>
+         ${renderShipSilhouetteSvg('crew', '#e4bc72', shipLocal.inFlight || !dockedAnyHere)}
        </g>`
     : '';
 
-  const orbitGuidesSvg = Array.from(
-    new Set(
-      activePois
-        .filter((p) => p.kind === 'planet' || p.kind === 'base')
-        .map((p) => Math.round(p.orbitRadius)),
-    ),
-  )
-    .map((r) => {
-      const rx = Math.round(r * 1.42);
-      const ry = Math.round(r * 0.84);
-      return `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="none" stroke="rgba(130, 186, 224, 0.14)" stroke-width="0.9" stroke-dasharray="3 6" pointer-events="none"/>`;
-    })
-    .join('');
+  // Subtle brass nautical compass rose & bearing ticks (no concentric orbits!)
+  const compassTicks = Array.from({ length: 12 }, (_, i) => {
+    const a = (i * 30 * Math.PI) / 180;
+    const x1 = (cx + Math.cos(a) * 58).toFixed(1);
+    const y1 = (cy + Math.sin(a) * 58).toFixed(1);
+    const x2 = (cx + Math.cos(a) * (i % 3 === 0 ? 74 : 65)).toFixed(1);
+    const y2 = (cy + Math.sin(a) * (i % 3 === 0 ? 74 : 65)).toFixed(1);
+    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="rgba(206, 166, 98, 0.22)" stroke-width="${i % 3 === 0 ? '1.1' : '0.7'}"/>`;
+  }).join('');
+  const chartBackdropSvg = `
+    <g class="chart-compass-rose" pointer-events="none">
+      <line x1="28" y1="${cy}" x2="872" y2="${cy}" stroke="rgba(200, 160, 94, 0.08)" stroke-width="0.8" stroke-dasharray="2 8"/>
+      <line x1="${cx}" y1="24" x2="${cx}" y2="496" stroke="rgba(200, 160, 94, 0.08)" stroke-width="0.8" stroke-dasharray="2 8"/>
+      <circle cx="${cx}" cy="${cy}" r="62" fill="none" stroke="rgba(206, 166, 98, 0.16)" stroke-width="0.9"/>
+      ${compassTicks}
+    </g>
+  `;
 
   return `
     <svg class="map-svg" viewBox="0 0 900 520" data-base-w="900" data-base-h="520" preserveAspectRatio="xMidYMid meet" aria-label="Star System Map">
       <defs>
         <radialGradient id="sys-glow" cx="50%" cy="50%" r="54%">
           <stop offset="0%" stop-color="${sys.stars[0]?.color || node.color}" stop-opacity="0.22"/>
-          <stop offset="65%" stop-color="${state.sector.nebulaTint}" stop-opacity="0.09"/>
-          <stop offset="100%" stop-color="#030713" stop-opacity="0"/>
+          <stop offset="55%" stop-color="#8b5e34" stop-opacity="0.1"/>
+          <stop offset="100%" stop-color="#07080c" stop-opacity="0"/>
         </radialGradient>
       </defs>
       <rect width="900" height="520" fill="url(#sys-glow)"/>
-      ${orbitGuidesSvg}
+      ${chartBackdropSvg}
       ${starsSvg}
       ${localFlightSvg}
       ${navVectorLocalSvg}

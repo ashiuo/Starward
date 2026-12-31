@@ -1369,56 +1369,61 @@ export function renderOfflineSummaryPopupHtml(state: GameState): { html: string;
   ];
 
   return {
-    narrow: false,
+    narrow: true,
     hasDrawer: false,
     html: `
-      <div class="popup-head">
-        <div>
-          <div class="popup-kicker">Welcome Back · Offline 1× Catch-Up</div>
-          <h2>Offline Mission Debrief</h2>
+      <div class="ship-log-dispatch">
+        <div class="popup-head">
+          <div>
+            <div class="popup-kicker ship-log-kicker">Brass Telegraph · Ship’s Log</div>
+            <h2>While You Were Away</h2>
+          </div>
+          <button type="button" class="popup-close" data-action="dismiss-offline">Close</button>
         </div>
-        <button type="button" class="popup-close" data-action="dismiss-offline">Resume Bridge</button>
-      </div>
-      ${
-        sum
-          ? `
-            <div class="stat-grid">
-              <div class="stat-tile"><span>Real Time Away</span><b class="num">${formatDuration(sum.elapsedRealSec)}</b><div class="dim" style="font-size:0.74rem">${sum.elapsedRealSec > sum.cappedRealSec ? 'Capped at 24h max' : 'Full interval simulated'}</div></div>
-              <div class="stat-tile"><span>Starward Elapsed</span><b class="num">${formatStarwardDuration(sum.elapsedSimMs)}</b></div>
-              <div class="stat-tile"><span>Passive Gains</span><b class="num">+${sum.dataEarned} Data</b></div>
-            </div>
-            ${
-              sum.completedActivities.length > 0
-                ? `<div class="popup-kicker">Completed While Offline</div>` +
-                  sum.completedActivities.map((a) => `<div class="row-item"><b>${escapeHtml(a.title)}</b><span class="dim">${escapeHtml(a.detail)}</span></div>`).join('')
-                : ''
-            }
-            ${
-              sum.cancelledScheduled.length > 0
-                ? `<div class="popup-kicker" style="color:var(--warn)">Auto-Cancelled Scheduled Starts</div>` +
-                  sum.cancelledScheduled.map((c) => `<div class="row-item"><b>${escapeHtml(c.title)}</b><span class="dim">${escapeHtml(c.reason)}</span></div>`).join('')
-                : ''
-            }
-            ${
-              sum.runningActivities.length > 0
-                ? `<div class="popup-kicker">In Progress</div>` +
-                  sum.runningActivities.map((r) => `<div class="row-item"><b>${escapeHtml(r.title)}</b><span class="num">${r.progressPct}%</span></div>`).join('')
-                : ''
-            }
-          `
-          : `<p class="dim">No offline catch-up elapsed yet.</p>`
-      }
+        ${
+          sum
+            ? `
+              <div class="stat-grid ship-log-stats">
+                <div class="stat-tile"><span>Away</span><b class="num">${formatDuration(sum.elapsedRealSec)}</b>${sum.elapsedRealSec > sum.cappedRealSec ? '<div class="dim" style="font-size:0.72rem">24h log cap</div>' : ''}</div>
+                <div class="stat-tile"><span>Voyage Time</span><b class="num">${formatStarwardDuration(sum.elapsedSimMs)}</b></div>
+                <div class="stat-tile"><span>Logged Data</span><b class="num">+${sum.dataEarned}</b></div>
+              </div>
+              ${
+                sum.completedActivities.length > 0
+                  ? `<div class="popup-kicker ship-log-section">Finished Entries</div>` +
+                    sum.completedActivities.map((a) => `<div class="row-item ship-log-entry"><b>${escapeHtml(a.title)}</b><span class="dim">${escapeHtml(a.detail)}</span></div>`).join('')
+                  : ''
+              }
+              ${
+                sum.cancelledScheduled.length > 0
+                  ? `<div class="popup-kicker" style="color:var(--warn);margin-top:10px">Unfulfilled Orders</div>` +
+                    sum.cancelledScheduled.map((c) => `<div class="row-item ship-log-entry"><b>${escapeHtml(c.title)}</b><span class="dim">${escapeHtml(c.reason)}</span></div>`).join('')
+                  : ''
+              }
+              ${
+                sum.runningActivities.length > 0
+                  ? `<div class="popup-kicker ship-log-section">Still Underway</div>` +
+                    sum.runningActivities.map((r) => `<div class="row-item ship-log-entry"><b>${escapeHtml(r.title)}</b><span class="num">${r.progressPct}%</span></div>`).join('')
+                  : ''
+              }
+            `
+            : `<p class="dim">The logbook is quiet—nothing new to report yet.</p>`
+        }
 
-      <div class="popup-kicker" style="margin-top:12px">Offline Return Notification Filters</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 14px">
-        ${kinds
-          .map(
-            (x) => `<button type="button" class="${prefs[x.k] ? 'primary' : 'muted-btn'}" style="min-height:32px;padding:4px 10px;font-size:0.78rem" data-action="toggle-notif-pref" data-kind="${x.k}">${prefs[x.k] ? '✓ ' : ''}${x.label}</button>`,
-          )
-          .join('')}
-      </div>
-      <div style="display:flex;justify-content:flex-end">
-        <button type="button" class="primary" data-action="dismiss-offline">Continue Command</button>
+        <details class="ship-log-settings">
+          <summary>Log filter settings</summary>
+          <div class="ship-log-filter-row">
+            ${kinds
+              .map(
+                (x) => `<button type="button" class="${prefs[x.k] ? 'primary' : 'muted-btn'}" data-action="toggle-notif-pref" data-kind="${x.k}">${prefs[x.k] ? '✓ ' : ''}${x.label}</button>`,
+              )
+              .join('')}
+          </div>
+        </details>
+
+        <div class="ship-log-actions">
+          <button type="button" class="primary" data-action="dismiss-offline">Back to the Helm</button>
+        </div>
       </div>
     `,
   };

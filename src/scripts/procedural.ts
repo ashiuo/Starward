@@ -622,6 +622,8 @@ export function generateStarSystem(
     pois.push(createRandomSystemPoi(rng, depth, nodeName, i + 1));
   }
 
+  resolveSystemChartLayout(pois, rng, isAnchor);
+
   return {
     isBinary,
     centralConfig,
@@ -630,6 +632,118 @@ export function generateStarSystem(
     pois,
     randomSpawnCount: randCount,
   };
+}
+
+const CHART_ANCHOR_SLOTS: ReadonlyArray<readonly [number, number]> = [
+  [210, 148], [692, 148], [228, 378], [674, 378],
+  [450, 96], [450, 424], [142, 266], [758, 266],
+  [318, 122], [582, 122], [312, 404], [588, 404],
+  [124, 150], [776, 150], [124, 386], [776, 386],
+];
+
+function isClearChartPoint(
+  x: number,
+  y: number,
+  placed: ReadonlyArray<{ x: number; y: number }>,
+  minGap: number,
+): boolean {
+  if (x < 92 || x > 808 || y < 74 || y > 436) return false;
+  if (Math.hypot(x - 450, y - 260) < 92) return false;
+  return placed.every((p) => Math.hypot(x - p.x, y - p.y) >= minGap);
+}
+
+function resolveSystemChartLayout(pois: SystemPoi[], rng: () => number, isAnchor: boolean): void {
+  const primaries = pois.filter((p) => p.kind !== 'moon');
+  const moonsByParent = new Map<string, SystemPoi[]>();
+  for (const p of pois) {
+    if (p.kind === 'moon' && p.parentPlanetId) {
+      const list = moonsByParent.get(p.parentPlanetId) ?? [];
+      list.push(p);
+      moonsByParent.set(p.parentPlanetId, list);
+    }
+  }
+
+  // Spread curated chart slots deterministically so systems look balanced and intentional
+  const slotOrder = [...CHART_ANCHOR_SLOTS];
+  if (!isAnchor) {
+    for (let i = slotOrder.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [slotOrder[i], slotOrder[j]] = [slotOrder[j], slotOrder[i]];
+    }
+  }
+
+  const placed: Array<{ x: number; y: number }> = [];
+  const usedSlots = new Set<number>();
+
+  // Assign generous non-overlapping positions to planets, station, asteroid clusters, and random POIs
+  for (const poi of primaries) {
+    const minGap = poi.kind === 'asteroids' ? 112 : poi.kind === 'planet' || poi.kind === 'base' ? 104 : 88;
+    let chosen: { x: number; y: number } | null = null;
+
+    for (let s = 0; s < slotOrder.length; s++) {
+      if (usedSlots.has(s)) continue;
+      const [sx, sy] = slotOrder[s];
+      const jx = isAnchor ? 0 : Math.round((rng() - 0.5) * 26);
+      const jy = isAnchor ? 0 : Math.round((rng() - 0.5) * 18);
+      const cx = sx + jx;
+      const cy = sy + jy;
+      if (isClearChartPoint(cx, cy, placed, minGap)) {
+        chosen = { x: cx, y: cy };
+        usedSlots.add(s);
+        break;
+      }
+    }
+
+    if (!chosen) {
+      // Spiral/grid fallback with relaxed spacing if a system has unusually many POIs
+      for (const gap of [minGap, 84, 72, 60]) {
+        for (let gy = 84; gy <= 426 && !chosen; gy += 34) {
+          for (let gx = 104; gx <= 796 && !chosen; gx += 42) {
+            if (isClearChartPoint(gx, gy, placed, gap)) chosen = { x: gx, y: gy };
+          }
+        }
+        if (chosen) break;
+      }
+    }
+
+    if (chosen) {
+      poi.x = chosen.x;
+      poi.y = chosen.y;
+      const dx = (poi.x - 450) / 1.42;
+      const dy = (poi.y - 260) / 0.84;
+      poi.orbitRadius = Math.max(40, Math.round(Math.hypot(dx, dy)));
+      poi.angleDeg = Math.round(((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360);
+    }
+    placed.push({ x: poi.x, y: poi.y });
+  }
+
+  // Place each moon cleanly orbiting right beside its parent, oriented away from other POIs
+  for (const [parentId, moons] of moonsByParent) {
+    const parent = pois.find((p) => p.id === parentId);
+    if (!parent) continue;
+    const baseAngle = Math.atan2(parent.y - 260, parent.x - 450);
+    for (let m = 0; m < moons.length; m++) {
+      const moon = moons[m];
+      const dist = 34 + m * 8;
+      let mx = Math.round(parent.x + Math.cos(baseAngle + m * 1.15) * dist);
+      let my = Math.round(parent.y + Math.sin(baseAngle + m * 1.15) * dist);
+      for (let step = 0; step < 12; step++) {
+        const ang = baseAngle + step * ((Math.PI * 2) / 12) + m * 0.6;
+        const cx = Math.round(parent.x + Math.cos(ang) * dist);
+        const cy = Math.round(parent.y + Math.sin(ang) * dist);
+        const valid =
+          cx >= 52 && cx <= 848 && cy >= 48 && cy <= 468 &&
+          Math.hypot(cx - 450, cy - 260) >= 68 &&
+          placed.every((p) => (p.x === parent.x && p.y === parent.y) || Math.hypot(cx - p.x, cy - p.y) >= 42);
+        if (valid) { mx = cx; my = cy; break; }
+      }
+      moon.x = mx;
+      moon.y = my;
+      moon.orbitRadius = parent.orbitRadius;
+      moon.angleDeg = parent.angleDeg;
+      placed.push({ x: mx, y: my });
+    }
+  }
 }
 
 export function ensureNodeSystem(node: SectorNode, depth: number, seed: number): StarSystem {
